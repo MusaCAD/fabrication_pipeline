@@ -5775,18 +5775,46 @@ DENSITY_G_CM3 = {
     "POLYCARBONATE": 1.20, "PC": 1.20, "DELRIN": 1.41, "POM": 1.41,
     "PVC": 1.40, "PVDF": 1.78, "EPOXY": 1.20, "RUBBER": 1.20,
 }
+# Designation FAMILIES. A name table is always incomplete -- this one knew
+# ACRYLIC and POLYCARBONATE but not AA5052-H32, AA6063-T6, AISI 304, PPS GF40
+# or SILICONE, so six materials fell through to steel and 24 sheets of one pack
+# printed a mass up to 4.8x the truth. These patterns catch the standard ways
+# an alloy or polymer is actually written on a drawing.
+DENSITY_PATTERNS = tuple((re.compile(p), rho) for p, rho in (
+    (r"\bEN\s?AC-\d{5}\b", 2.74),           # cast aluminium, EN 1706
+    (r"\bAA\s?\d{4}\b", 2.70),               # wrought aluminium, AA5052 etc.
+    (r"\bA[AlL]?\s?6\d{3}[-\s]?T\d\b", 2.70),
+    (r"\bAISI\s?3\d{2}\b", 7.90),           # austenitic stainless
+    (r"\bAISI\s?4\d{2}\b", 7.70),           # ferritic / martensitic
+    (r"\b(SGCC|SPCC|GI SHEET|GALVANISED|GALVANIZED)\b", 7.85),
+    (r"\bPPS\b.*\bGF\d{2}\b", 1.65),       # glass-filled PPS
+    (r"\bPPS\b", 1.35),
+    (r"\bPA66\b.*\bGF\d{2}\b", 1.38),
+    (r"\bSILICONE\b", 1.25),
+    (r"\bFR4\b", 1.85),
+    (r"\bTITANIUM\b|\bTI6AL4V\b", 4.43),
+))
+
 DEFAULT_DENSITY_G_CM3 = 7.85    # mild steel — the pipeline's original default
 
 
-def material_density(material: str | None) -> float:
-    """g/cm3 for a title-block MATERIAL string; mild steel if unrecognised."""
+def material_density(material: str | None) -> float | None:
+    """g/cm3 for a title-block MATERIAL string, or None if it is not
+    recognised. None means the caller must NOT print a weight: a silent fall
+    back to mild steel is how a 0.60 kg aluminium box came to print 1.76 kg.
+    The longest matching name wins, then the designation families."""
     s = (material or "").upper()
     best = None
     for key, rho in DENSITY_G_CM3.items():
         if re.search(r"\b" + re.escape(key) + r"\b", s):
             if best is None or len(key) > len(best[0]):
                 best = (key, rho)
-    return best[1] if best else DEFAULT_DENSITY_G_CM3
+    if best:
+        return best[1]
+    for rx, rho in DENSITY_PATTERNS:
+        if rx.search(s):
+            return rho
+    return None
 
 
 def part_weight_kg(analysis, part):
@@ -5801,6 +5829,10 @@ def part_weight_kg(analysis, part):
         if a["file"] == part["file"]:
             rho = part.get("density_g_cm3") or \
                 material_density(part.get("material"))
+            if not rho:
+                # unrecognised: print "-" and let the sheet say why, rather
+                # than state a mass computed from the wrong material
+                return None
             return a["bodies"][0]["volume_mm3"] * rho * 1e-6
     return None
 
@@ -6312,6 +6344,13 @@ def _compose_part_sheet(m, part, proj, dx=0.0, reserve=None,
                                 positional=rev_row_positional(m, part,
                                                               ctx))
     wkg = part_weight_kg(read_json(Path(m["_analysis_path"])), part)
+    if wkg is None and part.get("density_g_cm3") != 0:
+        # the WEIGHT cell will print "-" rather than a mass computed from the
+        # wrong material. Say so: a table of dashes is a question, and silence
+        # is how six materials once fell through to mild steel.
+        layout.faults.append(
+            f"weight-unknown: material {part.get('material')!r} is not in "
+            f"DENSITY_G_CM3 or its patterns; state density_g_cm3 for this part")
     ctx.entities += mw.parts_row_records(ctx, 0, {
         "pno": disp_no(part["part_id"]), "description": part["description"],
         "qty": str(part["qty"]), "drg_no": part["drg_no"],

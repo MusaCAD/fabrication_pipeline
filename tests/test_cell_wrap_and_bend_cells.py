@@ -22,6 +22,7 @@ ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "src"
 sys.path.insert(0, str(SRC))
 
+import draw  # noqa: E402
 import musa_writer as mw  # noqa: E402
 import verify  # noqa: E402
 
@@ -73,3 +74,36 @@ class BendTableCells(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MaterialDensity(unittest.TestCase):
+    """A name table is always incomplete, so the families must catch the
+    standard designations and an unknown must NOT become mild steel."""
+
+    KNOWN = {
+        "AA5052-H32, 2.0 THK": 2.70,
+        "AA6063-T6 BLACK ANODISED": 2.70,
+        "AISI 304, 2.0 THK": 7.90,
+        "AISI 301 SP TEMPER 0.5": 7.90,
+        "GI SHEET SGCC 1.0": 7.85,
+        "EN AC-44300": 2.74,
+        "PPS GF40": 1.65,
+        "SILICONE 1.5 THK": 1.25,
+        "FR4, 1.6 THK": 1.85,
+        "MILD STEEL": 7.85,
+        "POLYCARBONATE, CLEAR": 1.20,
+    }
+
+    def test_designations_resolve(self):
+        for material, rho in self.KNOWN.items():
+            self.assertEqual(draw.material_density(material), rho, material)
+
+    def test_unknown_is_not_silently_steel(self):
+        """The whole fault: 24 sheets printed a steel mass for aluminium."""
+        for material in ("UNOBTAINIUM", "SOME NEW ALLOY", "", None):
+            self.assertIsNone(draw.material_density(material),
+                              f"{material!r} must not resolve")
+
+    def test_aluminium_box_weighs_what_the_model_says(self):
+        rho = draw.material_density("AA5052-H32, 2.0 THK")
+        self.assertAlmostEqual(224280 * rho * 1e-6, 0.605, places=2)

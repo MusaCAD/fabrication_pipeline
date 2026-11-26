@@ -738,7 +738,12 @@ TB_DATE_X = 725.0
 TB_TEXT_H = 9.365868942101082
 
 
-PARTS_CELL_PAD = 3.0        # template units of clear space each side
+PARTS_CELL_PAD = 5.0        # template units of clear space each side
+# MTEXT's own 5/3 line pitch is generous prose leading. In a 30-unit table row
+# two lines of it leave 0.1 mm of paper above the first line, so the text sits
+# on the rule. Table leading is tighter than prose leading: at 1.2 the same two
+# lines keep full-size text AND about 0.7 mm of margin top and bottom.
+PARTS_CELL_SPACING = 1.2
 PARTS_TEXT_FLOOR = 0.85     # never shrink title-block text below this ratio
 
 
@@ -789,11 +794,7 @@ def fit_cell_text(v: str, col_w: float, row_h: float) -> tuple[list[str], float]
         # glyph_w is linear in h, so invert it directly
         widest = max(glyph_w(s, 1.0) for s in lines) or 1.0
         h_w = avail / widest
-        # MTEXT stacks lines on a 5/3 h pitch; the last line has no descender
-        # below its baseline to clear, so 0.95 of the row is usable. At 0.88 a
-        # two-line cell missed the shrink floor by 0.6% and every wrapped
-        # material spec was rejected.
-        h_v = row_h * 0.95 / (nl * MTEXT_LINE_SPACING)
+        h_v = row_h * 0.90 / (nl * PARTS_CELL_SPACING)
         h = min(TB_TEXT_H, h_w, h_v)
         if h > best[1]:
             best = (lines, h)
@@ -827,7 +828,8 @@ def parts_row_records(ctx: SheetContext, row_idx: int,
                 overflow.append(f"parts-table-{key}-overflows-column:{v!r}")
             h = TB_TEXT_H * PARTS_TEXT_FLOOR
         out.append(mtext(ctx.tpt(((xl + xr) / 2, (y0 + y1) / 2)),
-                         "\n".join(lines), h * ctx.t, attach=4))
+                         "\n".join(lines), h * ctx.t, attach=4,
+                         line_spacing=PARTS_CELL_SPACING))
     return out
 
 

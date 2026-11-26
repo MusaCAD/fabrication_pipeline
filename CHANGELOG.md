@@ -5,6 +5,40 @@ All notable changes to this project. Versions follow
 when the drawing output or the manifest format gains something, the patch
 number for fixes.
 
+## v0.16.2 — 2026-11-26
+
+A mass computed from the wrong material, and a table cell sitting on its rule.
+
+### Fixed
+
+- **24 sheets of one pack printed a mass up to 4.8x the truth.**
+  `material_density` matched whole words against a name table that knew
+  `ACRYLIC` and `POLYCARBONATE` but not `AA5052-H32`, `AA6063-T6`, `AISI 304`,
+  `SGCC`, `PPS GF40` or `SILICONE`. All six fell through to a silent mild-steel
+  default, so a 0.60 kg aluminium box printed 1.76 kg. The function's own
+  docstring records the same fault happening once before, which is the tell: a
+  name table is always incomplete, so the silent fallback was the real defect.
+  Standard designations now resolve by FAMILY (`AA####`, `EN AC-#####`,
+  `AISI 3##`/`4##`, `SGCC`, `PPS…GF##`, `SILICONE`, `FR4`), an unrecognised
+  material returns None so the WEIGHT cell prints `-` instead of a figure
+  derived from the wrong material, and the sheet reports `weight-unknown`
+  naming it. A drawing that states a wrong mass is worse than one that states
+  none.
+
+- **A wrapped parts-table cell sat on the row rule.** MTEXT's 5/3 line pitch is
+  prose leading; in a 30-unit row two lines of it left 0.1 mm of paper above
+  the first line. Table leading is tighter: at 1.2 the same two lines keep
+  full-size text and about 0.7 mm of margin top and bottom. Side padding also
+  goes from 3.0 to 5.0 units, so a long spec no longer fills its cell to the
+  side rules.
+
+### Known
+
+- A dimension's LABEL is tested against other annotations but not against the
+  drawing's own ink, so a label can print across a slot or a hole. Seen on
+  sheets 01, 18, 21 and 24 of a real pack, and the layout check passed all
+  four. Not fixed here.
+
 ## v0.16.1 — 2026-11-26
 
 Two faults the value check found on a real pack, one of them the value
