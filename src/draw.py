@@ -1727,6 +1727,55 @@ def dim_line_band(ctx, a, b, line_pt, orient):
             line_pt[0] + bandw, max(a[1], b[1]) + endw)
 
 
+def label_on_geom(ctx, geom, rect, pad_mm=0.3) -> int:
+    """How many drawn segments a dimension's LABEL would print over.
+
+    _place_dim tests a label against other ANNOTATIONS and never against the
+    drawing's own ink, so a value was free to print across a slot or a hole:
+    on one pack a diameter read straight through a keyhole and the layout
+    check passed the sheet. Candidates whose label lands on clear paper are
+    tried first; a sheet that already had one keeps exactly what it had,
+    because the ordering is stable.
+    """
+    pad = ctx.mm(pad_mm)
+    x0, y0 = rect[0] - pad, rect[1] - pad
+    x1, y1 = rect[2] + pad, rect[3] + pad
+    eps = ctx.mm(0.01)
+    edges = (((x0, y0), (x1, y0)), ((x1, y0), (x1, y1)),
+             ((x1, y1), (x0, y1)), ((x0, y1), (x0, y0)))
+    n = 0
+    for q0, q1 in geom:
+        if (max(q0[0], q1[0]) < x0 or min(q0[0], q1[0]) > x1
+                or max(q0[1], q1[1]) < y0 or min(q0[1], q1[1]) > y1):
+            continue
+        if (x0 <= q0[0] <= x1 and y0 <= q0[1] <= y1) or \
+                (x0 <= q1[0] <= x1 and y0 <= q1[1] <= y1):
+            n += 1                      # an end of it lies in the text
+            continue
+        if any(_segs_cross(q0, q1, e0, e1, eps) for e0, e1 in edges):
+            n += 1                      # it runs through the text
+    return n
+
+
+def _clear_labels_first(ctx, geom, cands, layout=None, label=""):
+    """Stable: candidates whose label is clear of the drawn ink come first.
+
+    When not one of them is clear the dimension still goes down -- a value
+    the vendor can read badly beats a dimension the drawing does not carry --
+    but the sheet says so, because layout_check cannot: a DIM's label is
+    composed by MusaCAD at plot time and is not in the .musa at all.
+    """
+    if not geom:
+        return cands
+    scored = sorted((label_on_geom(ctx, geom, c[1]), i, c)
+                    for i, c in enumerate(cands))
+    if scored and scored[0][0] and layout is not None:
+        layout.faults.append(
+            f"dim-label-on-ink: {label} has no position whose value lands "
+            f"clear of the drawn geometry; it prints over the part")
+    return [c for _, _, c in scored]
+
+
 def _place_dim(ctx, layout, cands, label, grow=0.0):
     """Try (line_pt, text_ink_rect, line_band) candidates: accept the first
     whose TEXT rect — grown by `grow` when the value is boxed (basic) — fits
@@ -2044,7 +2093,10 @@ def dim_extents(ctx, layout, job, off, *, width_side="top",
         a, b = (x0, ybase), (x1, ybase)
         lps = [((x0 + x1) / 2, ybase + sign * ctx.mm(d))
                for d in _outboard(steps, floors.get("width", 0.0))]
-        lp, _, _ = _place_dim(ctx, layout, build(a, b, "h", lps, label),
+        lp, _, _ = _place_dim(ctx, layout,
+                              _clear_labels_first(ctx, geom,
+                                                  build(a, b, "h", lps, label),
+                                                  layout, f"dim-w-{label}"),
                               f"dim-w-{label}")
         if lp is not None:
             prec = prec_for(x1 - x0)
@@ -2058,7 +2110,10 @@ def dim_extents(ctx, layout, job, off, *, width_side="top",
         a, b = (xbase, y0), (xbase, y1)
         lps = [(xbase + sign * ctx.mm(d), (y0 + y1) / 2)
                for d in _outboard(steps, floors.get("height", 0.0))]
-        lp, _, _ = _place_dim(ctx, layout, build(a, b, "v", lps, label),
+        lp, _, _ = _place_dim(ctx, layout,
+                              _clear_labels_first(ctx, geom,
+                                                  build(a, b, "v", lps, label),
+                                                  layout, f"dim-h-{label}"),
                               f"dim-h-{label}")
         if lp is not None:
             prec = prec_for(y1 - y0)
@@ -2164,6 +2219,13 @@ def dim_circles(ctx, layout, job, off, suppress=(), limit=4, lfac=1.0,
                       for py in (rect[1], rect[3]))
             if not (far < c["r"] - clr
                     or math.hypot(near_x - cx, near_y - cy) > c["r"] + clr):
+                continue
+            # ...and off the drawn ink. layout.place ignores "view" here, so
+            # nothing else stops the value printing across a slot or a hole:
+            # on one pack a diameter read straight through a keyhole. When no
+            # angle leaves the label on clear paper the loop falls through to
+            # the leader below, which is the standard answer anyway.
+            if label_on_geom(ctx, geom, rect):
                 continue
             r = layout.place([(tx, ty)], tw, 1.4 * h, f"dim-{label}",
                              ignore=("view",))
@@ -4035,7 +4097,11 @@ def place_location_dims(ctx, layout, specs, view_jobs, offs, geom=(),
         if not cands:
             layout.unresolved.append(f"locdim-{label}-noclearplace")
             continue
-        lp, _, placed = _place_dim(ctx, layout, cands, f"locdim-{label}",
+        lp, _, placed = _place_dim(ctx, layout,
+                                   _clear_labels_first(ctx, geom, cands,
+                                                       layout,
+                                                       f"locdim-{label}"),
+                                   f"locdim-{label}",
                                      grow=box_pad if basic else 0.0)
         if lp is None:
             continue   # _place_dim already recorded the unresolved label

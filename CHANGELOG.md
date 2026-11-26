@@ -5,6 +5,29 @@ All notable changes to this project. Versions follow
 when the drawing output or the manifest format gains something, the patch
 number for fixes.
 
+## v0.16.4 — 2026-11-26
+
+A dimension's value printed across the part it dimensions.
+
+### Fixed
+
+- **A dimension's LABEL was never tested against the drawing's own ink.**
+  `_place_dim` checks a label against other ANNOTATIONS, and `dim_circles`
+  places its diameter labels with `ignore=("view",)`, so a value was free to
+  print over a slot or a hole: on one pack a diameter read straight through a
+  keyhole, another sat on a hole cluster, and a part edge ran through the
+  middle of a third. The layout check passed all of them, and cannot do
+  otherwise -- a DIM's label is composed by MusaCAD at plot time and is not in
+  the .musa for it to read.
+
+  Positions whose label lands on clear paper are now tried first, stably, so a
+  dimension that was already clear keeps exactly the position it had. A
+  diameter with no clear angle falls through to a leader, which is the
+  standard answer anyway. Where nothing is clear the dimension still goes down
+  -- a value read badly beats a dimension the drawing does not carry -- and
+  the sheet reports `dim-label-on-ink` naming it, since nothing downstream
+  can.
+
 ## v0.16.3 — 2026-11-26
 
 A cutting size called impossible, and a check that passed because it read

@@ -148,3 +148,63 @@ class UncheckedIsNeverWaived(unittest.TestCase):
         live, done = verify.waived(finding, ["no dimension was checked"])
         self.assertEqual(len(live), 1)
         self.assertEqual(done, [])
+
+
+class _Ctx:
+    """Just enough context: label_on_geom only needs mm()."""
+    def mm(self, v):
+        return v
+
+
+class _Layout:
+    def __init__(self):
+        self.faults = []
+
+
+class LabelOnGeometry(unittest.TestCase):
+    """A dimension's value must not print across the part. _place_dim tests a
+    label against other ANNOTATIONS and never against the drawing's own ink,
+    so a diameter printed straight through a keyhole and the layout check
+    passed the sheet -- it cannot see DIM labels at all, because MusaCAD
+    composes them at plot time."""
+
+    RECT = (10.0, 10.0, 20.0, 14.0)          # a label box
+
+    def test_segment_through_the_label_is_seen(self):
+        geom = [((5.0, 12.0), (25.0, 12.0))]          # straight through
+        self.assertEqual(draw.label_on_geom(_Ctx(), geom, self.RECT), 1)
+
+    def test_segment_ending_inside_is_seen(self):
+        geom = [((15.0, 12.0), (15.0, 40.0))]         # an end in the text
+        self.assertEqual(draw.label_on_geom(_Ctx(), geom, self.RECT), 1)
+
+    def test_clear_paper_is_clear(self):
+        geom = [((0.0, 0.0), (5.0, 0.0)), ((30.0, 30.0), (40.0, 30.0))]
+        self.assertEqual(draw.label_on_geom(_Ctx(), geom, self.RECT), 0)
+
+    def test_clear_candidates_come_first_and_order_is_stable(self):
+        dirty = (1, (10.0, 10.0, 20.0, 14.0), None)
+        clean_a = (2, (100.0, 100.0, 110.0, 104.0), None)
+        clean_b = (3, (200.0, 100.0, 210.0, 104.0), None)
+        geom = [((5.0, 12.0), (25.0, 12.0))]
+        out = draw._clear_labels_first(_Ctx(), geom, [dirty, clean_a, clean_b])
+        self.assertEqual([c[0] for c in out], [2, 3, 1],
+                         "clear first, and clean_a stays before clean_b")
+
+    def test_a_dimension_with_nowhere_clean_says_so(self):
+        """It still goes down -- a value read badly beats no dimension -- but
+        the sheet reports it, because nothing downstream can."""
+        lay = _Layout()
+        dirty = (1, (10.0, 10.0, 20.0, 14.0), None)
+        geom = [((5.0, 12.0), (25.0, 12.0))]
+        draw._clear_labels_first(_Ctx(), geom, [dirty], lay, "dim-w-50")
+        self.assertEqual(len(lay.faults), 1)
+        self.assertIn("dim-label-on-ink", lay.faults[0])
+        self.assertIn("dim-w-50", lay.faults[0])
+
+    def test_no_geometry_means_no_reordering_and_no_fault(self):
+        lay = _Layout()
+        cands = [(1, self.RECT, None), (2, self.RECT, None)]
+        self.assertEqual(draw._clear_labels_first(_Ctx(), (), cands, lay, "x"),
+                         cands)
+        self.assertEqual(lay.faults, [])
