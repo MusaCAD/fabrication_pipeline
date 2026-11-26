@@ -7168,10 +7168,22 @@ def main() -> None:
         # the value check (issue #14): what the manifest states must be
         # what the sheet prints. /export refuses to run on a difference
         # that is not waived.
+        # Without the harness there are no DIM labels to read, and the value
+        # check then passes on the text alone while reporting nothing about a
+        # single dimension -- a hollow pass that reads exactly like a real one.
+        # It is reported instead, and /export refuses it; /export needs the
+        # harness to plot anyway, so requiring it here costs nothing.
         values = verify.check_sheet(
             m, part, out.read_text(),
             dump_dims(out) if MUSA_PLOT.exists() else [],
             bboxes.get(part["file"]), tpl_texts)
+        if not MUSA_PLOT.exists():
+            values = list(values) + [{
+                "kind": "unchecked",
+                "what": f"no dimension was checked: the plot harness is "
+                        f"missing at {MUSA_PLOT}, so this sheet's DIM labels "
+                        f"were never read (build it: tools/build.sh)",
+                "found": "", "waivable": False}]
         live, done = verify.waived(values, part.get("value_waivers"))
         value_findings += [f"{part['drg_no']}: {ln}"
                            for ln in verify.report(live)]

@@ -292,6 +292,13 @@ def check_sheet(m: dict, part: dict, musa_text: str, dims=(), bbox=None,
     # a 40 mm disc.
     if bbox:
         longest = max(bbox) * 1.02 + 0.5
+        # A FLAT PATTERN is legitimately bigger than the part it folds into:
+        # the blank is the cutting size and has to be dimensioned. The wall
+        # rail folds to 295 mm from a 339.8 mm blank, and reading that 339.8
+        # against the folded bbox called the cutting size impossible.
+        blank = (part.get("flat_pattern") or {}).get("blank_mm") or ()
+        if blank:
+            longest = max(longest, max(blank) * 1.02 + 0.5)
         for d in dims:
             val = max((float(v) for v in _value_tokens(str(d.get("label")))),
                       default=0.0)

@@ -107,3 +107,44 @@ class MaterialDensity(unittest.TestCase):
     def test_aluminium_box_weighs_what_the_model_says(self):
         rho = draw.material_density("AA5052-H32, 2.0 THK")
         self.assertAlmostEqual(224280 * rho * 1e-6, 0.605, places=2)
+
+
+class FlatBlankIsNotImpossible(unittest.TestCase):
+    """The blank a part folds FROM is bigger than the part, and that cutting
+    size has to be on the drawing. The wall rail folds to 295 mm from a
+    339.8 mm blank, and the impossible test read that against the folded
+    bounding box and called the cutting size a model coordinate."""
+
+    BBOX = (295.0, 94.0, 44.0)
+    FLAT = {"flat_pattern": {"blank_mm": [339.796459, 123.592919]}}
+
+    def _impossible(self, part, label):
+        found = verify.check_sheet(
+            {}, part, "MUSACAD 14\nEND\n",
+            [{"label": label}], self.BBOX, ())
+        return [f for f in found if f["kind"] == "impossible"]
+
+    def test_blank_dimension_is_allowed(self):
+        for label in ("339.80", "123.59"):
+            self.assertEqual(self._impossible(self.FLAT, label), [],
+                             f"{label} is the blank, not a stray coordinate")
+
+    def test_a_real_stray_is_still_caught(self):
+        """Past the blank it is a coordinate again."""
+        self.assertTrue(self._impossible(self.FLAT, "906.00"))
+
+    def test_without_a_flat_pattern_the_old_limit_holds(self):
+        self.assertTrue(self._impossible({}, "339.80"))
+
+
+class UncheckedIsNeverWaived(unittest.TestCase):
+    """A missing harness leaves no DIM labels to read, so the value check
+    passes on the text alone and says nothing about a single dimension. That
+    reads exactly like a real pass, so it is reported and cannot be waived."""
+
+    def test_not_waivable(self):
+        finding = [{"kind": "unchecked", "what": "no dimension was checked",
+                    "found": "", "waivable": False}]
+        live, done = verify.waived(finding, ["no dimension was checked"])
+        self.assertEqual(len(live), 1)
+        self.assertEqual(done, [])

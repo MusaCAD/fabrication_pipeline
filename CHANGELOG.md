@@ -5,6 +5,30 @@ All notable changes to this project. Versions follow
 when the drawing output or the manifest format gains something, the patch
 number for fixes.
 
+## v0.16.3 — 2026-11-26
+
+A cutting size called impossible, and a check that passed because it read
+nothing.
+
+### Fixed
+
+- **A flat pattern's blank was reported as an impossible dimension.** The
+  blank a part folds FROM is bigger than the part, and that cutting size has
+  to be on the drawing: the wall rail folds to 295 mm from a 339.8 mm blank.
+  The impossible test measured it against the FOLDED bounding box and called
+  the cutting size a stray model coordinate. It now allows dimensions up to
+  the blank, and still catches a genuine stray beyond it.
+
+- **Without the plot harness, the value check passed having read no
+  dimension at all.** `dump_dims` needs `tools/bin/musa_plot`; absent it the
+  dims list was empty, so the check reported on the text alone and printed its
+  success line exactly as if it had examined every dimension. A fresh clone
+  has no harness -- it is a build artifact -- so a whole pack was reported
+  clean on its dimensions without one being read. The missing harness is now
+  reported as `unchecked` and marked non-waivable, so /export refuses it.
+  /export needs the harness to plot anyway. A check that degrades into a pass
+  is worse than one that fails.
+
 ## v0.16.2 — 2026-11-26
 
 A mass computed from the wrong material, and a table cell sitting on its rule.
