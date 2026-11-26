@@ -5,6 +5,29 @@ All notable changes to this project. Versions follow
 when the drawing output or the manifest format gains something, the patch
 number for fixes.
 
+## v0.16.1 — 2026-11-26
+
+Two faults the value check found on a real pack, one of them the value
+check's own.
+
+### Fixed
+
+- **A wrapped title-block cell changed what it said.** `_wrap_cell` splits a
+  long MATERIAL spec on its commas so it fits a 16 mm column, and it dropped
+  the comma at each break: a material stated as `AA5052-H32, 2.0 THK` printed
+  as `AA5052-H32 2.0 THK`. The value check read that as the sheet
+  contradicting the manifest and refused /export, which was the right call --
+  a wrap must never change the text. The comma now travels with the line it
+  ends, on 9 sheets of the pack that found it.
+
+- **A bend table's own cells read as values nobody stated.** `FURNITURE`
+  recognised the table's `BEND TABLE` title but not its contents, so every
+  `90%%d` in the ANGLE column, every `R2` in IN. R and every `UP` in DIR came
+  back as an extra printed value -- 38 of them across one pack, enough to
+  block the export on its own. The three cell forms are furniture now. The
+  patterns are deliberately tight: `90 UP` and `R2 TYP` are still reported,
+  because those would be a drawing saying something of its own.
+
 ## v0.16.0 — 2026-11-25
 
 A detail that hatches like its section, a balloon that lands on its own

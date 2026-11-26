@@ -54,6 +54,9 @@ FURNITURE = tuple(re.compile(p) for p in (
     r"^(NOTES:|BEND TABLE|TOTAL|SUB-ASSEMBLY|TYP|REF|NTS|ISOMETRIC VIEW)$",
     r"^PARTS TABLE CONTINUED FROM SHEET \d+\.$",
     r"^\d+%%d REF$",
+    r"^[\d.]+%%d$",                           # a bend table ANGLE cell
+    r"^R[\d.]+$",                             # a bend table IN. R cell
+    r"^(UP|DOWN)$",                          # a bend table DIR cell
     r"^%%c[\d.]+$",                         # a bare diameter dim value
     r"^[\d.]+ (kg|g)$",                      # the weight, computed here
 ))

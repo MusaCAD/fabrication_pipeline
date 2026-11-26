@@ -757,8 +757,13 @@ def _wrap_cell(v: str, lines: int) -> list[str]:
     import itertools
     for cuts in itertools.combinations(range(1, len(parts)), lines - 1):
         bounds = (0,) + cuts + (len(parts),)
-        runs = [sep.join(parts[a:b]).rstrip(",")
-                for a, b in zip(bounds, bounds[1:])]
+        runs = [sep.join(parts[a:b]) for a, b in zip(bounds, bounds[1:])]
+        # a wrap must not change what the cell SAYS. Splitting on commas and
+        # dropping the one at each break printed "AA5052-H32 2.0 THK" for a
+        # material stated as "AA5052-H32, 2.0 THK", which the value check
+        # rightly read as the sheet contradicting the manifest.
+        if "," in v:
+            runs = [r + "," for r in runs[:-1]] + runs[-1:]
         if any(not r for r in runs):
             continue
         cost = max(len(r) for r in runs)
