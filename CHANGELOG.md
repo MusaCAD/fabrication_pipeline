@@ -5,6 +5,27 @@ All notable changes to this project. Versions follow
 when the drawing output or the manifest format gains something, the patch
 number for fixes.
 
+## v0.16.10 — 2026-11-27
+
+A second leader onto the feature a callout already named.
+
+### Fixed
+
+- A callout may list the radii to silence in its view (`suppress_radii`)
+  and may silence its own (`suppress_dia_dim` with `circle_r`). The two
+  were read as ALTERNATIVES, so a callout carrying both kept the engine's
+  own diameter dim for its own circle whenever the list did not happen to
+  name that radius — a second annotation onto the very feature the callout
+  names. On a roomy sheet it is a diameter dim beside the ring; on a
+  crowded one the engine cannot fit the label there and reaches out with a
+  LEADER instead, from wherever it can find a knee. On the project's own
+  sheet 01 that put a bare `%%c6.60` leader across the part from the other
+  side, through a gland and across three extension lines, pointing at the
+  hole whose callout already read `%%c6.60 SMA BULKHEAD`. The layout check
+  duly reported the crossing — so the fault named a leader nobody had
+  asked for, and the obvious reading was that the sheet had run out of
+  room. Both keys now apply (draw.place_callouts).
+
 ## v0.16.9 — 2026-11-27
 
 A magenta annotation with a black arrowhead.

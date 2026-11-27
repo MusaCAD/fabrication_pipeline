@@ -2915,9 +2915,18 @@ def place_callouts(ctx, layout, callouts, view_jobs, offs, reserve=None,
                     layout.claim((knee_x - ctx.mm(8.0), placed[1] - extra,
                                   placed[2], placed[1]),
                                  f"slot-{key[0]}-{key[1]:g}", "slot")
+            # BOTH, not either (issue #34): a callout that lists the radii
+            # to silence in its view still silences its OWN, which is what
+            # `suppress_dia_dim` asks for. Taken as alternatives, a callout
+            # carrying a list plus a circle_r the list did not name kept the
+            # engine's own diameter dim for that circle — a SECOND leader
+            # onto the feature the callout already names, pointing at it
+            # from the other side of the view and crossing whatever lay
+            # between. The sheet then reported the stray's crossing, so the
+            # fault named a leader nobody had asked for.
             if "suppress_radii" in co:
                 suppress.setdefault(view, []).extend(co["suppress_radii"])
-            elif co.get("suppress_dia_dim") and "circle_r" in co:
+            if co.get("suppress_dia_dim") and "circle_r" in co:
                 suppress.setdefault(view, []).append(co["circle_r"])
         else:
             layout.unresolved.append(label)
