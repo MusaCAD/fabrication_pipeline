@@ -2295,9 +2295,20 @@ def dim_circles(ctx, layout, job, off, suppress=(), limit=4, lfac=1.0,
                         if geom and view_ink_crossings(ctx, geom, tip,
                                                        (kx, ky)):
                             continue
+                        # ...and the VALUE itself off the drawn ink. The
+                        # angled path above tests this; this fallback did
+                        # not, so a %%c6 printed across the hole cluster it
+                        # pointed at, on both views of a real sheet.
+                        if geom and label_on_geom(ctx, geom, ink):
+                            continue
                     r = layout.place([(ink[0], ink[1])], ink[2] - ink[0],
                                      ink[3] - ink[1], f"dim-{label}")
                     if r is not None:
+                        if geom and label_on_geom(ctx, geom, ink):
+                            layout.faults.append(
+                                f"dim-label-on-ink: {label} prints over the "
+                                f"view it points into; no knee on this sheet "
+                                f"keeps its value clear of the part")
                         recs.append(mw.leader(tip, (kx, ky), label, h,
                                          props=mw.P_ANNO))
                         _claim_leader_ink(ctx, layout, tip, (kx, ky),

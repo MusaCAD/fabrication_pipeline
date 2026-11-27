@@ -5,6 +5,23 @@ All notable changes to this project. Versions follow
 when the drawing output or the manifest format gains something, the patch
 number for fixes.
 
+## v0.16.8 — 2026-11-27
+
+The other path a dimension's value could print across the part.
+
+### Fixed
+
+- **`dim_circles`' LEADER FALLBACK never tested its label against the drawn
+  ink.** v0.16.4 put that test on the angled-dimension path and on the extent
+  and location dims, but a diameter that falls through to a leader is placed
+  by a second path, and there the strict pass checked the LEADER against the
+  view and the label against other annotations -- never the label against the
+  view. A `%%c6` printed straight across the hole cluster it pointed at, on
+  both views of a real sheet, and every check passed it. The strict pass now
+  skips a knee whose value would land on the part, and if no knee keeps it
+  clear the dimension is still drawn and the sheet reports
+  `dim-label-on-ink`.
+
 ## v0.16.7 — 2026-11-27
 
 A dimension ending inside the opaque pictorial.
