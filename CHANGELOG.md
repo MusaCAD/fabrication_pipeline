@@ -5,6 +5,25 @@ All notable changes to this project. Versions follow
 when the drawing output or the manifest format gains something, the patch
 number for fixes.
 
+## v0.16.11 — 2026-11-27
+
+A sheet the engine placed and its own check refused.
+
+### Fixed
+
+- `Layout.collides` kept a flat 0.8 mm from every claim, while the layout
+  check's `annotation-crowded` test — written against "the clearance the
+  ENGINE keeps between its own annotation claims" — has since issue #33
+  demanded `max(CROWD_MM, CROWD_FRAC x the label's own height)`, which is
+  1.28 mm for an ordinary 3.2 mm callout. So the engine could place a
+  callout 1.20 mm from a view caption, accept the placement, and then
+  fail the finished sheet for it. There was no lever: the caption goes
+  where its view goes, and every rung the callout was offered was equally
+  legal, so the sheet could not be drawn at all. `place_callouts` now
+  asks for the readability clearance and `collides` takes a `pad`; every
+  other claim still asks the old question, so a view or a table tight
+  against its neighbour keeps the spot it had.
+
 ## v0.16.10 — 2026-11-27
 
 A second leader onto the feature a callout already named.

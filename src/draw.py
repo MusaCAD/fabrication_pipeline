@@ -1236,8 +1236,20 @@ class Layout:
         # own area and are not drawing area (issue #28)
         return not any(self._overlap(r, b, 0.0) for _n, b in self.blocks)
 
-    def collides(self, r, ignore=()) -> bool:
-        pad = self.ctx.mm(0.8)
+    def collides(self, r, ignore=(), pad=None) -> bool:
+        """0.8 mm from every claim, unless the caller asks for more.
+
+        0.8 mm is enough to keep two pieces of ink apart, and for most
+        claims that is the whole question. It is NOT enough to keep two
+        LABELS reading as two labels: a stranger that lands within
+        ANNO_READ_FRAC of a label's own height reads as a line of the
+        column it fell into, which is what the layout check measures
+        (issue #33). The check's threshold was written as "the clearance
+        the engine keeps", so the engine has to keep it — and with a flat
+        0.8 it did not, so on a 3.2 mm label it could place a callout
+        1.20 mm from a view caption and then fail its own sheet for it,
+        with nothing in the manifest able to move either one."""
+        pad = self.ctx.mm(0.8) if pad is None else pad
         return any(self._overlap(r, c[:4], pad) for c in self.claims
                    if c[5] not in ignore)
 
@@ -2751,10 +2763,15 @@ def place_callouts(ctx, layout, callouts, view_jobs, offs, reserve=None,
                         (f"over:{over}" if over else
                          (f"head:{clash}" if clash else None)))
 
+        # what two labels need between them to read as two (issue #34);
+        # never less than the 0.8 mm every claim keeps
+        read_clear = max(ctx.mm(0.8), ANNO_READ_FRAC * h)
+
         def fits(ink, over_caption):
             r = (ink[0], ink[1], ink[2], ink[3])
             return layout.inside(r) and not layout.collides(
-                r, ignore=("caption",) if over_caption else ())
+                r, ignore=("caption",) if over_caption else (),
+                pad=read_clear)
 
         def try_rung(dy, kdx, last_resort=False, over_caption=False,
                      strict=False):
