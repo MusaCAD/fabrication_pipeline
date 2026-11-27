@@ -5,6 +5,24 @@ All notable changes to this project. Versions follow
 when the drawing output or the manifest format gains something, the patch
 number for fixes.
 
+## v0.16.5 — 2026-11-27
+
+An empty revision table on a taller paper.
+
+### Fixed
+
+- **Every cell of the revision table printed `-` on A3 portrait.** The table
+  hugs the sheet's right edge and its TOP, and `SheetContext` had `fx` to move
+  a title-block x with the right edge but nothing to move a y with the top.
+  That was enough while the only bigger papers used were LANDSCAPE, where the
+  height does not change and the widening's y is 0. A3 portrait grows the
+  height by 683.7 template units, so `rev_row_positional` wrote its rows that
+  far below their own table: none of the five positional replacements matched,
+  and the sheet went out with no revision history at all. `SheetContext.fy`
+  moves a y with the top, and the revision rows use it. The title block and
+  the parts row are bottom-anchored and are unaffected, so every A4 sheet
+  redraws byte for byte.
+
 ## v0.16.4 — 2026-11-26
 
 A dimension's value printed across the part it dimensions.

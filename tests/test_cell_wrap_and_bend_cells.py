@@ -208,3 +208,45 @@ class LabelOnGeometry(unittest.TestCase):
         self.assertEqual(draw._clear_labels_first(_Ctx(), (), cands, lay, "x"),
                          cands)
         self.assertEqual(lay.faults, [])
+
+
+class _WideCtx:
+    """A context on a bigger paper: widened right AND up."""
+    def __init__(self, dx, dy):
+        self.geom = {"widen": (dx, dy)}
+
+    def fx(self, x):
+        return x + self.geom["widen"][0]
+
+    def fy(self, y):
+        return y + self.geom["widen"][1]
+
+
+class RevisionRowsOnBiggerPaper(unittest.TestCase):
+    """The revision table hugs the sheet's right edge AND its top. fx alone
+    was enough while the only wider papers were LANDSCAPE, where the height
+    does not change; on A3 portrait the rows were written 683.7 units below
+    their own table and every cell of it printed '-'."""
+
+    DX, DY = 544.265, 683.736          # the real A3-portrait widening
+
+    def test_rows_travel_with_the_top_and_the_right_edge(self):
+        rows = draw.rev_row_positional({}, {}, _WideCtx(self.DX, self.DY))
+        self.assertTrue(rows)
+        ys = {r["y"] for r in rows}
+        self.assertEqual(ys, {y + self.DY for y in draw.REV_ROW_YS[:1]},
+                         "one default INITIAL RELEASE row, moved up")
+        xs = sorted({r["x"] for r in rows})
+        self.assertEqual(xs, sorted(x + self.DX for x in draw.REV_COLS))
+
+    def test_a4_is_unchanged(self):
+        """widen is (0, 0) on A4, so every sheet drawn before keeps its row."""
+        rows = draw.rev_row_positional({}, {}, _WideCtx(0.0, 0.0))
+        self.assertEqual({r["y"] for r in rows}, set(draw.REV_ROW_YS[:1]))
+
+    def test_the_row_still_carries_its_values(self):
+        rows = draw.rev_row_positional({}, {}, _WideCtx(self.DX, self.DY))
+        vals = [r["new"] for r in rows]
+        self.assertIn("INITIAL RELEASE", vals)
+        self.assertIn("00", vals)
+        self.assertIn("Er. P. PRANAY", vals)

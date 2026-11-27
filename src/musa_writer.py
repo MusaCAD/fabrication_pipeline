@@ -607,6 +607,18 @@ class SheetContext:
         they travel with it (common.sheet_geom's `widen`)."""
         return x + self.geom["widen"][0]
 
+    def fy(self, y: float) -> float:
+        """A title-block y in TEMPLATE units for TOP-anchored furniture.
+
+        The revision table hugs the sheet's TOP edge, so on a taller paper it
+        travels with it. fx alone was enough while the only wider papers were
+        LANDSCAPE, where the height does not change and widen[1] is 0; on A3
+        portrait the height grows by 683.7 units and the revision rows were
+        written that far below their own table, leaving it reading '-'.
+        The title block and parts row are BOTTOM-anchored and do not use this.
+        """
+        return y + self.geom["widen"][1]
+
     # printed-mm -> sheet units (for annotation sizes that must print at a
     # constant paper size regardless of sheet scale)
     def mm(self, v: float) -> float:

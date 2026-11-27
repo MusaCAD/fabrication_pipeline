@@ -5808,10 +5808,13 @@ REV_ROW_YS = (1587.9783693373156, 1559.5849982286345, 1531.1916271199552)
 def rev_row_positional(m=None, sheet=None, ctx=None):
     """Fill revision-table rows from the sheet's "revisions" (falling back
     to the manifest-level list); default: one INITIAL RELEASE row. The
-    revision table hugs the sheet's right edge, so on a wider paper its
-    columns travel with it (SheetContext.fx)."""
+    revision table hugs the sheet's right edge AND its top, so on a bigger
+    paper its columns travel with one (SheetContext.fx) and its rows with
+    the other (fy) -- on A3 portrait the rows were written 683.7 units below
+    their own table and every cell printed '-'."""
     from common import today
     fx = ctx.fx if ctx is not None else (lambda x: x)
+    fy = ctx.fy if ctx is not None else (lambda y: y)
     revs = ((sheet or {}).get("revisions")
             or (m or {}).get("revisions")) or [
         {"rev": "00", "desc": "INITIAL RELEASE", "by": "Er. P. PRANAY",
@@ -5822,7 +5825,8 @@ def rev_row_positional(m=None, sheet=None, ctx=None):
                 rv.get("by", "Er. P. PRANAY"), rv.get("approved", "-"),
                 rv.get("date") or today())
         for x, val in zip(REV_COLS, vals):
-            out.append({"content": "-", "x": fx(x), "y": row_y, "new": val})
+            out.append({"content": "-", "x": fx(x), "y": fy(row_y),
+                        "new": val})
     return out
 
 
