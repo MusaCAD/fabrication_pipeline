@@ -3910,7 +3910,8 @@ def place_fcfs(ctx, layout, gdt, view_jobs, offs, callout_rects, datum_pos,
                 # (ISO 1101 5.2); on a feature of size it meets the size
                 # dimension instead, which carries its own arrows
                 recs.append(arrowhead(tip, (tip[0] - land[0],
-                                            tip[1] - land[1]), ctx.mm(2.5)))
+                                            tip[1] - land[1]), ctx.mm(2.5),
+                                      props=mw.P_ANNO))
             _claim_leader_ink(ctx, layout, tip, land, f"fcf-{tgt}")
     return recs
 
@@ -4629,8 +4630,13 @@ def place_angle_refs(ctx, layout, spec, view_jobs, offs, geom):
     return recs
 
 
-def arrowhead(tip, direction, size):
-    """Filled triangle as a SOLID hatch (plot arrows for the cutting plane)."""
+def arrowhead(tip, direction, size, props=mw.P):
+    """Filled triangle as a SOLID hatch (plot arrows for the cutting plane).
+
+    `props` defaults to the drawing's own ink, which is right for the cutting
+    plane's sight arrows. An ANNOTATION's arrowhead must carry that
+    annotation's props: a feature-control frame's leader was magenta and its
+    arrowhead black, because this took no props at all."""
     dx, dy = direction
     ln = math.hypot(dx, dy) or 1.0
     dx, dy = dx / ln, dy / ln
@@ -4638,7 +4644,7 @@ def arrowhead(tip, direction, size):
     b = (tip[0] - dx * size, tip[1] - dy * size)
     p1 = (b[0] + px * size * 0.35, b[1] + py * size * 0.35)
     p2 = (b[0] - px * size * 0.35, b[1] - py * size * 0.35)
-    return mw.hatch([[tip, p1, p2]], "SOLID")
+    return mw.hatch([[tip, p1, p2]], "SOLID", props=props)
 
 
 def cutting_plane(ctx, layout, front_job, f_off, label, projection="below",

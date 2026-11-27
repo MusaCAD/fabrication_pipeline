@@ -323,3 +323,31 @@ class PictorialIsNotReserved(unittest.TestCase):
         centring sum or it drags the views off centre."""
         src = (ROOT / "src" / "draw.py").read_text()
         self.assertIn('c[5] not in ("reserved", "pictorial")', src)
+
+
+class AnnotationArrowheadsCarryTheirProps(unittest.TestCase):
+    """A feature-control frame's leader was magenta and its arrowhead black:
+    arrowhead() took no props, so every caller got the drawing's own ink. The
+    cutting plane's sight arrows DO want that, which is why it is the default,
+    but an annotation's arrowhead must match its annotation."""
+
+    # a HATCH record carries its props on the FIRST line and the pattern
+    # name on the second, so the props are not at the end of the record
+    def _props_line(self, rec):
+        self.assertTrue(rec.startswith("HATCH"))
+        return rec.splitlines()[0]
+
+    def test_default_is_the_drawing_ink(self):
+        rec = draw.arrowhead((0.0, 0.0), (1.0, 0.0), 2.5)
+        self.assertTrue(self._props_line(rec).endswith(mw.P))
+
+    def test_annotation_props_are_honoured(self):
+        rec = draw.arrowhead((0.0, 0.0), (1.0, 0.0), 2.5, props=mw.P_ANNO)
+        self.assertTrue(self._props_line(rec).endswith(mw.P_ANNO))
+        self.assertNotEqual(mw.P_ANNO, mw.P)
+        self.assertNotEqual(rec, draw.arrowhead((0.0, 0.0), (1.0, 0.0), 2.5))
+
+    def test_the_fcf_leader_passes_them(self):
+        src = (ROOT / "src" / "draw.py").read_text()
+        i = src.index("on a SURFACE the leader ends in an arrowhead")
+        self.assertIn("props=mw.P_ANNO", src[i:i + 500])

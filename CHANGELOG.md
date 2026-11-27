@@ -5,6 +5,19 @@ All notable changes to this project. Versions follow
 when the drawing output or the manifest format gains something, the patch
 number for fixes.
 
+## v0.16.9 — 2026-11-27
+
+A magenta annotation with a black arrowhead.
+
+### Fixed
+
+- **A feature-control frame's leader was magenta and its arrowhead black.**
+  `arrowhead()` took no props at all, so every caller got the drawing's own
+  ink. That is right for the cutting plane's sight arrows, which is why it
+  stays the default, but an annotation's arrowhead has to carry its own
+  annotation's props. The FCF leader now passes them, and the colour-scheme
+  rule -- annotation magenta, drawing black -- holds on every record.
+
 ## v0.16.8 — 2026-11-27
 
 The other path a dimension's value could print across the part.
