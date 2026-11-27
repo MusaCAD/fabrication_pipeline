@@ -296,3 +296,30 @@ class CellInkFitsItsRow(unittest.TestCase):
             ink = (len(lines) * h
                    * mw.MTEXT_LINE_SPACING * mw.PARTS_CELL_SPACING)
             self.assertLessEqual(ink, mw.PARTS_ROW_H, f"column {key!r}")
+
+
+class PictorialIsNotReserved(unittest.TestCase):
+    """A dimension may not end inside the pictorial frame. The stamp is
+    opaque, so a dimension line or extension line that reaches into it is
+    simply not printed -- which is how a 196 dimension came to stop on the
+    frame's edge. The box used to claim kind "reserved" alongside the
+    parts-table band, and the dim-band test ignores "reserved" by design."""
+
+    def test_claim_kind_is_distinct(self):
+        src = (ROOT / "src" / "draw.py").read_text()
+        self.assertIn('"pictorial-box", "pictorial")', src)
+        self.assertNotIn('"pictorial-box", "reserved")', src)
+
+    def test_dim_band_does_not_ignore_it(self):
+        src = (ROOT / "src" / "draw.py").read_text()
+        i = src.index("layout.collides(band, ignore=")
+        line = src[i:src.index("\n", i)]
+        self.assertNotIn("pictorial", line,
+                         "the dim band must NOT ignore the pictorial")
+        self.assertIn("reserved", line, "the table band is still ignored")
+
+    def test_centring_still_excludes_it(self):
+        """It is placed in the corner by design, so it must stay out of the
+        centring sum or it drags the views off centre."""
+        src = (ROOT / "src" / "draw.py").read_text()
+        self.assertIn('c[5] not in ("reserved", "pictorial")', src)

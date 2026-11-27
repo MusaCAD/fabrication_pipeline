@@ -5,6 +5,21 @@ All notable changes to this project. Versions follow
 when the drawing output or the manifest format gains something, the patch
 number for fixes.
 
+## v0.16.7 — 2026-11-27
+
+A dimension ending inside the opaque pictorial.
+
+### Fixed
+
+- **A dimension could run its extension line into the pictorial frame and
+  stop there.** The box claimed kind `"reserved"` alongside the parts-table
+  band, and the dim-band test ignores `"reserved"` by design, so nothing
+  stopped a dimension reaching into it. The stamp is opaque, so that part of
+  the dimension is not printed at all -- the same class of fault as a leader
+  hidden under it. The box now claims its own kind, which the band test does
+  not ignore, while the centring sum still excludes it so the frame does not
+  drag the views off centre.
+
 ## v0.16.6 — 2026-11-27
 
 The row rule printing through the material it names.

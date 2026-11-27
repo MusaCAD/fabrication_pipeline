@@ -1786,6 +1786,11 @@ def _place_dim(ctx, layout, cands, label, grow=0.0):
         claim = (rect[0] - grow, rect[1] - grow, rect[2] + grow, rect[3] + grow)
         if not layout.inside(claim) or layout.collides(claim):
             continue
+        # NOT the pictorial: its stamp is opaque, so a dimension line or an
+        # extension line ending inside that frame is simply not printed. It
+        # used to claim kind "reserved" with the parts-table band, which this
+        # ignores by design, and a 196 dimension ran its extension line into
+        # the frame and stopped there.
         if layout.collides(band, ignore=("line", "view", "reserved")):
             continue
         if i > 0:
@@ -6024,7 +6029,7 @@ def pictorial_box(ctx, layout, png=None, zones=(), floor=None):  # noqa: C901
     x1, y1 = x0 + w, y0 + hh
     layout.claim((x0 - ctx.mm(1.0), y0 - ctx.mm(1.0),
                   x1 + ctx.mm(1.0), y1 + ctx.mm(1.0)),
-                 "pictorial-box", "reserved")
+                 "pictorial-box", "pictorial")
     # the check reads the finished sheet and would otherwise take this
     # frame for a view of its own (issue #20)
     ctx._pictorial_box = (x0, y0, x1, y1)
@@ -6054,7 +6059,7 @@ def content_balance(layout):
     centre."""
     mid = (layout.area[0] + layout.area[2]) / 2.0
     xs = [(c[0], c[2]) for c in layout.claims
-          if c[5] != "reserved"
+          if c[5] not in ("reserved", "pictorial")
           and (not c[4].startswith("notes-block")
                or (c[0] > mid and c[2] - c[0] > (layout.area[2]
                                                  - layout.area[0]) * 0.35))]
