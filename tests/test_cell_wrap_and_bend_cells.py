@@ -250,3 +250,49 @@ class RevisionRowsOnBiggerPaper(unittest.TestCase):
         self.assertIn("INITIAL RELEASE", vals)
         self.assertIn("00", vals)
         self.assertIn("Er. P. PRANAY", vals)
+
+
+class CellInkFitsItsRow(unittest.TestCase):
+    """The test that was missing. fit_cell_text was checked against my own
+    model of the line pitch, and the model was wrong: MTEXT's `line_spacing`
+    is a MULTIPLIER on its 5/3 base pitch, not the pitch, so a value of 1.2
+    gave 2.0 h of leading rather than 1.2 h. Two lines then stood 37.5 units
+    tall in a 30-unit row and the row's top rule printed through the middle of
+    the first line on 15 sheets of a real pack.
+
+    So this asserts the ink height MusaCAD will actually lay down, computed
+    the way mtext_ink computes it, and not the way fit_cell_text assumes it.
+    """
+
+    MATERIALS = (
+        "SILICONE 1.5 THK", "AA5052-H32, 2.0 THK", "AISI 304, 2.0 THK",
+        "GI SHEET SGCC 1.0", "PC UV-STAB V-0 2.5", "AISI 301 SP TEMPER 0.5",
+        "AA6063-T6 BLACK ANODISED", "EN AC-44300", "PPS GF40", "-",
+    )
+
+    def _col(self, key="material"):
+        return next(xr - xl for k, xl, xr in mw.PARTS_COLS if k == key)
+
+    def test_ink_fits_the_row_with_margin(self):
+        col_w = self._col()
+        for v in self.MATERIALS:
+            lines, h = mw.fit_cell_text(v, col_w, mw.PARTS_ROW_H)
+            ink = (len(lines) * h
+                   * mw.MTEXT_LINE_SPACING * mw.PARTS_CELL_SPACING)
+            self.assertLessEqual(
+                ink, mw.PARTS_ROW_H,
+                f"{v!r} lays down {ink:.2f} units in a {mw.PARTS_ROW_H:.2f} "
+                f"row: the rule would print through it")
+            self.assertGreaterEqual(
+                (mw.PARTS_ROW_H - ink) / 2 * 0.180175, 0.3,
+                f"{v!r} has under 0.3 mm of margin")
+
+    def test_ink_fits_every_column(self):
+        """A long value in a NARROW column wraps to more lines, which is where
+        the height runs out first."""
+        for key, xl, xr in mw.PARTS_COLS:
+            lines, h = mw.fit_cell_text("AA5052-H32, 2.0 THK", xr - xl,
+                                        mw.PARTS_ROW_H)
+            ink = (len(lines) * h
+                   * mw.MTEXT_LINE_SPACING * mw.PARTS_CELL_SPACING)
+            self.assertLessEqual(ink, mw.PARTS_ROW_H, f"column {key!r}")

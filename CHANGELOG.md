@@ -5,6 +5,27 @@ All notable changes to this project. Versions follow
 when the drawing output or the manifest format gains something, the patch
 number for fixes.
 
+## v0.16.6 — 2026-11-27
+
+The row rule printing through the material it names.
+
+### Fixed
+
+- **v0.16.2's cell-margin fix made the overflow six times worse.** MTEXT's
+  `line_spacing` is a MULTIPLIER on its own 5/3 base pitch, not the pitch, so
+  setting it to 1.2 gave 2.0 h of leading where 1.2 h was intended. Two lines
+  then stood 37.5 units tall in a 30-unit row and the row's top rule printed
+  through the middle of the first line -- the alloy or grade -- on 15 sheets
+  of a real pack. It is 0.72 now, which times 5/3 is the 1.2 h always meant,
+  and `fit_cell_text` sizes against the pitch MusaCAD will really use rather
+  than against its own model of it. Every material fits with 0.67 mm of
+  margin at full text size.
+
+  The fix had been checked by arithmetic against that same wrong model and
+  never against a rendered cell, so it reported success while printing
+  through the text. The new test computes the ink height the way `mtext_ink`
+  computes it, for every material and every column.
+
 ## v0.16.5 — 2026-11-27
 
 An empty revision table on a taller paper.

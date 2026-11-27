@@ -751,11 +751,13 @@ TB_TEXT_H = 9.365868942101082
 
 
 PARTS_CELL_PAD = 5.0        # template units of clear space each side
-# MTEXT's own 5/3 line pitch is generous prose leading. In a 30-unit table row
-# two lines of it leave 0.1 mm of paper above the first line, so the text sits
-# on the rule. Table leading is tighter than prose leading: at 1.2 the same two
-# lines keep full-size text AND about 0.7 mm of margin top and bottom.
-PARTS_CELL_SPACING = 1.2
+# MTEXT's own 5/3 line pitch is generous prose leading; a table wants tighter.
+# line_spacing is a MULTIPLIER ON that 5/3, not the pitch itself, so the 1.2
+# this once held made the leading 2.0 h rather than the 1.2 h intended -- two
+# lines then stood 37.5 units tall in a 30-unit row and the row's top rule ran
+# through the middle of the first line on 15 sheets. 0.72 x 5/3 is the 1.2 h
+# that was always meant. Effective pitch is MTEXT_LINE_SPACING * this.
+PARTS_CELL_SPACING = 0.72
 PARTS_TEXT_FLOOR = 0.85     # never shrink title-block text below this ratio
 
 
@@ -806,7 +808,8 @@ def fit_cell_text(v: str, col_w: float, row_h: float) -> tuple[list[str], float]
         # glyph_w is linear in h, so invert it directly
         widest = max(glyph_w(s, 1.0) for s in lines) or 1.0
         h_w = avail / widest
-        h_v = row_h * 0.90 / (nl * PARTS_CELL_SPACING)
+        # the pitch MusaCAD will really use, not the multiplier
+        h_v = row_h * 0.90 / (nl * MTEXT_LINE_SPACING * PARTS_CELL_SPACING)
         h = min(TB_TEXT_H, h_w, h_v)
         if h > best[1]:
             best = (lines, h)
