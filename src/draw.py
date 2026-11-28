@@ -7393,17 +7393,21 @@ def main() -> None:
                         f"missing at {MUSA_PLOT}, so this sheet's DIM labels "
                         f"were never read (build it: tools/build.sh)",
                 "found": "", "waivable": False}]
+        # a split drawing's two sheets share a DRAWING NUMBER, so a finding
+        # reported by that alone does not say which sheet it is on, and two
+        # sheets' worth of faults read as one sheet's
+        shown = part["drg_no"] + (f" SH{part['sheet_of'][0]}"
+                                  if part.get("sheet_of") else "")
         live, done = verify.waived(values, part.get("value_waivers"))
-        value_findings += [f"{part['drg_no']}: {ln}"
-                           for ln in verify.report(live)]
+        value_findings += [f"{shown}: {ln}" for ln in verify.report(live)]
         # the layout check (issue #22): what the sheet LOOKS like, read
         # back off the finished sheet the way the value check reads what
         # it says
         lay_live, lay_waived, lay_warn = sheet_layout_check(
             ctx, out, part.get("layout_waivers") or m.get("layout_waivers"))
-        layout_findings += [f"{part['drg_no']}: {ln}"
+        layout_findings += [f"{shown}: {ln}"
                             for ln in layout_check.report(lay_live)]
-        layout_warnings += [f"{part['drg_no']}: {ln}"
+        layout_warnings += [f"{shown}: {ln}"
                             for ln in layout_check.report(lay_warn)]
         sheets.append({"values": live, "values_waived": done,
                        "layout_faults": lay_live,
@@ -7427,8 +7431,8 @@ def main() -> None:
                                      stamp_rects[part['drg_no'] + sfx])},
                        "logo": ctx.logo_stamp()})
         if lay["unresolved"]:
-            problems.append(f"{part['drg_no']}: {lay['unresolved']}")
-        engine_faults += [f"{part['drg_no']}: {f}"
+            problems.append(f"{shown}: {lay['unresolved']}")
+        engine_faults += [f"{shown}: {f}"
                           for f in lay.get("faults") or []]
         print(f"sheet {idx}/{total}: {out.name}  scale {part['scale']}  "
               + (f"{ctx.paper} {ctx.orientation}  "

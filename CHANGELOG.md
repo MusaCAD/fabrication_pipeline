@@ -33,6 +33,9 @@ A blank that earns a sheet of its own.
   enabled, so disabling it left the blank on both sheets.
 - `"split"` is refused on a part with no flat pattern, and for any view
   but the blank, rather than drawn wrong.
+- Every finding names the SHEET, not just the drawing: a split drawing's
+  two sheets share a number, so "ENC-01: ..." twice over read as one
+  sheet carrying both sheets' faults.
 
 ## v0.16.11 — 2026-11-27
 
