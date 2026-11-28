@@ -4468,7 +4468,19 @@ def place_notes(ctx, layout, notes, rows_h):
             for k, t in enumerate(rows)]
 
 
-BEND_HEADERS = ("NO.", "ANGLE", "IN. R", "DIR", "FLANGE")
+# NO DIR COLUMN (issue #36). A bend table conventionally carries one, and
+# this one printed SheetMetal's `invert` flag — an INPUT whose sense depends
+# on which edge the wall grows from, so it read UP for a bend that goes away
+# from the face the sheet shows on seven of a project's nine formed parts.
+# Measuring it instead covers only the FIRST bend of each chain: a sibling
+# has already grown the bounding box, so 16 of that project's 25 bends could
+# not be established and fell back to the very flag being replaced. A column
+# that is right two thirds of the time, with nothing on the sheet to say
+# which rows those are, is worse than no column: a formed part bent the
+# wrong way is scrap. The fold directions are in the folded views the sheet
+# already draws and in the STEP that ships with it, and `toward` is still
+# recorded per bend for whatever can establish the rest.
+BEND_HEADERS = ("NO.", "ANGLE", "IN. R", "FLANGE")
 # a bend table may drop a step smaller than the notes before it gives up:
 # it is a handful of numbers, and losing it loses the bend spec entirely
 BEND_TABLE_HEIGHTS = (3.0, 2.5, 2.0, 1.8)
@@ -4477,27 +4489,14 @@ BEND_TABLE_HEIGHTS = (3.0, 2.5, 2.0, 1.8)
 def bend_rows(part):
     """One row per modelled bend, in the order the part is formed.
 
-    DIR is where the material goes relative to THE FACE THIS SHEET SHOWS
-    (issue #36): UP toward the reader, DOWN away. It was the model's
-    `invert` flag, which is an input to SheetMetal whose sense depends on
-    the edge the wall grows from — on one part invert=False folds toward
-    +Z and on the next toward -Z — so the column read UP for a bend that
-    goes away on seven of this project's nine formed parts, and nothing
-    on the sheet distinguished them. `toward` is measured off the model;
-    where an older analysis has none, the old flag is used as before."""
+    There is no DIR column: see BEND_HEADERS for why the pipeline will
+    not print a fold direction it cannot establish for every row."""
     fp = part.get("flat_pattern") or {}
-    view = (fp.get("view") or "+Z").strip()
     rows = []
     for i, b in enumerate(fp.get("bends", []), start=1):
-        toward = b.get("toward")
-        if toward:
-            dirn = "UP" if toward == view else "DOWN"
-        else:
-            dirn = "DOWN" if b.get("invert") else "UP"
         rows.append((str(i),
                      f"{b['angle_deg']:g}%%d",
                      f"R{b['radius_mm']:g}",
-                     dirn,
                      f"{b['length_mm']:g}"))
     return rows
 

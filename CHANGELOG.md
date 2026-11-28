@@ -17,11 +17,18 @@ A bend table that told the vendor to fold the wrong way.
   next toward -Z. So the column read UP for a bend that goes AWAY from
   the face the sheet shows on seven of a project's nine formed parts,
   with nothing on the sheet to tell them apart — and a formed part bent
-  the wrong way is scrap. `fc_shapes.bend_features` now MEASURES which
-  way the material went, by the feature's own bounding box against its
-  parent's, and `draw.bend_rows` reads it against the face the flat
-  pattern shows. An analysis written before this carries no measurement
-  and falls back to the old flag, so an existing set redraws as it did.
+  the wrong way is scrap.
+- **The column is gone.** `fc_shapes.bend_features` now MEASURES which
+  way the material went, from the feature's own bounding box against its
+  parent's, but that establishes only the FIRST bend of each chain: a
+  sibling has already grown the box, so 16 of the project's 25 bends came
+  back unknown and would have fallen back to the very flag being
+  replaced. A direction that is right two thirds of the time, with
+  nothing on the sheet to say which rows those are, is worse than none.
+  The table is NO. / ANGLE / IN. R / FLANGE, the fold directions are in
+  the folded views the sheet already draws and in the STEP that ships
+  with it, and `toward` is recorded per bend for whatever can later
+  establish the rest.
 
 ## v0.17.0 — 2026-11-28
 
