@@ -78,6 +78,24 @@ def bend_features(doc):
         parents = [s.Name for s in obj.OutList
                    if getattr(s, "Shape", None) is not None
                    and not s.Shape.isNull() and s.Shape.Solids]
+        # WHICH WAY THE MATERIAL ACTUALLY WENT, measured, not inferred from
+        # `invert` (issue #36). `invert` is an input to SheetMetal and its
+        # sense depends on the edge the wall grows from: on one part
+        # invert=False folds toward +Z and on the next it folds toward -Z.
+        # A bend table that prints it as a DIRECTION therefore tells the
+        # vendor to bend the wrong way on some parts and the right way on
+        # others, with nothing on the sheet to tell them apart. The feature's
+        # own bounding box against its parent's says where the material
+        # went, and costs no boolean.
+        toward = None
+        par = next((o for o in obj.OutList
+                    if getattr(o, "Shape", None) is not None
+                    and not o.Shape.isNull() and o.Shape.Solids), None)
+        if par is not None and not obj.Shape.isNull():
+            mine, theirs = obj.Shape.BoundBox, par.Shape.BoundBox
+            up, down = mine.ZMax - theirs.ZMax, theirs.ZMin - mine.ZMin
+            if max(up, down) > 1e-6:
+                toward = "+Z" if up >= down else "-Z"
         out.append({
             "name": obj.Name,
             "label": obj.Label,
@@ -85,6 +103,7 @@ def bend_features(doc):
             "radius_mm": round(float(obj.radius), 3),
             "length_mm": round(float(getattr(obj, "length", 0.0)), 3),
             "invert": bool(getattr(obj, "invert", False)),
+            "toward": toward,
             "bend_type": str(getattr(obj, "BendType", "")),
             "parents": parents,
         })

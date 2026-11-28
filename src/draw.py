@@ -4475,14 +4475,29 @@ BEND_TABLE_HEIGHTS = (3.0, 2.5, 2.0, 1.8)
 
 
 def bend_rows(part):
-    """One row per modelled bend, in the order the part is formed."""
+    """One row per modelled bend, in the order the part is formed.
+
+    DIR is where the material goes relative to THE FACE THIS SHEET SHOWS
+    (issue #36): UP toward the reader, DOWN away. It was the model's
+    `invert` flag, which is an input to SheetMetal whose sense depends on
+    the edge the wall grows from — on one part invert=False folds toward
+    +Z and on the next toward -Z — so the column read UP for a bend that
+    goes away on seven of this project's nine formed parts, and nothing
+    on the sheet distinguished them. `toward` is measured off the model;
+    where an older analysis has none, the old flag is used as before."""
     fp = part.get("flat_pattern") or {}
+    view = (fp.get("view") or "+Z").strip()
     rows = []
     for i, b in enumerate(fp.get("bends", []), start=1):
+        toward = b.get("toward")
+        if toward:
+            dirn = "UP" if toward == view else "DOWN"
+        else:
+            dirn = "DOWN" if b.get("invert") else "UP"
         rows.append((str(i),
                      f"{b['angle_deg']:g}%%d",
                      f"R{b['radius_mm']:g}",
-                     "DOWN" if b.get("invert") else "UP",
+                     dirn,
                      f"{b['length_mm']:g}"))
     return rows
 

@@ -5,6 +5,24 @@ All notable changes to this project. Versions follow
 when the drawing output or the manifest format gains something, the patch
 number for fixes.
 
+## v0.17.1 — 2026-11-28
+
+A bend table that told the vendor to fold the wrong way.
+
+### Fixed
+
+- The bend table's DIR column printed SheetMetal's `invert` flag as
+  UP/DOWN. `invert` is an INPUT, and its sense depends on which edge the
+  wall grows from: on one part invert=False folds toward +Z and on the
+  next toward -Z. So the column read UP for a bend that goes AWAY from
+  the face the sheet shows on seven of a project's nine formed parts,
+  with nothing on the sheet to tell them apart — and a formed part bent
+  the wrong way is scrap. `fc_shapes.bend_features` now MEASURES which
+  way the material went, by the feature's own bounding box against its
+  parent's, and `draw.bend_rows` reads it against the face the flat
+  pattern shows. An analysis written before this carries no measurement
+  and falls back to the old flag, so an existing set redraws as it did.
+
 ## v0.17.0 — 2026-11-28
 
 A blank that earns a sheet of its own.
