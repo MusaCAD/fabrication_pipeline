@@ -118,6 +118,81 @@ def sheet_parts(m: dict) -> list[dict]:
     return [p for p in m["parts"] if p.get("sheet", True)]
 
 
+# Which annotation keys carry a "view" and so belong to one view's sheet
+_VIEW_KEYED = ("callouts", "location_dims", "threads", "angle_refs")
+
+
+def _for_view(part: dict, keep, rename=None) -> dict:
+    """A copy of `part` carrying only the annotations whose view is in
+    `keep`, with those views renamed if asked.
+
+    A split sheet must state what IT draws and nothing else: the value
+    check reads the part it is given, so a sheet carrying its sibling's
+    callouts in the manifest and not on the paper would be reported as
+    missing them."""
+    out = dict(part)
+    for key in _VIEW_KEYED:
+        items = part.get(key)
+        if not items:
+            continue
+        got = []
+        for it in items:
+            v = it.get("view", "front")
+            if v not in keep:
+                continue
+            got.append(dict(it, view=(rename or {}).get(v, v))
+                       if rename else it)
+        out[key] = got
+    g = part.get("gdt")
+    if g:
+        out["gdt"] = {k: list(v) for k, v in g.items()}
+    return out
+
+
+def part_sheets(part: dict) -> list[tuple[dict, str]]:
+    """One part, and the continuation sheet it asks for (issue #35).
+
+    A sheet-metal part can run out of callout COLUMN long before it runs
+    out of paper: the folded views and the developed blank are stacked on
+    one sheet and share one column, and it is the blank's hole families
+    that need naming. E-101 reached eleven of them, and no arrangement of
+    eleven leaders reads — every spare rung is somebody else's.
+
+    `"split": "flat"` gives the blank a sheet of its own under the SAME
+    drawing number, which is what CLAUDE.md's "i OF n" has always meant:
+    SHEET 1 OF 2 keeps the folded views and whatever is authored for them,
+    SHEET 2 OF 2 is the blank ALONE, full height, with the callouts and
+    dimensions authored for it and the bend table that belongs with it.
+    Each sheet is plotted to its own PDF and the two merge back into the
+    drawing's own file, exactly as a two-sheet drawing already did."""
+    want = part.get("split")
+    if not want:
+        return [(part, "")]
+    if want != "flat":
+        die(f"{part['drg_no']}: \"split\": {want!r} — only \"flat\" is "
+            "understood (the developed blank is the view that earns a "
+            "sheet of its own)")
+    if not (part.get("flat_pattern") or {}).get("enabled"):
+        die(f"{part['drg_no']}: \"split\": \"flat\" but this part has no "
+            "flat pattern to put on the second sheet")
+    first = _for_view(part, {"front", "section", "aux", "detail"})
+    first["flat_pattern"] = dict(part["flat_pattern"], enabled=False)
+    if not part["section"].get("enabled") and not part.get("aux_view"):
+        # nothing else would be the second view, so say so: the composer
+        # takes the flat PROJECTION whenever one exists and never asks
+        # whether the flat pattern is enabled
+        first["_single_view"] = "front"
+    first["sheet_of"] = [1, 2]
+    # the blank alone: its own view becomes the sheet's only view, so the
+    # annotations authored against "flat" are read as that view's
+    second = _for_view(part, {"flat"}, rename={"flat": "front"})
+    second["_single_view"] = "flat"
+    second["section"] = {"enabled": False}
+    second.pop("aux_view", None)
+    second["sheet_of"] = [2, 2]
+    return [(first, ""), (second, "_SH2")]
+
+
 def _cross(a, b):
     return [a[1] * b[2] - a[2] * b[1],
             a[2] * b[0] - a[0] * b[2],
@@ -6335,6 +6410,13 @@ def _compose_part_sheet(m, part, proj, dx=0.0, reserve=None,
         if part["section"]["enabled"] else None
     aux = proj.get(f"{part['part_id']}:aux") if not section else None
     flat = proj.get(f"{part['part_id']}:flat") if not (section or aux) else None
+    # a continuation sheet drawing ONE view: that view becomes the sheet's
+    # front view and there is no second, so it gets the whole drawing area
+    # and the whole callout column (issue #35)
+    lone = part.get("_single_view")
+    if lone:
+        front = proj[f"{part['part_id']}:{lone}"]
+        section = aux = flat = None
     projection = part["section"].get("projection", "below")
     if aux or flat:
         projection = "below"
@@ -6627,6 +6709,13 @@ def _compose_part_sheet(m, part, proj, dx=0.0, reserve=None,
         # dimension band, not between the view and its dims
         ctx.entities += _view_label(ctx, layout, view_jobs[second_name],
                                     offs["section"], second_label)
+    elif lone and lone != "front":
+        # a continuation sheet's only view still has to say which view it
+        # is: it is the blank, not the part (issue #35). The sheet that
+        # keeps the FRONT view needs no caption, as it never had one.
+        ctx.entities += _view_label(ctx, layout, view_jobs["front"],
+                                    offs["front"],
+                                    {"flat": "FLAT PATTERN"}[lone])
     # datums/FCFs before the notes: every one of them is ANCHORED to a view
     # edge or a callout and has a handful of legal spots, while the notes
     # block searches the whole sheet for a free rectangle. Placing the block
@@ -6654,7 +6743,7 @@ def _compose_part_sheet(m, part, proj, dx=0.0, reserve=None,
                                offs, co_rects, datum_pos, dim_rects, lfacs,
                                anchors=anchors)
     layout.release("slot")       # the GD&T is placed; free what it left
-    if flat:
+    if flat or part.get("_single_view") == "flat":
         ctx.entities += place_bend_table(ctx, layout, part, rows_h)
     ctx.entities += place_variants_table(ctx, layout, part, rows_h)
     notes = part.get("fab_notes", []) + part.get("extra_notes", [])
@@ -7278,10 +7367,12 @@ def main() -> None:
     # say for itself: a balloon whose part this view draws no ink of, a
     # leader with no clean knee left (issues #30, #32)
     engine_faults: list = []
-    for idx, part in enumerate(drawn, start=1):
+    expanded = [(pv, sfx) for part in drawn for pv, sfx in part_sheets(part)]
+    total = len(expanded) + (1 if has_asm else 0)
+    for idx, (part, sfx) in enumerate(expanded, start=1):
         ctx, replaced, lay = build_part_sheet(m, part, proj)
-        stamp_rects[part["drg_no"]] = ctx._stamp_rect
-        out = OUTPUT_MUSA_DIR / f"{part['drg_no']}.musa"
+        stamp_rects[part["drg_no"] + sfx] = ctx._stamp_rect
+        out = OUTPUT_MUSA_DIR / f"{part['drg_no']}{sfx}.musa"
         out.write_text(ctx.render())
         # the value check (issue #14): what the manifest states must be
         # what the sheet prints. /export refuses to run on a difference
@@ -7325,12 +7416,15 @@ def main() -> None:
                        "scale": part["scale"], "window": ctx.window,
                        "paper": ctx.paper, "orientation": ctx.orientation,
                        "kind": "part", "section": part["section"]["enabled"],
+                       **({"sheet_of": part["sheet_of"]}
+                          if part.get("sheet_of") else {}),
                        "projection": part["section"].get("projection",
                                                          "below"),
                        "replaced_fields": replaced, "layout": lay,
                        "stamp": {"png": f"output/work/shaded/"
                                         f"{part['part_id']}.png",
-                                 "rect": list(stamp_rects[part['drg_no']])},
+                                 "rect": list(
+                                     stamp_rects[part['drg_no'] + sfx])},
                        "logo": ctx.logo_stamp()})
         if lay["unresolved"]:
             problems.append(f"{part['drg_no']}: {lay['unresolved']}")

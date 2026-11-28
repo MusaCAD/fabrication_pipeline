@@ -5,6 +5,35 @@ All notable changes to this project. Versions follow
 when the drawing output or the manifest format gains something, the patch
 number for fixes.
 
+## v0.17.0 — 2026-11-28
+
+A blank that earns a sheet of its own.
+
+### Added
+
+- `"split": "flat"` on a part gives its developed blank a SHEET OF ITS OWN
+  under the same drawing number — SHEET 1 OF 2 keeps the folded views,
+  SHEET 2 OF 2 is the blank alone, full height, with the callouts and
+  dimensions authored against `"flat"` and the bend table that belongs
+  with it. Each sheet plots to its own PDF and the two merge back into the
+  drawing's file, the way a two-sheet drawing already did (issue #24), so
+  CLAUDE.md's "i OF n" finally means for a part what it has always said.
+  A part can run out of callout COLUMN long before it runs out of paper:
+  the folded views and the blank are stacked on one sheet and share one
+  column, and it is the blank's hole families that need naming. The
+  project's own box reached eleven of them and no arrangement read —
+  every spare rung belonged to somebody else, and moving families into
+  the notes to make room took the sheet the other way until its own view
+  caption had nowhere to go.
+- A continuation sheet draws ONE view, which becomes its front view and
+  takes the whole drawing area and the whole column
+  (`_compose_part_sheet`'s `_single_view`). The sheet that keeps the
+  folded views declares it too: the composer takes the flat PROJECTION
+  whenever one exists and never asked whether the flat pattern was
+  enabled, so disabling it left the blank on both sheets.
+- `"split"` is refused on a part with no flat pattern, and for any view
+  but the blank, rather than drawn wrong.
+
 ## v0.16.11 — 2026-11-27
 
 A sheet the engine placed and its own check refused.
