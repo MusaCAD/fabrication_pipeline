@@ -5,6 +5,26 @@ All notable changes to this project. Versions follow
 when the drawing output or the manifest format gains something, the patch
 number for fixes.
 
+## v0.17.2 — 2026-11-29
+
+A part sheet that says it has no room for a pictorial.
+
+### Fixed
+
+- **`"pictorial": false` crashed /draw on a PART sheet**
+  ([#35](https://github.com/MusaCAD/fabrication_pipeline/issues/35)). The
+  option was added for a crowded assembly sheet and documented for part
+  sheets too; the sheet drew correctly — the box unreserved, the corner
+  drawing area again — and then died writing its own entry in
+  sheets.json, because the part branch always wrote a `stamp` with
+  `list(rect)` and a sheet with no pictorial has no rect. The assembly
+  branch had guarded it since the option was added. Both now go through
+  one `draw.stamp_entry`, which writes no `stamp` key at all for such a
+  sheet; /export already read the key only when it was there. Found by
+  the first real use of the option on a part sheet: a demonstration
+  drawing made to plot identically under `musacad --plot`, which stamps
+  no rasters.
+
 ## v0.17.1 — 2026-11-28
 
 A bend table that told the vendor to fold the wrong way.

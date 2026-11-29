@@ -6093,6 +6093,18 @@ def shaded_png(stem: str) -> Path:
     return SCRATCH_DIR / "shaded" / f"{stem}.png"
 
 
+def stamp_entry(stem: str, rect) -> dict:
+    """What sheets.json says about a sheet's shaded pictorial: the PNG and
+    the box to stamp it into — and NOTHING AT ALL for a sheet that said it
+    has no room for one (`"pictorial": false`), which reserved no box and
+    has no rect to stamp into. /export reads the key only when it is
+    there, so a sheet without a pictorial plots as it is drawn."""
+    if not rect:
+        return {}
+    return {"stamp": {"png": f"output/work/shaded/{stem}.png",
+                      "rect": list(rect)}}
+
+
 PICTORIAL_SIZES = ((42.0, 36.0), (36.0, 31.0), (30.0, 26.0))
 
 
@@ -7439,10 +7451,8 @@ def main() -> None:
                        "projection": part["section"].get("projection",
                                                          "below"),
                        "replaced_fields": replaced, "layout": lay,
-                       "stamp": {"png": f"output/work/shaded/"
-                                        f"{part['part_id']}.png",
-                                 "rect": list(
-                                     stamp_rects[part['drg_no'] + sfx])},
+                       **stamp_entry(part["part_id"],
+                                     stamp_rects[part["drg_no"] + sfx]),
                        "logo": ctx.logo_stamp()})
         if lay["unresolved"]:
             problems.append(f"{shown}: {lay['unresolved']}")
@@ -7483,9 +7493,7 @@ def main() -> None:
                      "replaced_fields": replaced, "layout": lay,
                      "assembly_report": meta,
                      "logo": ctx.logo_stamp()}
-            if ctx._stamp_rect is not None:
-                entry["stamp"] = {"png": "output/work/shaded/assembly.png",
-                                  "rect": list(ctx._stamp_rect)}
+            entry.update(stamp_entry("assembly", ctx._stamp_rect))
             if len(built) > 1:
                 entry["sheet_of"] = [k, len(built)]
             sheets.append(entry)
