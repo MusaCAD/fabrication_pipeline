@@ -181,8 +181,29 @@ def datum_target_problem(target) -> str | None:
         except ValueError:
             pass
         return f"bad datum target {t!r} (want <kind>_r<radius>, e.g. bore_r12.5)"
+    if "_w" in base:
+        # a WIDTH feature of size: two parallel faces, whose datum is
+        # their median plane (issue #38)
+        try:
+            if float(base.rsplit("_w", 1)[1]) > 0:
+                return None
+        except ValueError:
+            pass
+        return (f"bad datum target {t!r} (want <kind>_w<width>, e.g. "
+                "width_w6.35)")
     return (f"bad datum target {t!r} (want one of "
-            f"{', '.join(DATUM_EDGE_TARGETS)} or <kind>_r<radius>)")
+            f"{', '.join(DATUM_EDGE_TARGETS)}, <kind>_r<radius> or "
+            f"<kind>_w<width>)")
+
+
+def frame_symbol_problem(symbol) -> str | None:
+    """A frame's symbol has to be one the sheet can draw: the writer
+    composes the glyph from _FCF_SYMBOLS and an unknown name would fail
+    the sheet in the middle of drawing it."""
+    if str(symbol or "") in mw._FCF_SYMBOLS:
+        return None
+    return (f"bad frame symbol {symbol!r} (want one of "
+            f"{', '.join(sorted(mw._FCF_SYMBOLS))})")
 
 
 def frame_target_problem(target) -> str | None:
@@ -199,13 +220,15 @@ def frame_target_problem(target) -> str | None:
     base = t.partition("@")[0]
     if base == "datum_A_face" or draw.face_target(base) is not None:
         return None
-    if "_r" in base:
-        try:
-            if float(base.rsplit("_r", 1)[1]) > 0:
-                return None
-        except ValueError:
-            pass
-    return (f"bad frame target {t!r} (want <kind>_r<radius>, datum_A_face, "
+    for mark in ("_r", "_w"):
+        if mark in base:
+            try:
+                if float(base.rsplit(mark, 1)[1]) > 0:
+                    return None
+            except ValueError:
+                pass
+    return (f"bad frame target {t!r} (want <kind>_r<radius>, "
+            f"<kind>_w<width>, datum_A_face, "
             f"face_x<coord> / face_y<coord>, or "
             f"{', '.join(sorted(draw.FACE_EDGES))})")
 
@@ -224,6 +247,63 @@ def size_annotations(part: dict, view: str, rad: float) -> list[dict]:
     return [co for co in part.get("callouts") or []
             if co.get("view", "front") == view and "circle_r" in co
             and abs(float(co["circle_r"]) - rad * k) < 0.0015]
+
+
+def width_annotations(part: dict, view: str, width: float) -> list[dict]:
+    """The location dims in `view` that measure `width` (issue #38) —
+    what a WIDTH feature-of-size target attaches to. A detail view's dims
+    are authored in the parent's own millimetres, so the comparison is
+    in true millimetres everywhere."""
+    out = []
+    for sp in part.get("location_dims") or []:
+        if sp.get("view", "front") != view or sp.get("ref"):
+            continue
+        try:
+            a, b = sp["a"], sp["b"]
+            val = abs(b[1] - a[1]) if sp.get("orient") == "v" \
+                else abs(b[0] - a[0])
+        except (KeyError, IndexError, TypeError):
+            continue
+        if abs(val - width) < 0.0015:
+            out.append(sp)
+    return out
+
+
+def width_ambiguity_problem(part: dict, item: dict, kind: str) -> str | None:
+    """Does this width target name exactly ONE width dimension?
+
+    None at all is a failure of its own: a datum triangle or a symmetry
+    frame on a width the drawing does not dimension points at a feature
+    the sheet does not state."""
+    import draw
+    wid, sel = draw._target_width(item.get("target"))
+    if wid is None:
+        return None
+    view = item.get("view", "front")
+    dims = width_annotations(part, view, wid)
+    tgt = item.get("target")
+    if sel is not None:
+        dims = [sp for sp in dims
+                if draw._anchor_matches(
+                    draw.width_anchor(view, wid, (0, 0, 0, 0), None,
+                                      cid=sp.get("id"),
+                                      at=((sp["a"][0] + sp["b"][0]) / 2.0,
+                                          (sp["a"][1] + sp["b"][1]) / 2.0)),
+                    sel)]
+        if not dims:
+            return (f"{kind} target {tgt!r}: no location dim in view "
+                    f"{view!r} matches @{sel} — give the one you mean an "
+                    f"\"id\", or use @x<coord>/@y<coord>")
+    if not dims:
+        return (f"{kind} target {tgt!r}: view {view!r} has no location dim "
+                f"measuring that width — dimension the feature there (a "
+                f"width is a feature of size only once the sheet states "
+                f"it), or name the view that does")
+    if len(dims) > 1:
+        return (f"{kind} target {tgt!r}: view {view!r} carries {len(dims)} "
+                f"dimensions of that width — say which with @<dim id> or "
+                f"@x<coord>/@y<coord>")
+    return None
 
 
 def ambiguity_problem(part: dict, item: dict, kind: str) -> str | None:
@@ -347,16 +427,21 @@ def gdt_problems(part: dict, who: str) -> list[str]:
         if bad:
             out.append(f"{who}: {bad}")
         else:
-            bad = ambiguity_problem(part, d, "datum")
+            bad = (ambiguity_problem(part, d, "datum")
+                   or width_ambiguity_problem(part, d, "datum"))
             if bad:
                 out.append(f"{who}: {bad}")
         letters.add(str(d.get("label", "")).upper())
     for f in g.get("frames", []):
+        bad = frame_symbol_problem(f.get("symbol"))
+        if bad:
+            out.append(f"{who}: {bad}")
         bad = frame_target_problem(f.get("target"))
         if bad:
             out.append(f"{who}: {bad}")
         else:
-            bad = ambiguity_problem(part, f, "frame")
+            bad = (ambiguity_problem(part, f, "frame")
+                   or width_ambiguity_problem(part, f, "frame"))
             if bad:
                 out.append(f"{who}: {bad}")
         for ref in f.get("refs", []) or []:

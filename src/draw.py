@@ -3403,6 +3403,23 @@ def feature_anchor(view, rad, rect, land=None, cid=None, at=None,
             "source": source}
 
 
+def width_anchor(view, width, rect, dline, cid=None, at=None):
+    """A WIDTH feature of size (issue #38): two parallel faces — a plate's
+    thickness, a slot's width, a tongue — whose datum and whose symmetry
+    tolerance belong to its MEDIAN PLANE.
+
+    A feature of size was a RADIUS and nothing else, so a width could not
+    be named at all and the only way to hold a plate central on a boss
+    was a note. The annotation that carries a width is its own location
+    dimension, so that is what a frame attaches under and what a datum
+    triangle stands in line with (ISO 1101) — `rect` is its label's ink
+    and `dline` its (a, b, line_pt, orient), the dimension line itself.
+    `width` is in TRUE millimetres, as the reader sees it."""
+    return {"view": view, "r": None, "w": round(width, 3), "rect": rect,
+            "dim": dline, "land": None, "id": cid,
+            "at": tuple(at) if at is not None else None, "source": "locdim"}
+
+
 def legacy_anchors(callout_rects=None, dim_rects=None, callout_lands=None):
     """Anchor records from the old (view, radius) dicts — what a direct
     caller still passes when it has no anchor list of its own."""
@@ -3436,6 +3453,54 @@ def _anchor_matches(a, sel: str) -> bool:
     return False
 
 
+def _target_width(target):
+    """(width, selector) of a WIDTH feature-of-size target, e.g.
+    `width_w6.35@slot` — the same shape as `<kind>_r<radius>`, read the
+    same way (issue #38). The width is in true millimetres."""
+    t = str(target or "")
+    sel = None
+    if "@" in t:
+        t, _, sel = t.partition("@")
+        sel = sel.strip() or None
+    if "_w" not in t:
+        return None, sel
+    try:
+        return float(t.rsplit("_w", 1)[1]), sel
+    except ValueError:
+        return None, sel
+
+
+def resolve_width_anchor(anchors, view, target):
+    """The ONE width dimension a width target names (issue #38).
+
+    The same rule as a radius target: the view must carry exactly one
+    annotation of that size, and a selector says which when it carries
+    two. A datum triangle on a width nothing dimensions would point at a
+    feature the drawing does not state, so nothing is a failure too."""
+    wid, sel = _target_width(target)
+    if wid is None:
+        return None, None
+    cands = [a for a in anchors if a.get("w") is not None
+             and a["view"] == view and abs(a["w"] - wid) < 0.0015]
+    if sel is not None:
+        named = [a for a in cands if _anchor_matches(a, sel)]
+        if not named:
+            how = ", ".join(_anchor_name(a) for a in cands) or "nothing"
+            return None, (f"{target}: no width dimension in view {view!r} "
+                          f"matches @{sel} ({how} there)")
+        cands = named
+    if not cands:
+        return None, (f"{target}: view {view!r} carries no dimension of "
+                      f"that width — dimension the feature there, or name "
+                      f"the view that does")
+    if len(cands) > 1:
+        how = ", ".join(_anchor_name(a) for a in cands)
+        return None, (f"{target}: view {view!r} carries {len(cands)} "
+                      f"dimensions of that width ({how}) — say which with "
+                      f"@<dim id> or @x<coord>/@y<coord>")
+    return cands[0], None
+
+
 def resolve_feature_anchor(anchors, view, target, lfacs=None):
     """The ONE size annotation a feature-of-size target names.
 
@@ -3444,13 +3509,16 @@ def resolve_feature_anchor(anchors, view, target, lfacs=None):
     sheet — a datum or a frame on the wrong one of two same-size features
     is a drawing that says something the designer did not (issue #7).
     """
+    if _target_width(target)[0] is not None:
+        return resolve_width_anchor(anchors, view, target)
     rad, sel = _target_parts(target)
     if rad is None:
         return None, None
     lf = (lfacs or {}).get(view, 1.0)
     want = round(rad / lf, 3)
     cands = [a for a in anchors
-             if a["view"] == view and abs(a["r"] - want) < 0.0015]
+             if a.get("r") is not None
+             and a["view"] == view and abs(a["r"] - want) < 0.0015]
     if sel is not None:
         named = [a for a in cands if _anchor_matches(a, sel)]
         if not named:
@@ -3751,6 +3819,56 @@ def datum_on_feature(ctx, layout, letter, circle, size_rect):
     return [], None
 
 
+def datum_on_dim_line(ctx, layout, letter, dline, size_rect):
+    """Datum on a WIDTH feature of size (issue #38), whose datum is the
+    MEDIAN PLANE between its two faces.
+
+    ISO 1101: the triangle then stands IN LINE with that width's own
+    dimension line — in place of one of its arrowheads — and the box
+    beyond it along the same line. Nothing else on the sheet says
+    "the middle of these two faces"; a triangle on either face would
+    call out that surface, which is a different datum.
+
+    `dline` is the dimension's (a, b, line_pt, orient) and `size_rect`
+    its label's ink. Returns (records, box_rect) or ([], None)."""
+    a, b, lp, orient = dline
+    h = ctx.mm(3.2)
+    sq = 1.7 * h
+    d = (1.0, 0.0) if orient == "h" else (0.0, 1.0)
+
+    def foot(p):
+        t = (p[0] - lp[0]) * d[0] + (p[1] - lp[1]) * d[1]
+        return (lp[0] + d[0] * t, lp[1] + d[1] * t)
+
+    feet = [foot(a), foot(b)]
+    mid = ((feet[0][0] + feet[1][0]) / 2.0, (feet[0][1] + feet[1][1]) / 2.0)
+    for tip in feet:
+        # outward: away from the other foot, along the dimension line
+        ux = tip[0] - mid[0]
+        uy = tip[1] - mid[1]
+        ln = math.hypot(ux, uy) or 1.0
+        ux, uy = ux / ln, uy / ln
+        for dd in (2.0, 5.0, 8.0, 12.0, 16.0, 20.0):
+            px = tip[0] + ux * (ctx.mm(dd) + sq / 2.0)
+            py = tip[1] + uy * (ctx.mm(dd) + sq / 2.0)
+            rect = (px - sq / 2, py - sq / 2, px + sq / 2, py + sq / 2)
+            if not layout.inside(rect) or layout.collides(rect):
+                continue
+            stem = ((rect[0] + rect[2]) / 2.0, (rect[1] + rect[3]) / 2.0)
+            lnn = math.hypot(stem[0] - tip[0], stem[1] - tip[1]) or 1.0
+            f = max(0.0, 1.0 - ctx.mm(1.5) / lnn)
+            near = (tip[0] + (stem[0] - tip[0]) * f,
+                    tip[1] + (stem[1] - tip[1]) * f)
+            if not _leader_path_clear(ctx, layout, tip, near, max_frac=1.0):
+                continue
+            layout.claim(rect, f"datum-{letter}")
+            _claim_leader_ink(ctx, layout, tip, stem, f"datum-{letter}")
+            recs, _ = mw.datum_label((rect[0], rect[1]), letter, tip, h,
+                                     props=mw.P_ANNO)
+            return recs, rect
+    return [], None
+
+
 def place_datums(ctx, layout, gdt, view_jobs, offs, callout_rects=None,
                  dim_rects=None, lfacs=None, callout_lands=None,
                  anchors=None):
@@ -3760,6 +3878,10 @@ def place_datums(ctx, layout, gdt, view_jobs, offs, callout_rects=None,
     feature's size annotation instead — see datum_on_feature. A radius
     shared by two features in one view needs a selector naming which
     (`bore_r35.75@tail`), else the target is ambiguous and fails.
+
+    A WIDTH feature of size (`width_w6.35`, issue #38) is the third form:
+    its datum is the median plane between two parallel faces, so the
+    triangle goes in line with that width's own dimension line.
     Returns (recs, pos)."""
     if anchors is None:
         anchors = legacy_anchors(callout_rects, dim_rects, callout_lands)
@@ -3777,6 +3899,23 @@ def place_datums(ctx, layout, gdt, view_jobs, offs, callout_rects=None,
         x1, y1 = mxb[0] + ox, mxb[1] + oy
         s = 1.7 * h
         tgt = d["target"]
+        wid = _target_width(tgt)[0]
+        if wid is not None:
+            # a WIDTH feature of size: the datum is the median plane
+            # between its two faces, and it stands on that width's own
+            # dimension (issue #38)
+            anc, problem = resolve_width_anchor(anchors, view, tgt)
+            if problem is not None:
+                layout.unresolved.append(f"datum-{d['label']}: {problem}")
+                continue
+            frecs, frect = datum_on_dim_line(ctx, layout, d["label"],
+                                             anc["dim"], anc["rect"])
+            if frect is None:
+                layout.unresolved.append(f"datum-{d['label']}")
+                continue
+            recs += frecs
+            pos[d["label"]] = frect
+            continue
         rad = _target_radius(tgt)
         if rad is not None:
             # a feature of size: the datum is the bore's or spigot's axis
@@ -4252,13 +4391,16 @@ def place_location_dims(ctx, layout, specs, view_jobs, offs, geom=(),
     the view's own units, while the VALUE — the label laid out here and the
     one MusaCAD writes — is the measurement times that factor.
 
-    Returns (records, floors): floors maps (view, side) -> the outermost
-    stand-off (printed mm) used, so the overall extent dims stay outboard."""
+    Returns (records, floors, width anchors): floors maps (view, side) ->
+    the outermost stand-off (printed mm) used, so the overall extent dims
+    stay outboard; the anchors are what a WIDTH feature-of-size target
+    attaches to (issue #38) — one per dim actually placed, carrying its
+    label's ink and its dimension line."""
     h0 = ctx.mm(3.0)
     # basic-box padding around the value ink: the frame is ink too, so it
     # keeps a full INK_CLEAR white gap off the digits (plus its own pen)
     box_pad = ctx.mm(0.55)
-    recs, floors = [], {}
+    recs, floors, anchors = [], {}, []
     for sp in order_location_dims(ctx, specs, view_jobs, offs, lfacs):
         view = sp["view"]
         if view not in view_jobs:
@@ -4272,6 +4414,10 @@ def place_location_dims(ctx, layout, specs, view_jobs, offs, geom=(),
         vx0, vy0 = vmn[0] + ox, vmn[1] + oy
         vx1, vy1 = vmx[0] + ox, vmx[1] + oy
         orient = sp["orient"]
+        # where the feature itself is, before the def points are projected
+        # onto the view's edge: what a width target's @x/@y selector names
+        at0 = ((sp["a"][0] + sp["b"][0]) / 2.0,
+               (sp["a"][1] + sp["b"][1]) / 2.0)
         val = abs(b[1] - a[1]) if orient == "v" else abs(b[0] - a[0])
         # `val` is geometry (it sizes the layout); `shown` is what the
         # reader sees, which in a detail view is val/k
@@ -4350,6 +4496,12 @@ def place_location_dims(ctx, layout, specs, view_jobs, offs, geom=(),
         recs.append(mw.dim(0, a, snap_def_points(a, b, orient, prec, lfac),
                            lp, precision=prec, **dim_kw))
         _claim_dim_ink(ctx, layout, a, b, lp, orient, label)
+        if not ref:
+            # a REFERENCE value is held by nothing, so no datum and no
+            # frame may hang on it (issue #37 + #38)
+            anchors.append(width_anchor(view, shown, placed,
+                                        (a, b, lp, orient),
+                                        cid=sp.get("id"), at=at0))
         used = abs((lp[0] if orient == "v" else lp[1]) - base) / ctx.mm(1.0)
         key = (view, side)
         floors[key] = max(floors.get(key, 0.0), used)
@@ -4400,7 +4552,7 @@ def place_location_dims(ctx, layout, specs, view_jobs, offs, geom=(),
             if r is not None:
                 recs.append(mw.mtext(mw.mtext_anchor_for_ink(r, h, attach=6),
                                      "TYP", h, attach=6, props=mw.P_ANNO))
-    return recs, floors
+    return recs, floors, anchors
 
 
 # Column widths (characters) a note block may wrap to, and the ISO 3098
@@ -6795,7 +6947,7 @@ def _compose_part_sheet(m, part, proj, dx=0.0, reserve=None,
     if det_job is not None:
         loc_specs = detail_specs(loc_specs, dspec,
                                  detail_factor(part, dspec))
-    loc_recs, loc_floors = place_location_dims(
+    loc_recs, loc_floors, width_anchors = place_location_dims(
         ctx, layout, loc_specs, view_jobs, offs, geom,
         cut_arrows, lfacs=lfacs)
     ctx.entities += loc_recs
@@ -6925,7 +7077,8 @@ def _compose_part_sheet(m, part, proj, dx=0.0, reserve=None,
     on_datum = [f for f in frames if f["target"] == "datum_A_face"]
     # every callout is its own anchor (issue #7), with the diameter dims
     # behind them as the fallback they have always been
-    anchors = co_anchors + legacy_anchors(dim_rects=dim_rects)
+    anchors = co_anchors + width_anchors \
+        + legacy_anchors(dim_rects=dim_rects)
     ctx.entities += place_fcfs(ctx, layout, {"frames": anchored}, view_jobs,
                                offs, co_rects, {}, dim_rects, lfacs,
                                anchors=anchors)

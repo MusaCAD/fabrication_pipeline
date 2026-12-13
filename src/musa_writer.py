@@ -1014,9 +1014,22 @@ def _sym_runout(x, y, s, props):
             line(b, (b[0], b[1] - hd), props)]
 
 
+def _sym_symmetry(x, y, s, props):
+    """Symmetry (ISO 1101): three horizontal bars, the middle one longer.
+    Its zone is two parallel PLANES, so the tolerance carries no %%c."""
+    k = s * 0.2
+    mid = (y + s / 2)
+    return [line((x + k, mid), (x + s - k, mid), props),
+            line((x + k * 1.9, mid + s * 0.22),
+                 (x + s - k * 1.9, mid + s * 0.22), props),
+            line((x + k * 1.9, mid - s * 0.22),
+                 (x + s - k * 1.9, mid - s * 0.22), props)]
+
+
 _FCF_SYMBOLS = {"flatness": _sym_flatness, "position": _sym_position,
                 "perpendicularity": _sym_perpendicularity,
-                "coaxiality": _sym_coaxiality, "runout": _sym_runout}
+                "coaxiality": _sym_coaxiality, "runout": _sym_runout,
+                "symmetry": _sym_symmetry}
 
 
 def _sym_cbore(x, y, s, props):

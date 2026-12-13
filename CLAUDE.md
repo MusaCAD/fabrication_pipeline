@@ -842,8 +842,24 @@ composition/rework), qa-checker (verify PDFs after every /export).
   (deburr/chamfer, N-grade finish, treatments, process notes). No
   decorative GD&T; reference-drawing conventions are the defaults.
   SYMBOLS: flatness, position, perpendicularity, coaxiality (concentric
-  circles; its zone is a cylinder, so the tolerance carries %%c) and
-  circular runout (oblique arrow) — musa_writer._FCF_SYMBOLS.
+  circles; its zone is a cylinder, so the tolerance carries %%c),
+  circular runout (oblique arrow) and SYMMETRY (issue #38 — three
+  horizontal bars, the middle one longer; its zone is two parallel
+  PLANES, so its tolerance carries no %%c) — musa_writer._FCF_SYMBOLS,
+  and the lock refuses a symbol that is not one of them
+  (manifest.frame_symbol_problem).
+  A WIDTH IS A FEATURE OF SIZE TOO (issue #38): two parallel faces — a
+  plate's thickness, a slot's width, a tongue in a groove — are named
+  `<kind>_w<width>` (`slot_w6.35`, with the same `@` selector as a
+  radius), in TRUE millimetres, and their datum is the MEDIAN PLANE
+  between them. The annotation that carries a width is its own LOCATION
+  DIM, so that is what the frame attaches under (draw.width_anchor, from
+  place_location_dims) and what the datum triangle stands in line with,
+  in place of one of its arrowheads (ISO 1101, draw.datum_on_dim_line).
+  A width no dimension on that view measures fails at the lock
+  (manifest.width_ambiguity_problem) and at /draw: a datum or a frame on
+  a feature the sheet does not state points at nothing. A REFERENCE
+  dimension carries neither — a bracketed value is held by nothing.
   DATUMS: a datum triangle is SET BACK along its leader until its own ink
   clears the callout's text (issue #17): on the knee, where the leader's
   label starts, the filled triangle covered the first glyph — on a size
