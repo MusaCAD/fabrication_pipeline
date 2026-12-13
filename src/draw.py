@@ -2274,6 +2274,54 @@ def extent_dims_spec(asm: dict):
             "height_side": spec.get("height_side") or "left"}
 
 
+def detail_covered_radii(parent_job, det_job, spec, k, suppressed=(),
+                        limit=4):
+    """TRUE-mm radii the DETAIL dimensions, which the view it was taken
+    from must not dimension again (issue #36).
+
+    A small round feature is called out on the detail, where it is
+    legible — `suppress_dia_dim` and all — and the parent still got the
+    engine's own diameter dim for the same circle: the feature was
+    dimensioned twice, to two different precisions, and on a small parent
+    view the automatic label's leader had nowhere to go but past the
+    detail's own circle and letter (in the case found, straight through
+    the letter B). `suppress_radii` could not reach it: a detail's
+    callout silences a radius in the DETAIL, and the parent has no
+    callout of its own to carry the list.
+
+    The detail circle on the parent already sends the reader there, so
+    every radius the detail dimensions — by a callout of its own
+    (`suppressed`, the radii its callouts name) or by its own automatic
+    diameter dim — is covered here. A radius is only covered when EVERY
+    circle of that size in the parent lies inside the region: four holes
+    of one size with one of them enlarged are still three holes the
+    parent has to dimension.
+    """
+    cen = (float(spec["center"][0]), float(spec["center"][1]))
+    reg = float(spec["radius"])
+    circles = sorted((pr for pr in det_job.get("visible", [])
+                      if pr["t"] == "circle"), key=lambda c: -c["r"])
+    out, seen, auto = [], set(), 0
+    for c in circles:
+        key = round(c["r"], 3)
+        if key in seen:
+            continue
+        seen.add(key)
+        named = any(abs(c["r"] - sr) < 0.05 for sr in suppressed)
+        if not named:
+            if auto >= limit:
+                continue          # the detail's own dim budget is spent
+            auto += 1
+        true_r = c["r"] / k
+        if any(math.hypot(pr["c"][0] - cen[0], pr["c"][1] - cen[1])
+               + pr["r"] > reg + 1e-6
+               for pr in parent_job.get("visible", [])
+               if pr["t"] == "circle" and abs(pr["r"] - true_r) < 0.05):
+            continue              # another of that size is outside the ring
+        out.append(round(true_r, 3))
+    return out
+
+
 def dim_circles(ctx, layout, job, off, suppress=(), limit=4, lfac=1.0,
                 geom=()):
     """Diameter dims for distinct hole radii; angle candidates dodge
@@ -6720,6 +6768,18 @@ def _compose_part_sheet(m, part, proj, dx=0.0, reserve=None,
         limits=co_limits, geom=geom, ext_ahead=ext_ahead,
         avoid_view_ink=avoid_view_ink)
     ctx.entities += co_recs
+    # what is dimensioned ELSEWHERE is not dimensioned again here
+    # (issue #36): the manifest may say so per view, in true millimetres,
+    # and a detail view says it for itself — the circle on the parent is
+    # what sends the reader to the enlargement
+    if det_job is not None:
+        dof = dspec.get("of", "front")
+        suppress.setdefault(dof, []).extend(
+            detail_covered_radii(view_jobs[dof], det_job, dspec,
+                                 detail_factor(part, dspec),
+                                 suppress.get("detail", ())))
+    for sview, radii in (part.get("suppress_radii") or {}).items():
+        suppress.setdefault(sview, []).extend(radii)
     dim_rects: dict = {}
 
     def floors_for(view, wside, hside):

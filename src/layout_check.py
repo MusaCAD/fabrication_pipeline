@@ -49,6 +49,10 @@ the engine's opinion of the sheet does not come into it. What it reports:
                     image is opaque, so that part of it is not printed
                     at all (issue #30). Never waivable: a leader the
                     vendor cannot see points at nothing;
+  leader-across-text
+                    a leader runs through a label that names something
+                    else (issue #36) — the engine never tested a rung
+                    against the text already on the sheet;
   callout-column-narrow
                     a callout column too narrow for its own words, so
                     the note comes out one word a line;
@@ -305,6 +309,12 @@ def segs_cross(a0, a1, b0, b1, eps) -> bool:
     lb = math.hypot(sx, sy) or 1.0
     return (eps / la < t < 1.0 - eps / la
             and eps / lb < u < 1.0 - eps / lb)
+
+
+def _rect_near(rect, pt, tol) -> bool:
+    """Is `pt` inside `rect` or within `tol` of it?"""
+    return (rect[0] - tol <= pt[0] <= rect[2] + tol
+            and rect[1] - tol <= pt[1] <= rect[3] + tol)
 
 
 def seg_in_rect(a, b, rect, tol) -> bool:
@@ -708,6 +718,27 @@ def check_sheet(musa_text: str, draw_area, unit_mm=1.0, table_band=None,
             f"times on the way out, where the end of the same edge "
             f"{math.dist(alt, t) * unit_mm:.0f} mm away crosses it "
             f"{then} — point it at the nearer end of the feature (`at`)")
+
+    # 5c. a leader through somebody else's LABEL (issue #36). The engine
+    #     tests a rung against other leaders, dimension ink and the
+    #     views' own ink, and never against the text already on the
+    #     sheet: a diameter dim the parent view should not have carried
+    #     at all ran its leader straight through the letter B naming the
+    #     detail beside it, and nothing said so. A label is excluded
+    #     when it is this leader's own — the one it carries after its
+    #     knee, or any line of the stack hung there.
+    for t, k, lab, _h in leaders:
+        for tr, ink in texts:
+            body = unescape(tr.content).strip()
+            if not body or body == (lab or ""):
+                continue
+            if _rect_near(ink, k, u(1.0)):
+                continue              # the stack standing at its own knee
+            if seg_in_rect(t, k, ink, u(INK_TOL)):
+                add("leader-across-text",
+                    f"the leader of {who(lab, t)} runs through the text "
+                    f"{body[:28]!r}, which names something else")
+                break
 
     # 6. a callout column too narrow for its own words
     for first, lines in narrow_columns(recs, texts, u(1.0)):

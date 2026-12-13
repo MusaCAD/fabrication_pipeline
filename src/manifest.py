@@ -265,6 +265,42 @@ def ambiguity_problem(part: dict, item: dict, kind: str) -> str | None:
     return None
 
 
+# the views a sheet may carry, as every manifest key names them
+VIEW_NAMES = ("front", "section", "aux", "flat", "detail")
+
+
+def suppress_problems(part: dict, who: str) -> list[str]:
+    """The part-level `suppress_radii` (issue #36): a view -> list of true
+    millimetre radii the sheet dimensions somewhere else. A callout's own
+    `suppress_radii` is a plain list and silences radii in ITS view; this
+    one names the view, because the view that must stay quiet may have no
+    callout of its own to carry the list."""
+    sup = part.get("suppress_radii")
+    if sup is None:
+        return []
+    if not isinstance(sup, dict):
+        return [f"{who}: suppress_radii must be a map of view -> radii, "
+                f"e.g. {{\"section\": [0.8]}} (a callout's own "
+                f"suppress_radii is the plain list)"]
+    out = []
+    for view, radii in sup.items():
+        if view not in VIEW_NAMES:
+            out.append(f"{who}: suppress_radii names view {view!r} "
+                       f"(want one of {', '.join(sorted(VIEW_NAMES))})")
+        if isinstance(radii, (str, bytes)) or not hasattr(radii, "__iter__"):
+            out.append(f"{who}: suppress_radii[{view!r}] must be a list of "
+                       "radii in true millimetres")
+            continue
+        for r in radii:
+            try:
+                if float(r) <= 0:
+                    raise ValueError
+            except (TypeError, ValueError):
+                out.append(f"{who}: suppress_radii[{view!r}] has {r!r}, "
+                           "which is not a radius in millimetres")
+    return out
+
+
 def gdt_problems(part: dict, who: str) -> list[str]:
     """The sheet's GD&T: every target has a form the drawing can place and
     names exactly one feature, and every frame's datum letters are datums
@@ -680,6 +716,7 @@ def lock(draft_path: Path) -> None:
             problems.append(f"{part.get('file')}: bad scale "
                             f"{part.get('scale')!r} (want N:D)")
         problems += detail_problems(part)
+        problems += suppress_problems(part, str(part.get("file")))
         problems += gdt_problems(part, str(part.get("file")))
         problems += thread_problems(part, str(part.get("file")),
                                     bboxes.get(part.get("file")))

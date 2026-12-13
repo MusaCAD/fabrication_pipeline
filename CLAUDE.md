@@ -231,6 +231,22 @@ co-author line to git commits.
   collision-checked like everything else. /finalise refuses a detail whose
   parent view is not on the sheet, whose scale is not standard or does not
   enlarge, or whose label collides with the section's.
+  WHAT THE DETAIL DIMENSIONS, THE PARENT DOES NOT (issue #36): a circle
+  the detail dimensions — by a callout of its own or by the detail's own
+  %%c dim — is not dimensioned again on the view it was taken from
+  (draw.detail_covered_radii, merged into dim_circles' `suppress` before
+  the parent views are dimensioned). A small bore called out on the
+  detail still got the engine's automatic diameter on the section: the
+  feature read twice, to two precisions, and on a small parent view that
+  stray leader ran through the detail's own letter. `suppress_radii` on
+  a callout silences a radius in the CALLOUT's view, and a detail's
+  callout lives in "detail", so it could not reach the parent. A radius
+  is only covered when EVERY circle of that size in the parent lies
+  inside the region — four holes of one size with one of them enlarged
+  are still three holes the parent must dimension — and what no detail
+  covers can be named directly: part-level `"suppress_radii": {"section":
+  [0.8]}`, a view mapped to radii in TRUE millimetres, checked at the
+  lock (manifest.suppress_problems).
   IT DRAWS WHAT ITS PARENT DRAWS (issue #40): the enlargement carries the
   parent's HIDDEN edges only where the parent carries them
   (draw.draws_hidden / HIDDEN_EDGE_VIEWS — the front view and the end
@@ -706,6 +722,17 @@ co-author line to git commits.
                                   may be in plain distance. Only a box
                                   sharing nobody's line is judged by
                                   distance (#27's rule).
+  AND A LEADER THROUGH SOMEBODY ELSE'S LABEL (issue #36):
+    leader-across-text            a leader whose shaft runs through a
+                                  label that names something else — the
+                                  engine tests a rung against other
+                                  leaders, dimension ink and the views'
+                                  own ink, and never against the text
+                                  already on the sheet. Found on a
+                                  diameter leader through the letter B
+                                  naming the detail beside it. A label
+                                  standing at the leader's own knee is
+                                  its own and is not reported.
   AND THIS ROUND (issue #33):
     leader-across-own-view        a SIZE leader (its label carries %%c)
                                   that crosses the view it points into
