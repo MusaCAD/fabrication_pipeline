@@ -7039,6 +7039,18 @@ def parts_table_plan(m, analysis, max_rows, group_by="none",
 CELL_ROWS = ("sheet", "assembly")
 
 
+def stated_cell(part, key, row="sheet"):
+    """What the manifest states for this cell on this row, or None.
+
+    cell_value turns "nothing stated" into the dash the cell prints;
+    a computed cell has to tell the two apart (issue #43)."""
+    v = part.get(key)
+    if isinstance(v, dict):
+        v = v.get(row)
+    v = str(v if v is not None else "").strip()
+    return v or None
+
+
 def cell_value(part, key, row="sheet") -> str:
     """A parts-table cell the manifest may fill (issue #39).
 
@@ -7059,11 +7071,7 @@ def cell_value(part, key, row="sheet") -> str:
     means both, which is every manifest written before this. A row the
     long form does not name is the dash: saying it of the assembly says
     nothing about the part's own sheet."""
-    v = part.get(key)
-    if isinstance(v, dict):
-        v = v.get(row)
-    v = str(v or "").strip()
-    return v or "-"
+    return stated_cell(part, key, row) or "-"
 
 
 def common_cell(parts, key, row="sheet") -> str:
@@ -7137,7 +7145,10 @@ def parts_row_cells(row, analysis, m):
                 "description": first["description"], "qty": str(row["qty"]),
                 "drg_no": first["drg_no"], "material": first["material"],
                 "size": common_cell(row["parts"], "size", "assembly"),
-                "weight": "-",
+                # a group row's own weight is nobody's: it prints what
+                # every member of it states, which is the dash unless
+                # they all say the same thing (issues #39, #43)
+                "weight": common_cell(row["parts"], "weight", "assembly"),
                 "remarks": (f"{common}, {len(nums)} ITEMS" if common != "-"
                             else f"{len(nums)} ITEMS")}
     part = row["part"]
@@ -7151,7 +7162,7 @@ def parts_row_cells(row, analysis, m):
             # this is the ASSEMBLY's table: a value stated per row is read
             # for that row, and the part's own sheet reads its own (#48)
             "size": cell_value(part, "size", "assembly"),
-            "weight": weight_label(wkg),
+            "weight": weight_cell(part, wkg, "assembly"),
             # ... and a part that states remarks for its own sheet alone
             # states none here, so the NOT SHOWN row still gets its own
             "remarks": (mine
@@ -7301,6 +7312,20 @@ def part_weight_kg(analysis, part):
                 return None
             return a["bodies"][0]["volume_mm3"] * rho * 1e-6
     return None
+
+
+def weight_cell(part, wkg, row="sheet") -> str:
+    """The WEIGHT cell: what the manifest states for this row, else the
+    modelled solid's own mass (issue #43).
+
+    The computed value is the mass of the solid that was MODELLED, which
+    for a sheet drawing one representative of a family is one member of
+    it: a tabulated drawing's other variants differ in size, and a kit
+    row stands for a set of parts of which the model is one. The cell
+    then printed that member's mass and the reader took it for the
+    family's. `"weight": "SEE KIT TABLE"` (or per row, as SIZE and
+    REMARKS may be) says what it really is."""
+    return stated_cell(part, "weight", row) or weight_label(wkg)
 
 
 def weight_label(wkg) -> str:
@@ -7835,7 +7860,8 @@ def _compose_part_sheet(m, part, proj, dx=0.0, reserve=None,
                                 positional=rev_row_positional(m, part,
                                                               ctx))
     wkg = part_weight_kg(read_json(Path(m["_analysis_path"])), part)
-    if wkg is None and part.get("density_g_cm3") != 0:
+    if wkg is None and part.get("density_g_cm3") != 0 \
+            and stated_cell(part, "weight", "sheet") is None:
         # the WEIGHT cell will print "-" rather than a mass computed from the
         # wrong material. Say so: a table of dashes is a question, and silence
         # is how six materials once fell through to mild steel.
@@ -7849,7 +7875,7 @@ def _compose_part_sheet(m, part, proj, dx=0.0, reserve=None,
         # the part's OWN sheet row: a value stated per row reads its own
         # words here, not the assembly table's (issue #48)
         "size": cell_value(part, "size", "sheet"),
-        "weight": weight_label(wkg),
+        "weight": weight_cell(part, wkg, "sheet"),
         "remarks": cell_value(part, "remarks", "sheet")},
         overflow=layout.unresolved)
     ctx.entities += mw.date_records(ctx, today())

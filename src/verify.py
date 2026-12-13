@@ -157,7 +157,10 @@ def stated_values(m: dict, part: dict) -> list[dict]:
     # the part's own parts-table row prints these when it states them
     # (issue #39) — a size with a tolerance in it would otherwise read as
     # a value the sheet carries and the manifest does not
-    for key in ("size", "remarks"):
+    for key in ("size", "remarks", "weight"):
+        # WEIGHT may be stated too (issue #43), and a stated one carries
+        # numbers — "174 g (KIT)" — so unclaimed it would read as a value
+        # the sheet states and the manifest does not
         add("parts table", row_cell(part, key, "sheet"), key)
     add("title block", part.get("qty"), "qty")
     if part.get("scale"):
@@ -227,7 +230,8 @@ def stated_assembly_values(m: dict, asm: dict, rows=None) -> list[dict]:
     for cells in rows:
         where = f"P.NO. {cells.get('pno')}" if cells.get("pno") else \
             norm(cells.get("description"))
-        for key in ("description", "drg_no", "material", "size", "remarks"):
+        for key in ("description", "drg_no", "material", "size",
+                    "remarks", "weight"):
             add("parts table", cells.get(key), where)
         add("parts table qty", cells.get("qty"), where)
     return out

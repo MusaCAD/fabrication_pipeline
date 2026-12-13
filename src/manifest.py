@@ -395,7 +395,7 @@ def suppress_problems(part: dict, who: str) -> list[str]:
 
 
 def cell_problems(part: dict, who: str) -> list[str]:
-    """SIZE and REMARKS stated per ROW (issue #48).
+    """SIZE, REMARKS and WEIGHT stated per ROW (issues #48, #43).
 
     A part is listed twice — on its own sheet and on the assembly's parts
     table — and one key served both, so a remark that belongs to one of
@@ -407,7 +407,7 @@ def cell_problems(part: dict, who: str) -> list[str]:
     empty map says nothing anywhere and is a mistake, not a choice."""
     import draw
     out = []
-    for key in ("size", "remarks"):
+    for key in ("size", "remarks", "weight"):
         v = part.get(key)
         if v is None or isinstance(v, str):
             continue
