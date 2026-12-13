@@ -1516,6 +1516,7 @@ def detail_marker(ctx, layout, spec, parent_job, parent_off, sheet=None):
         tie = rect is not None
     if rect is None:
         return recs                       # already recorded as unresolved
+    layout.labels.append((rect, label))
     if tie:
         # from the circle's edge to the side of the letter it faces
         lx = min(max(cx, rect[0]), rect[2])
@@ -1559,6 +1560,7 @@ def detail_caption_records(ctx, layout, job, off):
     layout.unclaim(rect, f"label-{cap}")
     if not layout.collides(rect):
         layout.claim(rect, f"label-{cap}")
+        layout.labels.append((rect, cap))
         return [mw.mtext(((rect[0] + rect[2]) / 2.0, rect[3]), cap,
                          ctx.mm(4.0), attach=1)]
     # the band it was kept was taken, so: a shorter stand-off first (a
@@ -1618,6 +1620,13 @@ class Layout:
         # the cutting plane's sight arrows and the pictorial box: ink a
         # leader has no business crossing either
         self.keep_off: list[tuple] = []
+        # the pipeline's own LABELS, as (ink rect, what it says): the
+        # view captions, the cutting plane's letters, a detail's own
+        # letter on the view it came from. A leader through one of these
+        # reads as naming it, so a balloon fan keeps off their rows
+        # (issue #51). Their own INK, not the room they were claimed —
+        # a cutting plane's letter claims the whole sight arrow with it
+        self.labels: list[tuple] = []
         self.unresolved: list[str] = []
         # the views' own drawn ink, set by the composer: what a finished
         # pass is weighed against when two of them are compared (#33)
@@ -5395,6 +5404,7 @@ def cutting_plane(ctx, layout, front_job, f_off, label, projection="below",
             layout.claim((min(ink[0], xa - asz / 2), y - ctx.mm(1.0),
                           max(ink[2], xa + asz / 2), ink[3]),
                          f"cutlabel-{label}")
+            layout.labels.append((ink, label))
     else:                                    # vertical line, sight sideways
         adx = -1 if projection == "right" else 1
         x = mn[0] + (mx[0] - mn[0]) * frac + ox
@@ -5421,6 +5431,7 @@ def cutting_plane(ctx, layout, front_job, f_off, label, projection="below",
             layout.claim((min(xr[0], ink[0]), min(ink[1], ya - asz / 2),
                           max(xr[1], ink[2]), max(ink[3], ya + asz / 2)),
                          f"cutlabel-{label}")
+            layout.labels.append((ink, label))
     return recs, segs, arrows
 
 
@@ -5478,6 +5489,8 @@ BALLOON_DOT_INSET_MM = 0.9      # how far inside its own cut area a dot
                                 # terminator sits, printed
 
 
+FAN_SETTLE_ROUNDS = 5           # how many arrangements of one fan are
+                                # drawn before the best is kept
 OWN_INK_CELL_MM = 0.4           # printed: how near a view's ink must run
                                 # to an instance's own edge to BE it
 
@@ -5881,6 +5894,27 @@ def fan_quality(layout, base):
             cross, round(total, 6))
 
 
+def fan_mark(layout, base, spoilt=None):
+    """fan_quality with the leaders that read BADLY counted between the
+    crossings and the length (issue #51).
+
+    One count per leader, for ink or a row it should not be on: a
+    dimension line, a sight arrow, the pictorial's opaque stamp
+    (Layout.crossing_ink) or — through `spoilt`, which is knee_spoilt —
+    one of the pipeline's own captions or letters. It ranks BELOW a
+    crossing, because a crossing says something false about the part
+    where a leader over somebody else's label is only hard to read, and
+    ABOVE the fan's total length, which is what separates two fans the
+    engine is otherwise equally happy with. Counted the same way for
+    every arrangement, whatever that arrangement was asked to keep
+    off."""
+    q = fan_quality(layout, base)
+    bad = sum(1 for t, k, _lab in layout.leaders[base[0]:]
+              if (spoilt(t, k) if spoilt else None)
+              or layout.crossing_ink(t, k))
+    return q[:3] + (bad,) + q[3:]
+
+
 def _uncross(order, tip_of, kx, rows, rounds=8):
     """Exchange neighbours in a fan whose leaders would cross.
 
@@ -5950,8 +5984,7 @@ def crosses_other_view(tip, knee, inks, own_job):
     return None
 
 
-def _order_against_ink(order, tip_of, kx, rows, job_of, inks,
-                       rounds=6):
+def _order_against_ink(order, tip_of, kx, rows, job_of, inks, rounds=6):
     """The fan's order, settled against the sheet's OTHER ink as well as
     against itself (issue #25).
 
@@ -5963,7 +5996,12 @@ def _order_against_ink(order, tip_of, kx, rows, job_of, inks,
     knee, whether the leader would cross ink that is not its own, then
     improve the order by exchanging pairs while that helps. A crossing
     leader counts double: it says something false about the part, where
-    a leader over a dimension line is only hard to read."""
+    a leader over a dimension line is only hard to read.
+
+    A row that is bad for every balloon — hidden under the pictorial, or
+    across a sight arrow — is no order's business, which is why fan_rows
+    exists; what is left to settle here is which balloon sits on which
+    of the rows it chose."""
     n = len(order)
     knees = [(kx, rows[i]) for i in range(n)]
     over = [[bool(crosses_other_view(tip_of[b], knees[s], inks, job_of[b]))
@@ -6013,7 +6051,12 @@ def inside_run(a, b, rect) -> float:
     return (t1 - t0) * math.hypot(dx, dy) if t1 > t0 else 0.0
 
 
-def knee_spoilt(ctx, tip, knee, step_off=(), hide=()):
+LABEL_RUN_MM = 0.2              # printed: how far into a label's own ink a
+                                # leader has to reach to be running
+                                # through it rather than grazing a corner
+
+
+def knee_spoilt(ctx, tip, knee, step_off=(), hide=(), labels=()):
     """Why this knee row is no good for a balloon, or None (issue #30).
 
     A leader that runs UNDER the pictorial is not printed there at all —
@@ -6025,18 +6068,29 @@ def knee_spoilt(ctx, tip, knee, step_off=(), hide=()):
     there, and the pictorial covers a band of the column outright. So the
     fan passes those rows over and goes on down the column, which moves
     every balloon below down by the same step and leaves the order
-    alone."""
+    alone.
+
+    `labels` is the pipeline's own text — the view captions, the cutting
+    plane's letters, a detail's own letter on the view it came from
+    (issue #51). A leader through one of those reads as naming it, and
+    the layout check reports it as `leader-across-text`; the fan never
+    asked about it, so a detail at the left of the sheet with its
+    balloons in the left column below it ran EVERY leader up through
+    "DETAIL B (5:1)"."""
     for r in hide:
         if inside_run(tip, knee, r) > ctx.mm(0.5):
             return "hidden under the pictorial"
     for a, b in step_off:
         if _segs_cross(tip, knee, a, b, 0.0):
             return "across the cutting plane's sight arrow"
+    for r, name in labels:
+        if inside_run(tip, knee, r) > ctx.mm(LABEL_RUN_MM):
+            return f"through the label {name!r}"
     return None
 
 
 def fan_rows(ctx, kx, start, pitch, tips, step_off=(), hide=(),
-             floor=None):
+             floor=None, labels=()):
     """The knee heights a fan will use: the pitch, with any row passed
     over whose leader would be hidden under the pictorial or cross a
     sight arrow (issue #30).
@@ -6056,22 +6110,31 @@ def fan_rows(ctx, kx, start, pitch, tips, step_off=(), hide=(),
     drawing does not carry is worse than one that is hard to read."""
     n = len(tips)
     plain = [start - i * pitch for i in range(n)]
-    if not n or not (step_off or hide):
+    if not n or not (step_off or hide or labels):
         return plain
     floor = ctx.draw_area[1] if floor is None else floor
-    rows, y = [], start
-    while len(rows) < n and y >= floor:
-        if not any(knee_spoilt(ctx, tp, (kx, y), step_off, hide)
-                   for tp in tips):
-            rows.append(y)
-        y -= pitch
-    return rows if len(rows) == n else plain
+
+    def skipping(labs):
+        rows, y = [], start
+        while len(rows) < n and y >= floor:
+            if not any(knee_spoilt(ctx, tp, (kx, y), step_off, hide, labs)
+                       for tp in tips):
+                rows.append(y)
+            y -= pitch
+        return rows if len(rows) == n else None
+
+    # the whole keep-off list first, then the arrows and the pictorial
+    # alone: asking for one row more than the column has gives PLAIN
+    # rows, which skip nothing at all, so a fan that could have kept off
+    # the sight arrows lost them to a caption it could not (issue #51)
+    return (skipping(labels) if labels else None) \
+        or skipping(()) or plain
 
 
 def balloons_fan(ctx, layout, asm_job, off, items, start_y=None,
                  knee_x=None, side="right", dense=False, inks=(),
                  other=(), in_the_way=None, step_off=(), hide=(),
-                 floor=None):
+                 floor=None, settle=None, labels=(), settle_rows=False):
     """P.NO. leader callouts fanned into a band through the collision
     layout. Each arrow lands on an edge that belongs to that instance
     alone (balloon_landing).
@@ -6099,15 +6162,30 @@ def balloons_fan(ctx, layout, asm_job, off, items, start_y=None,
     cutting plane's arrows, the pictorial box. A balloon does not step
     down the column for those: stepping moves it out of the fan, and out
     of the fan it crosses the leaders it was ordered against. They are
-    settled in the ORDER instead (issue #25)."""
+    settled in the ORDER instead (issue #25).
+
+    `settle` asks for the order to be settled against itself and against
+    that ink — the landings fixed, crossing pairs exchanged — which a
+    SPLIT fan has always had and a single column never did (issue #51).
+    None means "as `dense` says", which is what every caller meant
+    before.
+
+    `settle_rows` settles the fan against the ROWS a leader must not sit
+    on as well (issue #51): `labels` — the pipeline's own captions and
+    letters — joins the pictorial and the sight arrows, each balloon's
+    ladder is walked once refusing those rows, and the order is settled
+    again against the rows the fan REALLY GOT. Several arrangements are
+    drawn and the best kept. Unasked, the fan is placed once, in the
+    order it always was, and draws what it always drew."""
     in_the_way = {} if in_the_way is None else in_the_way
+    settle = bool(dense) if settle is None else bool(settle)
+    labels = labels if settle_rows else ()
     if asm_job is None:
         ents = [(j, o, k, pid) for j, o, k, pid in items]
     else:
         ents = [(asm_job, off, k, pid) for k, pid in items]
     if not ents:
         return [], start_y
-    recs = []
     h = ctx.mm(BALLOON_TEXT_MM)
     brad = 1.4 * h                       # balloon circle radius
     sgn = -1.0 if side == "left" else 1.0
@@ -6155,122 +6233,203 @@ def balloons_fan(ctx, layout, asm_job, off, items, start_y=None,
     # along the part's own edge, so two leaders ordered apart end up
     # crossing after all
     fixed = {i: balloon_landing(ctx, ents[i][0], ents[i][1], ents[i][2],
-                                probe) for i in ys} if dense else {}
+                                probe) for i in ys} if settle else {}
     pitch = balloon_pitch(ctx, dense)
     rows = fan_rows(ctx, kx, start, pitch,
                     [fixed.get(i) or balloon_landing(ctx, ents[i][0],
                                                      ents[i][1], ents[i][2],
                                                      (kx, start))
                      for i in range(len(ents))],
-                    step_off, hide, floor)
-    if dense:
-        ys = _uncross(ys, fixed, kx, rows)
+                    step_off, hide, floor, labels)
+
+    def spoilt(tip, knee):
+        return knee_spoilt(ctx, tip, knee, step_off, hide, labels)
+
+    def settled(base_order, rws):
+        """That order settled against those rows: against itself first
+        and then against the sheet's other ink, because a fan ordered
+        only against itself sends its balloons over the dimension lines
+        and the pictorial, and one that steps round those as it places
+        them ends up crossing the leaders it was ordered against — both
+        are decided before a knee is taken (issue #25)."""
+        out = _uncross(list(base_order), fixed, kx, rws)
         if inks or other:
-            # and settled against the sheet's other ink: a fan ordered
-            # only against itself sends its balloons over the dimension
-            # lines and the pictorial, and one that steps round those as
-            # it places them ends up crossing the leaders it was ordered
-            # against. Both are decided here, before a knee is taken
-            # (issue #25).
-            ys = _order_against_ink(ys, fixed, kx, rows,
-                                    [ents[i][0] for i in range(len(ents))],
-                                    list(inks) + list(other))
-    next_y = hi_y if start_y is None else start_y
-    for rank, i in enumerate(ys):
-        job, o, k, pid = ents[i]
-        placed = None
-        blocked = None
-        # the row this balloon was ORDERED for, never above where the one
-        # before it ended up (issue #30)
-        if rank < len(rows):
-            next_y = min(rows[rank], next_y)
-        for dy in [4.0 * step for step in range(0, 25)]:
-            ky = next_y - ctx.mm(dy)
-            # the KIND of landing is a property of the part — whether it
-            # draws ink of its own at all — so it reads the same from any
-            # knee, including the one a split fan fixed it from
-            spot, kind = balloons_land(ctx, job, o, k, (kx, ky))
-            tip = fixed.get(i) or spot
-            across = crosses_other_view(tip, (kx, ky), inks, job) \
-                if inks else None
-            if across:
-                # this knee would reach the part across another VIEW: step
-                # down the column, and when the column runs out say which
-                # view is in the way, so the caller can balloon the part
-                # there instead (issue #20). The sheet's other ink is not
-                # stepped round — it is settled in the fan's order
-                blocked = across
-                continue
-            if inks and leader_runs_along(
-                    ctx, [sg for _n, _j, sgs in inks for sg in sgs],
-                    tip, (kx, ky)) > COLLINEAR_OK:
-                # ... or lie along the outline it lands on, where the
-                # arrow cannot be told from the part (issue #18)
-                continue
-            r = layout.place([(kx if sgn > 0 else kx - 2 * brad,
-                               ky - brad)], 2 * brad, 2 * brad,
-                             f"balloon-{pid}-{rank}")
-            if r is None:
-                layout.unresolved.pop()
-            if r is not None:
-                # leader with empty text (arrow + line), then the circled
-                # item number — standard balloon style. A leader that ends
-                # INSIDE the part's own cut area ends in a dot instead
-                # (ISO 6433, issue #32)
-                recs.append(mw.leader(tip, (kx, ky), "", h, props=mw.P_ANNO,
-                                      style=(dot_style_index(ctx)
-                                             if kind == "area" else 0)))
-                _claim_leader_ink(ctx, layout, tip, (kx, ky),
-                                  f"balloon-{pid}-{rank}")
-                recs.append(mw.circle((kx + sgn * brad, ky), brad,
-                                      mw.P_ANNO))
-                recs.append(mw.cell_text((kx + sgn * brad, ky), pid, h,
-                                         mw.P_ANNO))
-                next_y = ky - 2 * brad - ctx.mm(2.5 if dense else 4.0)
-                placed = r
-                if kind in ("shared", "centre"):
-                    # nowhere on this view is this part and nothing else:
-                    # the arrow is on ink it shares with its neighbour, or
-                    # (worse) on the instance's own centre, which for a
-                    # tube is its axis — inside the part through it
-                    layout.faults.append(
-                        f"balloon-{pid}: this view draws no ink that is "
-                        "this part's alone"
-                        + (" and it is not cut in the section, so the "
-                           "arrow has nothing of its own to land on"
-                           if kind == "centre" else
-                           ", so its arrow lands on an edge it shares "
-                           "with its neighbour")
-                        + " — cut it where it is with a local section "
-                          "(`local_sections`), draw that region as a "
-                          "detail view and balloon the part there, point "
-                          "the balloon at a view that shows it "
-                          "(`balloon_in`), or list it in the table with no "
-                          'balloon ("not_shown") and say in a fab note '
-                          "where it goes")
-                why = knee_spoilt(ctx, tip, (kx, ky), step_off, hide)
-                if why:
-                    # fan_rows could not skip this row — the column is not
-                    # long enough for the skipping it would take — so the
-                    # balloon is drawn where it is and the sheet says what
-                    # that costs and what the levers are (issue #30)
-                    layout.faults.append(
-                        f"balloon-{pid}: its leader is {why}, and this "
-                        "column is not long enough to pass that row over "
-                        "— give the sheet a bigger paper, drop the "
-                        'pictorial ("pictorial": false) or balloon this '
-                        "part in a detail view")
-                break
-        if placed is None:
-            layout.unresolved.append(
-                f"balloon-{pid}-{rank}" + (
-                    f": every knee left on this column would cross the "
-                    f"{blocked} view to reach the part (issue #20) — "
-                    "balloon it in that view instead (`balloon_in`), or "
-                    "give the sheet a column its leader can reach"
-                    if blocked else ""))
-            if blocked:
-                in_the_way[pid] = blocked
+            out = _order_against_ink(out, fixed, kx, rws,
+                                     [ents[i][0] for i in range(len(ents))],
+                                     list(inks) + list(other))
+        return out
+
+    if settle:
+        ys = settled(ys, rows)
+    base = (len(layout.leaders), len(layout.unresolved),
+            len(layout.faults))
+    snap = layout.snapshot()
+
+    def run(order, keep_off_rows=False):
+        """Place the fan in this order and report the rows it really
+        used: a knee whose leader would cross another view steps DOWN
+        the column (issue #20), so the rows a fan is placed on are not
+        always the rows it was ordered for.
+
+        `keep_off_rows` walks each balloon's ladder once refusing the
+        rows fan_rows would have passed over (issue #51), and only then
+        as it always was."""
+        recs, used, blocked_here = [], {}, {}
+        next_y = hi_y if start_y is None else start_y
+        for rank, i in enumerate(order):
+            job, o, k, pid = ents[i]
+            placed = None
+            blocked = None
+            # the row this balloon was ORDERED for, never above where
+            # the one before it ended up (issue #30)
+            if rank < len(rows):
+                next_y = min(rows[rank], next_y)
+            # A ROW IT STEPPED ONTO (issue #51): fan_rows passes over a
+            # row whose leader would be hidden or cross a sight arrow,
+            # but a balloon that steps DOWN the column for a view in its
+            # way (issue #20) leaves those rows behind and can land on
+            # one of them. So the ladder is walked once refusing them
+            # and only then as it always was — where the sheet still
+            # says what that row costs.
+            ladder = [(False, 4.0 * step) for step in range(0, 25)]
+            if keep_off_rows:
+                ladder = [(True, dy) for _s, dy in ladder] + ladder
+            for strict, dy in ladder:
+                if placed is not None:
+                    break
+                ky = next_y - ctx.mm(dy)
+                # the KIND of landing is a property of the part —
+                # whether it draws ink of its own at all — so it reads
+                # the same from any knee, including the one a split fan
+                # fixed it from
+                spot, kind = balloons_land(ctx, job, o, k, (kx, ky))
+                tip = fixed.get(i) or spot
+                if strict and knee_spoilt(ctx, tip, (kx, ky),
+                                          step_off, hide, labels):
+                    continue
+                across = crosses_other_view(tip, (kx, ky), inks, job) \
+                    if inks else None
+                if across:
+                    # this knee would reach the part across another
+                    # VIEW: step down the column, and when the column
+                    # runs out say which view is in the way, so the
+                    # caller can balloon the part there instead
+                    # (issue #20). The sheet's other ink is not stepped
+                    # round — it is settled in the fan's order
+                    blocked = across
+                    continue
+                if inks and leader_runs_along(
+                        ctx, [sg for _n, _j, sgs in inks for sg in sgs],
+                        tip, (kx, ky)) > COLLINEAR_OK:
+                    # ... or lie along the outline it lands on, where
+                    # the arrow cannot be told from the part (issue #18)
+                    continue
+                r = layout.place([(kx if sgn > 0 else kx - 2 * brad,
+                                   ky - brad)], 2 * brad, 2 * brad,
+                                 f"balloon-{pid}-{rank}")
+                if r is None:
+                    layout.unresolved.pop()
+                if r is not None:
+                    # leader with empty text (arrow + line), then the
+                    # circled item number — standard balloon style. A
+                    # leader that ends INSIDE the part's own cut area
+                    # ends in a dot instead (ISO 6433, issue #32)
+                    recs.append(mw.leader(
+                        tip, (kx, ky), "", h, props=mw.P_ANNO,
+                        style=(dot_style_index(ctx)
+                               if kind == "area" else 0)))
+                    _claim_leader_ink(ctx, layout, tip, (kx, ky),
+                                      f"balloon-{pid}-{rank}")
+                    recs.append(mw.circle((kx + sgn * brad, ky), brad,
+                                          mw.P_ANNO))
+                    recs.append(mw.cell_text((kx + sgn * brad, ky), pid, h,
+                                             mw.P_ANNO))
+                    next_y = ky - 2 * brad - ctx.mm(2.5 if dense else 4.0)
+                    placed = r
+                    used[rank] = ky
+                    if kind in ("shared", "centre"):
+                        # nowhere on this view is this part and nothing
+                        # else: the arrow is on ink it shares with its
+                        # neighbour, or (worse) on the instance's own
+                        # centre, which for a tube is its axis
+                        layout.faults.append(
+                            f"balloon-{pid}: this view draws no ink that is "
+                            "this part's alone"
+                            + (" and it is not cut in the section, so the "
+                               "arrow has nothing of its own to land on"
+                               if kind == "centre" else
+                               ", so its arrow lands on an edge it shares "
+                               "with its neighbour")
+                            + " — cut it where it is with a local section "
+                              "(`local_sections`), draw that region as a "
+                              "detail view and balloon the part there, point "
+                              "the balloon at a view that shows it "
+                              "(`balloon_in`), or list it in the table with no "
+                              'balloon ("not_shown") and say in a fab note '
+                              "where it goes")
+                    why = knee_spoilt(ctx, tip, (kx, ky), step_off,
+                                      hide, labels)
+                    if why:
+                        # fan_rows could not skip this row — the column
+                        # is not long enough for the skipping it would
+                        # take — so the balloon is drawn where it is and
+                        # the sheet says what that costs and what the
+                        # levers are (issue #30)
+                        layout.faults.append(
+                            f"balloon-{pid}: its leader is {why}, and this "
+                            "column is not long enough to pass that row over "
+                            "— give the sheet a bigger paper, drop the "
+                            'pictorial ("pictorial": false) or balloon this '
+                            "part in a detail view")
+                    break
+            if placed is None:
+                layout.unresolved.append(
+                    f"balloon-{pid}-{rank}" + (
+                        ": every knee left on this column would cross "
+                        f"the {blocked} view to reach the part "
+                        "(issue #20) — balloon it in that view instead "
+                        "(`balloon_in`), or give the sheet a column its "
+                        "leader can reach"
+                        if blocked else ""))
+                if blocked:
+                    blocked_here[pid] = blocked
+        return recs, next_y, used, blocked_here
+
+    # EVERY ORDER THE FAN COULD TAKE, best kept (issue #51). The first is
+    # today's, so a fan nothing improves is the fan it always was; then
+    # the one settled against the ROWS a leader must not sit on, which
+    # fan_rows can only pass over for the whole fan at once; and then,
+    # after each placement, the one settled against the rows the fan
+    # REALLY GOT — a balloon stepped down the column for a view in its
+    # way (issue #20) is no longer on the row its order was settled for,
+    # and an order settled for the rows it was going to get crosses
+    # itself on the rows it got.
+    best = None
+    tried: list = []
+    queue = [(ys, False)]
+    if settle and settle_rows:
+        queue.append((ys, True))
+    while queue and len(tried) < FAN_SETTLE_ROUNDS:
+        cand = queue.pop(0)
+        if cand in tried:
+            continue
+        tried.append(cand)
+        if best is not None:
+            layout.restore(snap)
+        got = run(*cand)
+        mark = (fan_mark(layout, base, spoilt if settle_rows else None),
+                layout.snapshot())
+        if best is None or mark[0] < best[0]:
+            best = (mark[0], got, mark[1])
+        if not (settle and settle_rows):
+            break
+        rws = [got[2].get(r, rows[r] if r < len(rows) else rows[-1])
+               for r in range(len(ents))]
+        if rws != list(rows[:len(ents)]):
+            queue.append((settled(ys, rws), True))
+    layout.restore(best[2])
+    recs, next_y = best[1][0], best[1][1]
+    in_the_way.update(best[1][3])
     return recs, next_y
 
 
@@ -7096,6 +7255,7 @@ def _view_label(ctx, layout, job, off, textstr, standoffs=None,
     r = layout.place(cands, tw, h, f"label-{textstr}")
     if r is None:
         return []
+    layout.labels.append((r, textstr))
     return [mw.mtext((r[0] + tw / 2, r[3]), textstr, h, attach=1)]
 
 
@@ -8329,17 +8489,33 @@ def build_assembly_sheet(m, proj, asm=None, tag="assembly"):
         stamped = [box] if box else []
         sight_arrows = [(a, b) for a, b, w in layout.keep_off
                         if "arrow" in w]
+        # and the pipeline's own LABELS (issue #51): the view captions,
+        # the cutting plane's letters and a detail's own letter on the
+        # view it was taken from. A leader through one of those reads as
+        # naming it — the layout check calls it `leader-across-text` —
+        # and the fan never asked, so a detail at the left of the sheet
+        # with its balloons in the column below it ran every leader up
+        # through its own caption.
+        labels = list(layout.labels)
+
+        def spoilt_leader(tip, knee):
+            """Is this leader on a row it should not be on? (issue #51)
+            The measure every arrangement of the fan is judged by."""
+            return knee_spoilt(ctx, tip, knee, sight_arrows, stamped,
+                               labels)
 
         side_mode, pinned_sides = balloon_side_mode(asm)
 
-        def run_fans(plan, two_sided=False):
+        def run_fans(plan, two_sided=False, settle=False, rows=False):
             """Place every balloon of this plan and say which of them had
             to be left out because a view was in the way (issue #20).
 
             `two_sided` asks for a column each side even when one would
             hold them all — the arrangement a long view needs (issue #44),
             tried against the single column and kept when it reads
-            better."""
+            better. `settle` asks a SINGLE column to be settled the way a
+            split fan always has been (issue #51); a split fan settles
+            whatever it is asked."""
             by_view: dict = {}
             for pid, (view, k) in plan.items():
                 if view in elsewhere:
@@ -8384,7 +8560,9 @@ def build_assembly_sheet(m, proj, asm=None, tag="assembly"):
                     ctx, layout, None, None, items, start_y=next_y[sd],
                     knee_x=columns[sd], side=sd, dense=bool(sides),
                     inks=inks, other=other, in_the_way=blocked,
-                    step_off=sight_arrows, hide=stamped, floor=floor)
+                    step_off=sight_arrows, hide=stamped, floor=floor,
+                    settle=bool(sides) or settle, labels=labels,
+                    settle_rows=rows)
                 recs += got
             return recs, blocked, sides, full
 
@@ -8392,14 +8570,32 @@ def build_assembly_sheet(m, proj, asm=None, tag="assembly"):
         base = (len(layout.leaders), len(layout.unresolved),
                 len(layout.faults))
 
-        def attempt(plan, two_sided):
+        def attempt(plan, two_sided, settle=False, rows=False):
             """One whole fan, from the layout as it stood before any
             balloon was placed, with its own quality in front."""
             layout.restore(snap)
-            got = run_fans(plan, two_sided)
-            return (fan_quality(layout, base),) + got
+            got = run_fans(plan, two_sided, settle, rows)
+            return (fan_mark(layout, base, spoilt_leader),) + got
+
+        def best_rows(plan, two_sided, settle):
+            """This plan's best arrangement, and whether it is the new
+            one: today's fan, and — when that one faults, crosses itself
+            or leaves a leader on ink or a row it should not be on — the
+            same fan settled against those rows as well (issue #51). A
+            tie keeps today's, so a fan nothing improves is the fan it
+            always was, and the winner is drawn LAST, because every
+            attempt puts the layout back to how it stood before any
+            balloon was placed."""
+            got = attempt(plan, two_sided, settle, False)
+            if not (got[0][1] or got[0][2] or got[0][3]):
+                return got, False
+            alt = attempt(plan, two_sided, settle, True)
+            if alt[0] < got[0]:
+                return alt, True
+            return attempt(plan, two_sided, settle, False), False
 
         two_sided = side_mode == "both"
+        settle = rows_too = False
         quality, recs, blocked, sides, full = attempt(plan, two_sided)
         if side_mode == "auto" and not sides:
             # ONE column holds them all — but on a long view the far end's
@@ -8414,6 +8610,34 @@ def build_assembly_sheet(m, proj, asm=None, tag="assembly"):
                 two_sided = True
             else:
                 quality, recs, blocked, sides, full = attempt(plan, False)
+        if not sides:
+            # ONE COLUMN IS ONE FAN (issue #51). A split fan fixes each
+            # landing where the fan was ordered from and exchanges the
+            # pairs that would still cross; a single column did neither,
+            # so its order was the landings' HEIGHTS and its arrows slid
+            # along their own edges as each knee was tried. Where one
+            # column carries a DETAIL's balloons as well as the section's
+            # — the detail drawn under the section, its arrows landing
+            # below every other view's — the heights said one order and
+            # the column another, and each of the detail's leaders
+            # crossed each of the section's. Settled the same way the
+            # split fan is, and kept only when it READS better, so a fan
+            # nothing improves is the fan it always was.
+            trial = attempt(plan, two_sided, True)
+            if trial[0] < quality:
+                quality, recs, blocked, sides, full = trial
+                settle = True
+            else:
+                quality, recs, blocked, sides, full = attempt(
+                    plan, two_sided, False)
+        # THE ROWS A LEADER MUST NOT SIT ON (issue #51): the pictorial
+        # and the sight arrows, which fan_rows can only pass over for the
+        # whole fan at once, and the pipeline's own captions and letters,
+        # which nothing asked about at all. Kept when the sheet reads
+        # better for it, over BOTH columns, since a fan that reads better
+        # on its own can read worse beside the other one.
+        got, rows_too = best_rows(plan, two_sided, settle)
+        quality, recs, blocked, sides, full = got
         # A balloon the section was in the way of belongs in the section,
         # when the section shows that part at all: moving it is better
         # than a leader over the hatch, and better than no balloon
@@ -8437,14 +8661,17 @@ def build_assembly_sheet(m, proj, asm=None, tag="assembly"):
             if k is not None:
                 moved[pid] = (view, k)
         if moved:
-            trial_plan = dict(plan, **moved)
-            trial = attempt(trial_plan, two_sided)
+            # each plan with its own best arrangement, because one that
+            # read better before a balloon moved into the section can
+            # read worse after it: every knee below that balloon moves
+            trial, trial_rows = best_rows(trial_plan := dict(plan, **moved),
+                                          two_sided, settle)
             if len(trial[2]) < len(blocked):
-                plan = trial_plan
+                plan, rows_too = trial_plan, trial_rows
                 quality, recs, blocked, sides, full = trial
             else:
-                quality, recs, blocked, sides, full = attempt(plan,
-                                                              two_sided)
+                quality, recs, blocked, sides, full = attempt(
+                    plan, two_sided, settle, rows_too)
         ctx.entities += recs
         # A PIN THE DRAWING IGNORED (issue #50): one naming a part no
         # balloon on this sheet carries, or one made when the fan came out
