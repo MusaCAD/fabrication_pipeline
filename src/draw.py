@@ -269,6 +269,14 @@ def collect_jobs(m: dict) -> list[dict]:
             jobs.append({"id": "assembly:section", "file": m["assembly_file"],
                          "assembly": True, "link_features": blanks,
                          "_defer_section": asm})
+        for spec in asm.get("local_sections") or []:
+            # a local section is the whole assembly projected along the
+            # parent view's own sight with the near material removed; the
+            # sheet clips it to the region (issue #45)
+            jobs.append({"id": f"assembly:{local_key(spec)}",
+                         "file": m["assembly_file"], "assembly": True,
+                         "link_features": blanks,
+                         "_defer_section": asm, "_local": spec})
     return jobs
 
 
@@ -315,14 +323,38 @@ def assembly_section_job(m: dict) -> dict:
             "section": {"plane_point": None, "plane_normal": nrm}}
 
 
-def not_sectioned_paths(m: dict) -> list:
+def assembly_local_job(m: dict, spec: dict) -> dict:
+    """A local (broken-out) section's projection job (issue #45).
+
+    The cutting plane is PARALLEL to the parent view's own screen, at a
+    depth through the assembly, and the material between the reader and
+    it is removed — which is what shows a part the views do not: a vent
+    screw inside an end plug, a hinge pin in a boss, a radial screw the
+    main section's one plane never passes through. The sight and the up
+    vector are the parent view's, so the cut is drawn in place on it."""
+    asm = m["assembly_sheet"]
+    d, u = VIEW_DIRS[asm["front_view"]]
+    return {"id": f"assembly:{local_key(spec)}", "file": m["assembly_file"],
+            "assembly": True, "view_dir": d, "up": u,
+            "link_features": {p["file"]: p["project_feature"]
+                              for p in m["parts"]
+                              if p.get("project_feature")},
+            "section_exempt": not_sectioned_paths(
+                m, spec.get("not_sectioned")),
+            # material between the viewer and the plane comes away, so the
+            # normal points back out of the sheet
+            "section": {"plane_point": None,
+                        "plane_normal": [-x for x in d]}}
+
+
+def not_sectioned_paths(m: dict, ids=None) -> list:
     """Instance paths of the parts the manifest says not to cut.
 
     Stated as part ids (`"not_sectioned": ["02", "05"]`), because that is
     how the user thinks of them; resolved here through the analysis tree,
     so every instance of such a part is left whole however deep it sits."""
     sec = (m.get("assembly_sheet") or {}).get("section") or {}
-    ids = set(sec.get("not_sectioned") or [])
+    ids = set(ids if ids is not None else sec.get("not_sectioned") or [])
     if not ids:
         return []
     files = {p["file"] for p in m["parts"] if p["part_id"] in ids}
@@ -400,6 +432,22 @@ def run_projections(m: dict, analysis: dict) -> dict:
         centre[ax] = lo[ax] + (hi[ax] - lo[ax]) * frac
         job["section"]["plane_point"] = centre
         sec_jobs.append(job)
+    if asm.get("enabled", True) and asm.get("local_sections"):
+        lo = analysis["assembly"]["bbox_min"]
+        hi = analysis["assembly"]["bbox_max"]
+        for spec in asm["local_sections"]:
+            job = assembly_local_job(m, spec)
+            centre = [lo[i] + (hi[i] - lo[i]) * 0.5 for i in range(3)]
+            nrm = job["section"]["plane_normal"]
+            ax = max(range(3), key=lambda i: abs(nrm[i]))
+            frac = float(spec.get("depth_frac", 0.5))
+            if nrm[ax] > 0:
+                # the depth is measured from the reader inward, whichever
+                # way the sight runs through the model
+                frac = 1.0 - frac
+            centre[ax] = lo[ax] + (hi[ax] - lo[ax]) * frac
+            job["section"]["plane_point"] = centre
+            sec_jobs.append(job)
     if sec_jobs:
         results.update(run(sec_jobs, "section"))
     return results
@@ -903,6 +951,66 @@ def clip_prims(prims, c, r):
     return out
 
 
+def _arc_gaps(a0, w, pieces):
+    """The parts of the CCW sweep a0 -> a0+w that `pieces` leaves out."""
+    out, cur = [], a0
+    for lo, hi in sorted(pieces):
+        if lo - cur > 1e-9:
+            out.append((cur, lo))
+        cur = max(cur, hi)
+    if a0 + w - cur > 1e-9:
+        out.append((cur, a0 + w))
+    return out
+
+
+def clip_prims_outside(prims, c, r):
+    """Projected primitives with everything INSIDE the circle (c, r) taken
+    away — the hole a local section punches in the view it is cut from
+    (issue #45).
+
+    A broken-out section is drawn IN PLACE: the material between the
+    reader and the cutting plane is gone, so the outside edges that were
+    drawn there are gone with it. Left in, the region would show the
+    outer surface and the cut through it at once, and read as neither."""
+    out = []
+    for pr in prims:
+        t = pr["t"]
+        if t == "seg":
+            legs = [(pr["a"], pr["b"])]
+        elif t == "poly":
+            legs = list(zip(pr["pts"], pr["pts"][1:]))
+        else:
+            legs = None
+        if legs is not None:
+            for a, b in legs:
+                sp = _span_in_circle(a, b, c, r)
+                spans = [(0.0, 1.0)] if sp is None \
+                    else _arc_gaps(0.0, 1.0, [sp])
+                for t0, t1 in spans:
+                    q0 = (a[0] + (b[0] - a[0]) * t0,
+                          a[1] + (b[1] - a[1]) * t0)
+                    q1 = (a[0] + (b[0] - a[0]) * t1,
+                          a[1] + (b[1] - a[1]) * t1)
+                    if math.hypot(q1[0] - q0[0], q1[1] - q0[1]) > 1e-9:
+                        out.append({"t": "seg", "a": list(q0),
+                                    "b": list(q1)})
+            continue
+        cc, rr = pr["c"], pr["r"]
+        a0 = pr.get("a0", 0.0)
+        w = ((pr.get("a1", 0.0) - a0) % (2.0 * math.pi)) if t == "arc" \
+            else 2.0 * math.pi
+        if t == "arc" and w <= 1e-12:
+            w = 2.0 * math.pi
+        inside = clip_arc(cc, rr, a0, a0 + w, c, r)
+        if not inside:
+            out.append(dict(pr))
+            continue
+        for lo, hi in _arc_gaps(a0, w, inside):
+            out.append({"t": "arc", "c": list(cc), "r": rr,
+                        "a0": lo, "a1": hi})
+    return out
+
+
 def _circle_polygon(c, r, n=72):
     return [(c[0] + r * math.cos(2.0 * math.pi * i / n),
              c[1] + r * math.sin(2.0 * math.pi * i / n)) for i in range(n)]
@@ -1014,6 +1122,101 @@ def detail_job(parent: dict, spec: dict, k: float) -> dict:
             "hidden": xf(hidden),
             "hatch_groups": groups,
             "bounds": [[-rk, -rk], [rk, rk]], "detail": True}
+
+
+# ------------------------------------------------- local (broken-out) sections
+# ISO 128-50: a local section is drawn IN PLACE on the view it is cut from,
+# bounded by a continuous thin FREEHAND line, and carries no cutting-plane
+# indication and no letter — the reader sees where it is because it is
+# there. The boundary is drawn as a closed wavy loop for exactly that
+# reason: a true circle would read as a detail view's boundary.
+LOCAL_BREAK_WAVES = 11
+LOCAL_BREAK_AMPLITUDE = 0.025            # of the region's radius
+
+
+def local_region(spec):
+    """((x, y), r) of a local section's region, in its parent view's own
+    coordinates — the same frame a detail view's region is stated in."""
+    return ((float(spec["center"][0]), float(spec["center"][1])),
+            float(spec["radius"]))
+
+
+def local_key(spec) -> str:
+    return f"local:{str(spec.get('label', 'S'))}"
+
+
+def local_section_job(src, spec):
+    """A local section as a job drawn in place (issue #45).
+
+    `src` is the whole assembly projected along the parent view's own
+    sight with the material between the reader and the cutting plane
+    removed; this clips it to the region and leaves it where it is (the
+    detail machinery at k = 1, so the clipping, the hatch loops and the
+    per-instance edges are the ones a detail view has always used).
+
+    It draws no hidden edges: it is a cut, and a cut draws what it cuts
+    (issue #40)."""
+    job = detail_job(src, spec, 1.0)
+    job.pop("detail", None)
+    job["hidden"] = []
+    job["local"] = True
+    return job
+
+
+def punch_regions(job, regions):
+    """A copy of `job` with every region in `regions` taken out of its ink
+    — the view's visible and hidden edges and each instance's own edges
+    alike.
+
+    The material in front of a local section's plane is gone, so the
+    outside edges drawn there are gone with it; and because an instance's
+    edges go with them, a balloon cannot land in that region on ink the
+    sheet no longer draws."""
+    if not regions:
+        return job
+    out = dict(job)
+    for key in ("visible", "hidden"):
+        prims = job.get(key) or []
+        for c, r in regions:
+            prims = clip_prims_outside(prims, c, r)
+        out[key] = prims
+    if job.get("instances") is not None:
+        insts = []
+        for inst in job["instances"]:
+            edges = inst.get("edges") or []
+            for c, r in regions:
+                edges = clip_prims_outside(edges, c, r)
+            insts.append(dict(inst, edges=edges))
+        out["instances"] = insts
+    return out
+
+
+def break_line(center, r, props=mw.P):
+    """The freehand boundary of a local section: one closed thin loop,
+    wavy, so it cannot be read as a detail view's circle."""
+    n = 8 * LOCAL_BREAK_WAVES
+    pts = []
+    for i in range(n):
+        a = 2.0 * math.pi * i / n
+        rr = r * (1.0 + LOCAL_BREAK_AMPLITUDE
+                  * math.sin(LOCAL_BREAK_WAVES * a))
+        pts.append((center[0] + rr * math.cos(a),
+                    center[1] + rr * math.sin(a)))
+    return [mw.polyline(pts, closed=True, props=props)]
+
+
+def _same_view(a, b) -> bool:
+    """Are these two jobs one view's ink? A local section and the view it
+    is cut from are (issue #45): its balloons point into the view it sits
+    on, and a leader reaching them is not crossing anything of somebody
+    else's."""
+    if a is b:
+        return True
+    # other_ink's owners are bare sentinels, not jobs
+    of_a = a.get("of_view") if isinstance(a, dict) else None
+    of_b = b.get("of_view") if isinstance(b, dict) else None
+    return (of_a is not None and of_a is b) \
+        or (of_b is not None and of_b is a)
 
 
 def _free_spot(ctx, layout, w, h, zones=(), prefer_top=True):
@@ -5522,7 +5725,7 @@ def crosses_other_view(tip, knee, inks, own_job):
     lo = (min(tip[0], knee[0]), min(tip[1], knee[1]),
           max(tip[0], knee[0]), max(tip[1], knee[1]))
     for name, job, segs in inks:
-        if job is own_job:
+        if _same_view(job, own_job):
             continue
         for a, b in segs:
             if max(a[0], b[0]) < lo[0] or min(a[0], b[0]) > lo[2] \
@@ -5824,9 +6027,13 @@ def balloons_fan(ctx, layout, asm_job, off, items, start_y=None,
                            if kind == "centre" else
                            ", so its arrow lands on an edge it shares "
                            "with its neighbour")
-                        + " — draw that region as a detail view and "
-                          "balloon the part there, or point the balloon "
-                          "at a view that shows it (`balloon_in`)")
+                        + " — cut it where it is with a local section "
+                          "(`local_sections`), draw that region as a "
+                          "detail view and balloon the part there, point "
+                          "the balloon at a view that shows it "
+                          "(`balloon_in`), or list it in the table with no "
+                          'balloon ("not_shown") and say in a fab note '
+                          "where it goes")
                 why = knee_spoilt(ctx, tip, (kx, ky), step_off, hide)
                 if why:
                     # fan_rows could not skip this row — the column is not
@@ -5987,15 +6194,27 @@ def balloon_plan(m, views, id_by_path, ctx=None, offs=None):
     """
     asm = m.get("assembly_sheet") or {}
     forced = {str(k): v for k, v in (asm.get("balloon_in") or {}).items()}
+    hidden = not_shown_ids(m)           # listed in the table, not ballooned
     in_detail = {}
     for d in asm.get("detail_views") or []:
         for pid in d.get("balloons") or []:
             in_detail[str(pid)] = f"detail:{d.get('label', 'B')}"
+    for d in asm.get("local_sections") or []:
+        # a local section is cut for the parts it lists, the way a detail
+        # is drawn for the ones it lists (issue #45)
+        for pid in d.get("balloons") or []:
+            in_detail[str(pid)] = local_key(d)
     plan = {}
     for part in m["parts"]:
         pid = str(part["part_id"])
+        if pid in hidden:
+            continue                    # its row carries it instead (#45)
         want = forced.get(pid) or in_detail.get(pid)
-        order = ([want] if want else []) + ["front", "section"]
+        # a local section comes after the views proper: a part the front
+        # view or the section can point at keeps its balloon there, and
+        # one with only a shared edge takes the cut made for it (#45)
+        order = ([want] if want else []) + ["front", "section"] \
+            + sorted(v for v in views if str(v).startswith("local:"))
         cands = []
         for rank, view in enumerate(order):
             k = instance_index(views.get(view), part["part_id"], id_by_path)
@@ -6210,6 +6429,23 @@ def common_cell(parts, key) -> str:
     return vals.pop() if len(vals) == 1 else "-"
 
 
+NOT_SHOWN_REMARK = "NOT SHOWN, SEE NOTE"
+
+
+def not_shown_ids(m) -> set:
+    """The P.NO.s the manifest says this sheet does not balloon
+    (issue #45).
+
+    A vent screw inside an end plug, behind the cut plane, is drawn by no
+    view and cut by no section: there is nothing of its own for an arrow
+    to land on, and a balloon on the edge it shares with the plug names
+    the wrong part. When no section can reach it, the honest sheet lists
+    it in the table and says in a note where it goes — which is what
+    `not_shown` asks for."""
+    asm = m.get("assembly_sheet") or {}
+    return {str(pid) for pid in (asm.get("not_shown") or [])}
+
+
 def parts_row_cells(row, analysis, m):
     """The eight title-block cells for one planned row."""
     if row["kind"] == "head":
@@ -6256,7 +6492,12 @@ def parts_row_cells(row, analysis, m):
             "drg_no": part["drg_no"], "material": part["material"],
             "size": cell_value(part, "size"),
             "weight": weight_label(wkg),
-            "remarks": cell_value(part, "remarks")}
+            "remarks": (cell_value(part, "remarks")
+                        if str(part["part_id"]) not in not_shown_ids(m)
+                        or part.get("remarks")
+                        # no balloon points at this row, so the row has to
+                        # say so and send the reader to the note (#45)
+                        else NOT_SHOWN_REMARK)}
 
 
 # ----------------------------------------------------------- title block
@@ -7340,6 +7581,24 @@ def build_assembly_sheet(m, proj):
     sec_spec = asm.get("section") or {}
     section = proj.get("assembly:section") if sec_spec.get("enabled") else None
     iso = asm.get("view") == "iso"
+    # LOCAL SECTIONS (issue #45): each is cut where its part is, on the
+    # front view, and the material in front of its plane comes away — so
+    # the view's own ink in that region goes first, before anything else
+    # reads the view
+    local_specs = list(asm.get("local_sections") or [])
+    local_src, local_lost = {}, []
+    for spec in local_specs:
+        src = proj.get(f"assembly:{local_key(spec)}")
+        if src is None:
+            local_lost.append(
+                f"{local_key(spec)}: this local section was not projected "
+                "— it needs a /draw of its own, not a redraw of an older "
+                "projection")
+        else:
+            local_src[local_key(spec)] = src
+    local_regions = [local_region(sp) for sp in local_specs
+                     if local_key(sp) in local_src]
+    front = punch_regions(front, local_regions)
     if iso and section is None:
         # NTS pictorial: shrink to leave room for balloons + notes
         vw = front["bounds"][1][0] - front["bounds"][0][0]
@@ -7521,6 +7780,29 @@ def build_assembly_sheet(m, proj):
             hatch_report.setdefault("details", {})[
                 str(spec.get("label", "B"))] = drep
         ctx.entities += detail_marker(ctx, layout, spec, views[of], offs[of])
+    local_jobs, local_offs = {}, {}
+    for spec in local_specs:
+        key = local_key(spec)
+        if key not in local_src:
+            continue
+        job = local_section_job(local_src[key], spec)
+        job["instances"] = detail_instances(local_src[key], spec, 1.0)
+        # its ink is the front view's own ink, for every balloon that has
+        # to reach past it (issue #45)
+        job["of_view"] = front
+        (cen, r) = local_region(spec)
+        off = (offs["front"][0] + cen[0], offs["front"][1] + cen[1])
+        emit_prims(ctx, job["visible"], off)
+        hrecs, lrep = detail_hatches(ctx, job, off, styles=sec_styles)
+        ctx.entities += hrecs
+        if lrep:
+            hatch_report.setdefault("local", {})[
+                str(spec.get("label", "S"))] = lrep
+        # the boundary last, over the ink it bounds
+        ctx.entities += break_line(off, r)
+        local_jobs[key] = job
+        local_offs[key] = off
+    layout.unresolved.extend(local_lost)
     for spec, of, _parent, _job in later:
         # the region is marked where it IS, on this sheet's view; the
         # letter says which sheet to turn to
@@ -7560,8 +7842,8 @@ def build_assembly_sheet(m, proj):
                       id_by_file.get(n.get("target_file"))
                       for n in fc_tree.flatten(
                           analysis["assembly"]["instances"])}
-        all_views = dict(views, **detail_jobs)
-        all_offs = dict(offs, **detail_offs)
+        all_views = dict(views, **detail_jobs, **local_jobs)
+        all_offs = dict(offs, **detail_offs, **local_offs)
         plan = balloon_plan(m, all_views, id_by_path, ctx, all_offs)
         # a balloon on a detail that is drawn on sheet 2 is drawn THERE
         elsewhere = {f"detail:{str(sp.get('label', 'B'))}"
@@ -7579,7 +7861,9 @@ def build_assembly_sheet(m, proj):
         left_x = min(j["bounds"][0][0] + offs[v][0]
                      for v, j in views.items()) - ctx.mm(16.0) - left_dim
         columns = {"right": band_x, "left": left_x}
-        inks = view_ink([(v, j, offs[v]) for v, j in views.items()])
+        inks = view_ink([(v, j, offs[v]) for v, j in views.items()]
+                        + [(v, j, local_offs[v])
+                           for v, j in local_jobs.items()])
         other = other_ink(layout)
         # the ink a knee ROW has to keep clear of, rather than be ordered
         # against: the opaque pictorial stamp and the sight arrows
@@ -7716,14 +8000,32 @@ def build_assembly_sheet(m, proj):
                 later_balloons[view].append((k, disp_no(pid)))
         missing = [p["part_id"] for p in m["parts"]
                    if str(p["part_id"]) not in plan]
+        listed = not_shown_ids(m)
         balloon_report = {"ballooned": {k: v[0] for k, v in plan.items()},
                           "columns": 2 if sides else 1,
                           "capacity_per_column": cap,
-                          "not_shown": missing}
+                          "not_shown": missing,
+                          "listed_only": sorted(listed)}
         for pid in missing:
             # a part number with nowhere to point is a parts table that does
-            # not match the drawing: say so rather than ship it
-            layout.unresolved.append(f"balloon-{pid}-no-view-shows-it")
+            # not match the drawing: say so rather than ship it — by NAME,
+            # with what can be done about it (issue #45). The manifest may
+            # answer that no view can show it: that part keeps its row and
+            # its note, and is not reported here.
+            if str(pid) in listed:
+                continue
+            part = next((p for p in m["parts"]
+                         if str(p["part_id"]) == str(pid)), None)
+            what = (part or {}).get("description") or ""
+            layout.unresolved.append(
+                f"balloon-{pid}: no view on this sheet shows "
+                f"{what or 'this part'} — it is inside another part, or "
+                "off the cutting plane, so the drawing has nothing of its "
+                "own to point at. Cut it where it is with a local section "
+                "(`local_sections`), enlarge a view that does show it as a "
+                "detail, point the balloon at a view that shows it "
+                '(`balloon_in`), or list it in the table with no balloon '
+                '("not_shown") and say in a fab note where it goes')
     ctx.entities += place_notes(ctx, layout, asm.get("fab_notes", []), rows_h)
     layout.unresolved.extend(overflow)
     # what the table was planned to print, cell by cell: the value check
@@ -7732,6 +8034,9 @@ def build_assembly_sheet(m, proj):
     table_report["cells"] = [parts_row_cells(r, analysis, m) for r in rows]
     meta = {"parts_table": table_report, "hatch": hatch_report,
             "balloons": balloon_report,
+            "local_sections": [str(sp.get("label", "S"))
+                               for sp in local_specs
+                               if local_key(sp) in local_src],
             "details": [str(s.get("label", "B")) for s in detail_specs_list],
             "section": section is not None}
     sheets = [(ctx, replaced, layout.report(), meta)]

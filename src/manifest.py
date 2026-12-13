@@ -557,12 +557,83 @@ def assembly_sheet_problems(m: dict) -> list[str]:
         if unknown:
             out.append(f"{who}: detail {label} balloons name no such part: "
                        f"{', '.join(map(str, unknown))}")
+    seen_local = set()
+    for spec in asm.get("local_sections") or []:
+        label = str(spec.get("label", "S"))
+        wh = f"{who}: local section {label}"
+        if label in seen_local:
+            out.append(f"{wh}: two local sections carry that label")
+        seen_local.add(label)
+        labels.append(f"local:{label}")
+        if iso:
+            out.append(f"{wh}: a local section needs an orthographic front "
+                       "view, not the isometric one")
+        of = spec.get("of", "front")
+        if of != "front":
+            # the region is cut out of the front view and drawn in place;
+            # a second plane through the SECTION would leave that view's
+            # own hatch inside the region
+            out.append(f"{wh}: of {of!r} — a local section is cut from the "
+                       "front view")
+        cen = spec.get("center")
+        if not (isinstance(cen, (list, tuple)) and len(cen) == 2
+                and all(isinstance(v, (int, float)) for v in cen)):
+            out.append(f"{wh}: center {cen!r} (want [x, y] in the front "
+                       "view's own millimetres)")
+        try:
+            r = float(spec.get("radius"))
+        except (TypeError, ValueError):
+            r = 0.0
+        if r <= 0:
+            out.append(f"{wh}: radius {spec.get('radius')!r} (want a "
+                       "radius in millimetres)")
+        try:
+            frac = float(spec.get("depth_frac", 0.5))
+        except (TypeError, ValueError):
+            frac = -1.0
+        if not 0.0 < frac < 1.0:
+            out.append(f"{wh}: depth_frac {spec.get('depth_frac')!r} — the "
+                       "cutting plane goes through the article, so its "
+                       "depth is a fraction between 0 and 1")
+        unknown = [str(i) for i in spec.get("balloons") or []
+                   if str(i) not in ids]
+        if unknown:
+            out.append(f"{wh}: balloons name no such part: "
+                       f"{', '.join(unknown)}")
+        unknown = [str(i) for i in spec.get("not_sectioned") or []
+                   if str(i) not in ids]
+        if unknown:
+            out.append(f"{wh}: not_sectioned names no such part: "
+                       f"{', '.join(unknown)}")
     for pid, view in (asm.get("balloon_in") or {}).items():
         if str(pid) not in ids:
             out.append(f"{who}: balloon_in names no such part: {pid}")
         if view not in set(have) | set(labels):
             out.append(f"{who}: balloon_in[{pid}] = {view!r} is not a view "
                        f"on this sheet ({', '.join(sorted(set(have) | set(labels)))})")
+    listed = [str(pid) for pid in (asm.get("not_shown") or [])]
+    if listed:
+        unknown = [i for i in listed if i not in ids]
+        if unknown:
+            out.append(f"{who}: not_shown names no such part: "
+                       f"{', '.join(unknown)}")
+        clash = [i for i in listed if i in {str(k) for k
+                                            in (asm.get("balloon_in") or {})}]
+        if clash:
+            out.append(f"{who}: not_shown and balloon_in both name part "
+                       f"{', '.join(clash)} — a part is either ballooned "
+                       "or listed without a balloon")
+        in_detail = {str(pid) for spec in asm.get("detail_views") or []
+                     for pid in spec.get("balloons") or []}
+        both = [i for i in listed if i in in_detail]
+        if both:
+            out.append(f"{who}: part {', '.join(both)} is ballooned in a "
+                       "detail view and also listed as not_shown")
+        if not (asm.get("fab_notes") or []):
+            # the row reads "NOT SHOWN, SEE NOTE": there has to be one
+            out.append(f"{who}: not_shown names {len(listed)} part(s), "
+                       "whose table row reads \"NOT SHOWN, SEE NOTE\" — "
+                       "the sheet carries no fab_notes to read")
     sides = asm.get("balloon_sides")
     if sides is not None:
         if isinstance(sides, str):

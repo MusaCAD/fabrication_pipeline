@@ -406,6 +406,42 @@ co-author line to git commits.
     no room for one), or that part ballooned in a detail view. The layout
     check reads the same thing back off the finished sheet as
     `leader-hidden`, which NO waiver covers.
+  - A PART NO VIEW SHOWS (issue #45): a vent screw and its bonded seal
+    inside an end plug and BEHIND the cut plane, a hinge pin in the boss
+    of a tail, a radial screw at an angle the one section plane never
+    passes through. The front view draws their hidden edges and nothing
+    of their own, a detail only enlarges what its parent draws, and the
+    balloon landed on an edge the part SHARES with the plug around it,
+    which names the wrong part. `local_sections`: [{label, center,
+    radius, depth_frac, balloons, not_sectioned}] cuts the article WHERE
+    THAT PART IS — the whole assembly projected along the front view's
+    own sight with the material in front of a plane at `depth_frac`
+    removed (draw.assembly_local_job), clipped to the region as a detail
+    is, drawn IN PLACE at the view's own scale inside a continuous thin
+    FREEHAND boundary (ISO 128-50: a local section carries no
+    cutting-plane line and no letter, draw.break_line) and hatched as the
+    section is, each cut part told from its neighbour. The view's own ink
+    in that region GOES (draw.punch_regions / clip_prims_outside): the
+    material in front of the plane is gone, so the outside edges drawn
+    there are gone with it — and each INSTANCE's edges go with them, so
+    no balloon lands on ink the sheet no longer draws. The cut is a view
+    of its own for the balloons (`local:<label>`, which `balloon_in` may
+    name, and whose own `balloons` list pins parts to it), while its ink
+    is the FRONT view's ink for every leader that has to reach past it
+    (draw._same_view) — a region deep inside the view is reached by
+    crossing the outline around it, which is not crossing a view the
+    balloon does not point into. A part the front view can point at keeps
+    its balloon there; one with only a shared edge takes the cut made for
+    it. A local section is cut from the front view (the lock says so):
+    a second plane through the SECTION would leave that view's own hatch
+    inside the region.
+    AND WHEN NO CUT CAN REACH IT: the fault NAMES the part and the levers,
+    and `"not_shown": ["22", "23"]` answers it — those P.NO.s get no
+    balloon anywhere, their table row reads "NOT SHOWN, SEE NOTE"
+    (draw.NOT_SHOWN_REMARK, unless the part states remarks of its own),
+    and the lock refuses the sheet unless it carries a fab note for the
+    row to point at, and refuses a part that is both `not_shown` and
+    ballooned.
   - SIZE and REMARKS are the part's own (issue #39): optional part keys
     `"size"` and `"remarks"` fill those cells, on the assembly's parts
     table and on the part's own row, wrapped like every other cell and
