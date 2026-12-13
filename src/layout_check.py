@@ -266,6 +266,16 @@ def segments(r: Rec):
     return []
 
 
+def _seg_key(a, b):
+    """One drawn segment, by its own endpoints — the key the pipeline's own
+    records are recognised by (issue #47). Both sides come from the same
+    record strings, so the floats are identical; rounding only guards the
+    round trip through text."""
+    p = (round(a[0], 6), round(a[1], 6))
+    q = (round(b[0], 6), round(b[1], 6))
+    return (p, q) if p <= q else (q, p)
+
+
 def rect_of(segs):
     xs = [p[0] for s in segs for p in s]
     ys = [p[1] for s in segs for p in s]
@@ -479,7 +489,7 @@ SYMBOL_KINDS = ("POLYLINE", "CIRCLE", "ARC", "HATCH")
 
 
 def check_sheet(musa_text: str, draw_area, unit_mm=1.0, table_band=None,
-                where="", boxes=(), blocks=()) -> list[dict]:
+                where="", boxes=(), blocks=(), furniture=()) -> list[dict]:
     """Every layout fault this sheet carries.
 
     `draw_area` is the sheet's own drawing area and `unit_mm` how many
@@ -494,7 +504,14 @@ def check_sheet(musa_text: str, draw_area, unit_mm=1.0, table_band=None,
     table keep their A4 width and the area is the whole sheet inside the
     border, so their own rules and text are inside it and are not the
     drawing's ink — while an annotation that lands on them is a fault
-    the old area test used to catch for free (issue #28)."""
+    the old area test used to catch for free (issue #28).
+
+    `furniture` is the pipeline's OWN records, verbatim (SheetContext
+    .furniture): the title block the template drew and the parts table's
+    grid and cells. Everything else inside the table band or on a block
+    is the drawing's, and a view there is a fault (issue #47) — before
+    this the band was furniture whole, so a section drawn down through
+    the vendor's parts list read as the list's own rules."""
     recs = parse(musa_text)
     u = lambda mm: mm / unit_mm if unit_mm else mm        # noqa: E731
 
@@ -508,7 +525,7 @@ def check_sheet(musa_text: str, draw_area, unit_mm=1.0, table_band=None,
                 return name
         return None
 
-    def furniture(rect):
+    def is_furniture(rect):
         if rect is None:
             return False
         if table_band is not None and overlaps(rect, table_band):
@@ -525,7 +542,7 @@ def check_sheet(musa_text: str, draw_area, unit_mm=1.0, table_band=None,
         if r.kind not in TEXT_KINDS:
             continue
         ink = text_ink(r)
-        if ink is None or not in_area(ink) or furniture(ink):
+        if ink is None or not in_area(ink) or is_furniture(ink):
             continue
         texts.append((r, ink))
 
@@ -554,7 +571,7 @@ def check_sheet(musa_text: str, draw_area, unit_mm=1.0, table_band=None,
         for a, b in segments(r):
             rect = (min(a[0], b[0]), min(a[1], b[1]),
                     max(a[0], b[0]), max(a[1], b[1]))
-            if in_area(rect) and not furniture(rect):
+            if in_area(rect) and not is_furniture(rect):
                 geom.append((a, b))
 
     out = []
@@ -565,6 +582,40 @@ def check_sheet(musa_text: str, draw_area, unit_mm=1.0, table_band=None,
         if not waivable:
             f["waivable"] = False
         out.append(f)
+
+    # 0. the drawing's own ink where the FURNITURE lives (issue #47).
+    # Everything above reads the band and the blocks as furniture whole,
+    # so that a table rule is not somebody's outline — which is also why
+    # a section drawn 10 mm down into the parts table's top row was
+    # reported by nothing at all. The pipeline's own records are known
+    # here (`furniture`), so whatever else is in there is the drawing's.
+    own = {_seg_key(a, b)
+           for r in (parse("\n".join(furniture)) if furniture else ())
+           for a, b in segments(r)}
+    for name, rect in (("the parts table", table_band),) + tuple(blocks):
+        if rect is None:
+            continue
+        worst, deepest = None, 0.0
+        for r in recs:
+            if r.anno or r.kind not in ("LINE", "POLYLINE", "ARC", "CIRCLE"):
+                continue
+            for a, b in segments(r):
+                if _seg_key(a, b) in own:
+                    continue
+                seg = (min(a[0], b[0]), min(a[1], b[1]),
+                       max(a[0], b[0]), max(a[1], b[1]))
+                if not overlaps(seg, rect):
+                    continue
+                # how far INTO the furniture it reaches, in printed mm
+                over = max(min(seg[3], rect[3]) - max(seg[1], rect[1]),
+                           min(seg[2], rect[2]) - max(seg[0], rect[0]))
+                if over >= deepest:
+                    worst, deepest = (a, b), over
+        if worst is not None:
+            add("ink-in-furniture",
+                f"the drawing is drawn into {name}: ink at "
+                f"{worst[0][0] * unit_mm:.0f}, {worst[0][1] * unit_mm:.0f} mm "
+                f"reaches {deepest * unit_mm:.1f} printed mm into it")
 
     def who(lab, tip) -> str:
         """This leader, by name. A balloon carries its own number
@@ -875,7 +926,8 @@ def check_sheet(musa_text: str, draw_area, unit_mm=1.0, table_band=None,
             continue
         label = unescape(r.content).strip()
         ink = text_ink(r)
-        if not label or ink is None or not in_area(ink) or furniture(ink):
+        if not label or ink is None or not in_area(ink) \
+                or is_furniture(ink):
             continue
         for tr, other in texts:
             if tr is r or _same_rect(other, ink):

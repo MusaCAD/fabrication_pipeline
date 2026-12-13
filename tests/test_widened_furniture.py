@@ -471,10 +471,14 @@ class CheckReadsTheFurnitureTest(unittest.TestCase):
         return "MUSACAD 14\n" + "\n".join(recs) + "\nEND\n"
 
     def test_the_title_block_s_own_text_is_not_the_drawing_s(self):
-        text = self.sheet(mw.mtext((300.0, 30.0), "DRG NO.", 3.0),
-                          mw.line((250.0, 20.0), (400.0, 20.0)))
+        # its own records are named as furniture (issue #47): whatever
+        # else is on the block is the drawing, and is reported
+        own = [mw.mtext((300.0, 30.0), "DRG NO.", 3.0),
+               mw.line((250.0, 20.0), (400.0, 20.0))]
+        text = self.sheet(*own)
         self.assertEqual(lc.check_sheet(text, self.AREA,
-                                        blocks=[self.BLOCK]), [])
+                                        blocks=[self.BLOCK],
+                                        furniture=own), [])
 
     def test_a_leader_is_not_said_to_run_along_a_title_block_rule(self):
         """The rules are furniture, not the part's outline: without that,

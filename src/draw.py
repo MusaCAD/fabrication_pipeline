@@ -692,7 +692,7 @@ MIN_VIEW_GAP = 16.0
 def place_views(ctx: mw.SheetContext, front, section, projection="below",
                 right_band=False, bottom_reserve=0.0, top_reserve=0.0,
                 band_w=0.0, band_inboard=False, gutters=(0.0, 0.0),
-                band_gap_w=0.0):
+                band_gap_w=0.0, bottom_hard=0.0):
     """Offsets placing the views in the drawing area. `below`: front upper
     band, section under it, SHARED x offset (feature alignment). right/left:
     side by side, SHARED y offset. Errors if they don't fit.
@@ -713,7 +713,13 @@ def place_views(ctx: mw.SheetContext, front, section, projection="below",
         above the front view and the label/notes/parts-rows band below the
         last view need. A part too tall for both bands gives the inter-view
         gap back (down to MIN_VIEW_GAP) rather than losing a dimension off
-        the top of the sheet."""
+        the top of the sheet;
+      * `bottom_hard` — the part of that bottom band which is FURNITURE and
+        cannot be given away: the parts table's own rows (issue #47). A
+        crowded sheet used to keep its top headroom and let the last view
+        down into the table, printing a view across the vendor's parts
+        list; the top band gives way first now, and when even that is not
+        enough the sheet fails naming the table."""
     ax0, ay0, ax1, ay1 = ctx.draw_area
     aw, ah = ax1 - ax0, ay1 - ay0
     fw, fh, fmn, fmx = view_size(front)
@@ -794,6 +800,23 @@ def place_views(ctx: mw.SheetContext, front, section, projection="below",
     vpad = min(max(centered, ctx.mm(24.0)), max(need_top,
                                                 free - bottom_reserve))
     vpad = max(ctx.mm(14.0), min(max(vpad, need_top), free))
+    # the PARTS TABLE is furniture, not headroom (issue #30 reserved it,
+    # issue #47 made it hold). `bottom_reserve` is the table's rows plus
+    # the band the section label and the notes want, and the second of
+    # those may be given away — but `bottom_hard` may not: a view drawn
+    # into the table's own rows runs through the vendor's parts list, and
+    # the sheet said nothing about it. The top band gives way first
+    # (a dimension has the whole sheet above it to move into); only when
+    # even that is not enough does the sheet fail, naming the table.
+    if bottom_hard > 0.0:
+        room = free - bottom_hard
+        if room < 0.0:
+            die(f"the views ({total_h:.0f} sheet-units tall) reach into the "
+                f"parts table: the table's {bottom_hard:.0f} units of rows "
+                f"and the {ah:.0f} of drawing area leave {max(room, 0.0):.0f} "
+                "for them. Pick a smaller scale, a bigger sheet, move rows "
+                "to a continuation sheet, or split the drawing")
+        vpad = min(vpad, room)
     top_y = ay1 - vpad
     # horizontal: centre the group WITH its gutters — the two sides are not
     # symmetric (a height-dim column on one side, an annotation band on the
@@ -6870,7 +6893,8 @@ def sheet_quality(ctx, layout):
         ctx.render(), ctx.sheet_area, ctx.num / ctx.den,
         table_band=getattr(ctx, "_table_band", None),
         boxes=[b for b in (getattr(ctx, "_pictorial_box", None),) if b],
-        blocks=getattr(ctx, "blocks", ()))
+        blocks=getattr(ctx, "blocks", ()),
+        furniture=getattr(ctx, "furniture", ()))
     return (len(layout_check.faults(found)), leader_quality(layout))
 
 
@@ -7079,6 +7103,7 @@ def _compose_part_sheet(m, part, proj, dx=0.0, reserve=None,
     offs = place_views(ctx, front, section or aux or flat, projection,
                        right_band=right_band,
                        bottom_reserve=rows_h_pre + ctx.mm(16.0),
+                       bottom_hard=rows_h_pre,
                        top_reserve=dim_gutter(ctx, part, "front", "top"),
                        band_w=band_w, band_gap_w=band_gap_w,
                        band_inboard=inboard, gutters=(lg, rg))
@@ -7655,7 +7680,8 @@ def build_assembly_sheet(m, proj):
     offs = place_views(ctx, front, section, projection,
                        right_band=asm.get("balloons", True),
                        gutters=(left_band if split_fan else 0.0, 0.0),
-                       bottom_reserve=rows_h + ctx.mm(36.0))
+                       bottom_reserve=rows_h + ctx.mm(36.0),
+                       bottom_hard=rows_h)
     ctx.dimstyles = sheet_dimstyles(ctx)
     layout = Layout(ctx)
     views = {"front": front}
@@ -8060,7 +8086,8 @@ def sheet_layout_check(ctx, path: Path, waivers=None):
         path.read_text(), ctx.sheet_area, ctx.num / ctx.den,
         table_band=getattr(ctx, "_table_band", None),
         boxes=[box] if box else (),
-        blocks=getattr(ctx, "blocks", ()))
+        blocks=getattr(ctx, "blocks", ()),
+        furniture=getattr(ctx, "furniture", ()))
     live, waived_ = verify.waived(layout_check.faults(found), waivers)
     return live, waived_, layout_check.warnings(found)
 

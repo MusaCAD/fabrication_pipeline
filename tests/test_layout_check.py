@@ -203,11 +203,14 @@ class TableBandTest(unittest.TestCase):
 
     def test_its_rules_are_not_outlines_and_its_cells_not_text(self):
         band = (0.0, 0.0, 200.0, 20.0)
-        text = sheet(mw.line((0, 10), (200, 10)),
-                     mw.leader((20, 10), (120, 10), "", 3.0, props=A))
+        rule = mw.line((0, 10), (200, 10))
+        text = sheet(rule, mw.leader((20, 10), (120, 10), "", 3.0, props=A))
         self.assertEqual(kinds(lc.check_sheet(text, AREA)),
                          ["leader-on-outline"])
-        self.assertEqual(lc.check_sheet(text, AREA, table_band=band), [])
+        # the rule is the TABLE's own, and is named as such (issue #47):
+        # the band alone no longer excuses whatever is drawn in it
+        self.assertEqual(lc.check_sheet(text, AREA, table_band=band,
+                                        furniture=[rule]), [])
 
 
 class ExportGateTest(unittest.TestCase):

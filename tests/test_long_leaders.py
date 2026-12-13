@@ -322,7 +322,8 @@ class LeaderQualityTest(unittest.TestCase):
             ctx, _r, lay = draw._compose_part_sheet(m, part, proj)
         found = lc.check_sheet(ctx.render(), ctx.sheet_area,
                                ctx.num / ctx.den,
-                               table_band=getattr(ctx, "_table_band", None))
+                               table_band=getattr(ctx, "_table_band", None),
+                               furniture=ctx.furniture)
         q = draw.sheet_quality(ctx, lay)
         self.assertEqual(q[0], len(lc.faults(found)))
         self.assertEqual(q[1], draw.leader_quality(lay))
@@ -373,7 +374,7 @@ class LeaderQualityTest(unittest.TestCase):
             ctx.render(), ctx.sheet_area, ctx.num / ctx.den,
             table_band=getattr(ctx, "_table_band", None),
             boxes=[b for b in (getattr(ctx, "_pictorial_box", None),) if b],
-            blocks=getattr(ctx, "blocks", ()))
+            blocks=getattr(ctx, "blocks", ()), furniture=ctx.furniture)
         self.assertTrue(lc.warnings(found))          # the two run together
         self.assertLess(len(lc.faults(found)), len(found))
         self.assertEqual(draw.sheet_quality(ctx, lay)[0],

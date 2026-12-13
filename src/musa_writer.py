@@ -594,6 +594,15 @@ class SheetContext:
         self.areas = ((self.draw_area,) if self.sheet_area == self.draw_area
                       else (self.draw_area, self.sheet_area))
         self.entities: list[str] = []
+        # the records that are the PIPELINE's own furniture rather than the
+        # drawing's ink: the title block the template draws and the parts
+        # table's own grid and cells. A sheet does not say which ink is
+        # which, so the layout check cannot tell a section drawn across the
+        # parts list from the list's own rules unless it is told — and it
+        # used to be told by excluding the whole band, which is how a view
+        # in the table went unreported (issue #47). Kept as the record
+        # strings themselves, so the match is exact.
+        self.furniture: list[str] = []
         self.dimstyles: list[str] = []
         # DIMUNITS records (one per style that needs a non-default linear
         # factor); they reference a style by INDEX, so they are kept apart
@@ -663,6 +672,7 @@ class SheetContext:
         # a field whose text is wider than the box the template drew for
         # it prints through its own rule (issue #15)
         self.field_overflow: list[str] = []
+        mark = len(self.entities)
         for r in parse_template(self.template):
             pr = r.props
             if r.kind == "LINE":
@@ -708,6 +718,9 @@ class SheetContext:
                                width=r.nums[2] * self.t, rotation=r.nums[4],
                                width_factor=r.nums[5], line_spacing=r.nums[6],
                                attach=r.extra["attach"], font=r.font, props=pr))
+        # everything the TEMPLATE drew is furniture: the border, the title
+        # block's rules and fields, the revision table (issue #47)
+        self.furniture.extend(self.entities[mark:])
         if additions:
             self.entities.extend(additions)
         return used
@@ -854,13 +867,19 @@ def parts_row_records(ctx: SheetContext, row_idx: int,
         out.append(mtext(ctx.tpt(((xl + xr) / 2, (y0 + y1) / 2)),
                          "\n".join(lines), h * ctx.t, attach=4,
                          line_spacing=PARTS_CELL_SPACING))
+    # the row's grid and its cell text are the pipeline's own furniture:
+    # without that the layout check cannot tell them from a view drawn
+    # across them, and used to read the whole band as furniture (#47)
+    ctx.furniture.extend(out)
     return out
 
 
 def date_records(ctx: SheetContext, date_str: str) -> list[str]:
-    return [mtext(ctx.tpt((ctx.fx(TB_DATE_X), y)), date_str, TB_TEXT_H * ctx.t,
-                  attach=0)
-            for y in TB_ROWS_Y.values()]
+    out = [mtext(ctx.tpt((ctx.fx(TB_DATE_X), y)), date_str, TB_TEXT_H * ctx.t,
+                 attach=0)
+           for y in TB_ROWS_Y.values()]
+    ctx.furniture.extend(out)        # title-block text, not the drawing's
+    return out
 
 
 # ------------------------------------------------------------- GD&T + text
