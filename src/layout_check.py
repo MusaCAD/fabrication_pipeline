@@ -359,6 +359,25 @@ def dim_styles(musa_text: str):
     return arrows, lfacs, types
 
 
+def dim_posts(musa_text: str) -> dict:
+    """DIMPOST per DIMSTYLE index, as the sheet states it: the text a
+    measurement is composed into, "(<>)" for an auxiliary (REFERENCE)
+    dimension (issue #37). Read separately from dim_styles so a finding
+    can call a dimension what the reader sees it as."""
+    out = {}
+    for line in musa_text.splitlines():
+        tok = line.split()
+        if len(tok) == 15 and tok[0] == "DIMUNITS":
+            try:
+                idx = int(tok[1])
+            except ValueError:
+                continue
+            post = "" if tok[13] == "-" else tok[13].replace("\x1f", " ")
+            if post:
+                out[idx] = post
+    return out
+
+
 def arrowhead(tip, knee, size, kind=0):
     """The terminator MusaCAD draws at a leader's tip.
 
@@ -525,7 +544,8 @@ def check_sheet(musa_text: str, draw_area, unit_mm=1.0, table_band=None,
         kind = arrow_type[style] if 0 <= style < len(arrow_type) else 0
         leaders.append((tip, knee, leader_name(r.content, knee, balloons),
                         arrowhead(tip, knee, size, kind)))
-    dims, exts = dim_ink(recs, u(0.72), u(1.5), lfacs)
+    dims, exts = dim_ink(recs, u(0.72), u(1.5), lfacs,
+                         dim_posts(musa_text))
 
     geom = []
     for r in recs:
@@ -917,7 +937,8 @@ def _line_share(a, b) -> float:
     return max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
 
 
-def dim_ink(recs, ext_offset=0.72, ext_extension=1.5, lfacs=None):
+def dim_ink(recs, ext_offset=0.72, ext_extension=1.5, lfacs=None,
+            posts=None):
     """The dimension lines and extension lines a sheet's DIM records will
     draw, as MusaCAD draws them (core/dimension.cpp): the feet are the
     def points projected onto the dim line, and the extension lines run
@@ -940,7 +961,7 @@ def dim_ink(recs, ext_offset=0.72, ext_extension=1.5, lfacs=None):
         lp = (r.nums[5], r.nums[6])
         style = int(r.nums[7]) if len(r.nums) > 7 else 0
         lfac = (lfacs or {}).get(style, 1.0)
-        name = _dim_name(dtype, a, b, lfac)
+        name = _dim_name(dtype, a, b, lfac, (posts or {}).get(style, ""))
         if dtype in (2, 3):
             # radius / diameter: the dim line is the leader MusaCAD draws
             # from the centre, and it has no extension lines
@@ -969,11 +990,13 @@ def dim_ink(recs, ext_offset=0.72, ext_extension=1.5, lfacs=None):
     return dims, exts
 
 
-def _dim_name(dtype: int, a, b, lfac: float) -> str:
+def _dim_name(dtype: int, a, b, lfac: float, post: str = "") -> str:
     """What to call a dimension in a finding. A linear one is named by
     what it measures — the distance between its own def points, which is
     the one thing a DIM cannot misstate — and an angular or round one by
-    its kind, since its value is not a length."""
+    its kind, since its value is not a length. `post` is its style's
+    DIMPOST, so a REFERENCE dimension is named as the reader sees it,
+    in brackets (issue #37)."""
     if dtype == 3:
         return "a diameter dimension"
     if dtype == 2:
@@ -987,6 +1010,9 @@ def _dim_name(dtype: int, a, b, lfac: float) -> str:
     else:
         val = math.dist(a, b) * lfac
     shown = str(round(val)) if abs(val - round(val)) < 0.005 else f"{val:.2f}"
+    if "<>" in post:
+        pre, _, suf = post.partition("<>")
+        return f"the reference dimension {pre}{shown}{suf}"
     return f"the {shown} mm dimension"
 
 

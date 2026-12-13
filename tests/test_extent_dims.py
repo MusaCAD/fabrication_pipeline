@@ -61,14 +61,21 @@ class ExtentDimsSpecTest(unittest.TestCase):
     def test_the_default_is_the_old_sheet_exactly(self):
         got = self.spec()
         self.assertEqual(got, {"view": "front", "which": ("w", "h"),
-                               "width_side": "top", "height_side": "left"})
+                               "width_side": "top", "height_side": "left",
+                               "ref": ()})
 
     def test_the_section_takes_the_outer_side_by_default(self):
         """The section is drawn below the front view, so the gap above it
         is the front view's and the room below it is free."""
         self.assertEqual(self.spec(extent_dims="section"),
                          {"view": "section", "which": ("w", "h"),
-                          "width_side": "bottom", "height_side": "left"})
+                          "width_side": "bottom", "height_side": "left",
+                          "ref": ()})
+
+    def test_an_overall_dimension_may_be_a_reference_value(self):
+        """issue #37: the sum of a chain, given for information."""
+        self.assertEqual(self.spec(extent_dims={"ref": ["w"]})["ref"],
+                         ("w",))
 
     def test_none_means_none(self):
         self.assertIsNone(self.spec(extent_dims="none"))
@@ -83,13 +90,13 @@ class ExtentDimsSpecTest(unittest.TestCase):
             self.spec(extent_dims={"view": "section", "which": ["w"],
                                    "width_side": "top"}),
             {"view": "section", "which": ("w",), "width_side": "top",
-             "height_side": "left"})
+             "height_side": "left", "ref": ()})
 
     def test_a_side_may_be_named_for_the_front_view_too(self):
         self.assertEqual(
             self.spec(extent_dims={"height_side": "right"}),
             {"view": "front", "which": ("w", "h"), "width_side": "top",
-             "height_side": "right"})
+             "height_side": "right", "ref": ()})
 
 
 class ExtentDimsLockTest(unittest.TestCase):

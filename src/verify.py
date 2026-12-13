@@ -146,7 +146,11 @@ def stated_values(m: dict, part: dict) -> list[dict]:
                 else abs(b[0] - a[0])
         except (KeyError, IndexError, TypeError):
             continue
-        add("location dim", fmt_value(val), sp.get("view", "front"))
+        # a REFERENCE dimension is stated in brackets and has to PRINT in
+        # brackets (issue #37): it must still measure what the manifest
+        # says, and it must not read as a requirement
+        kind = "reference dim" if sp.get("ref") else "location dim"
+        add(kind, fmt_value(val), sp.get("view", "front"))
     return out
 
 
@@ -235,21 +239,43 @@ def check_sheet(m: dict, part: dict, musa_text: str, dims=(), bbox=None,
     printed = [norm(t) for t in printed_texts(musa_text)]
     fwd, rev = _blobs(printed)
     labels = [norm(d.get("label", "")) for d in dims]
-    values = [v for lab in labels for v in _value_tokens(lab)]
+    # a bracketed label is a reference value (ISO 129-1, draw.REF_POST):
+    # it satisfies a reference claim and nothing else, so a value given
+    # for information cannot stand in for one the vendor must hold
+    ref_labels = [lab for lab in labels if "(" in lab]
+    plain = [lab for lab in labels if "(" not in lab]
+    values = [v for lab in plain for v in _value_tokens(lab)]
+    ref_values = [v for lab in ref_labels for v in _value_tokens(lab)]
     claims = stated_values(m, part) if claims is None else claims
     findings = []
 
     for claim in claims:
         text = claim["text"]
-        if claim["kind"] == "location dim":
-            if any(abs(float(v) - float(text)) < 0.005 for v in values):
+        if claim["kind"] in ("location dim", "reference dim"):
+            ref = claim["kind"] == "reference dim"
+            have, mine = (ref_values, ref_labels) if ref \
+                else (values, plain)
+            if any(abs(float(v) - float(text)) < 0.005 for v in have):
                 continue
-            near, _ = _closest(text, labels)
+            where = f" ({claim['where']} view)" if claim["where"] else ""
+            other = ref_values if not ref else values
+            if any(abs(float(v) - float(text)) < 0.005 for v in other):
+                # the value is on the sheet, the other way round: a
+                # reference value printed as a requirement, or a required
+                # one printed in brackets
+                findings.append({
+                    "kind": "changed",
+                    "what": f"{claim['kind']} {text}{where} is printed "
+                            + ("without its brackets — it reads as a "
+                               "requirement" if ref else
+                               "in brackets — it reads as a reference "
+                               "value, which nobody has to hold"),
+                    "found": ""})
+                continue
+            near, _ = _closest(text, mine)
             findings.append({
                 "kind": "changed" if near else "missing",
-                "what": f"{claim['kind']} {text}"
-                        + (f" ({claim['where']} view)" if claim["where"]
-                           else ""),
+                "what": f"{claim['kind']} {text}{where}",
                 "found": near or "",
             })
             continue

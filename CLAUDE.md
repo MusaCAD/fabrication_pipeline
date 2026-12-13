@@ -452,6 +452,24 @@ co-author line to git commits.
   drill wall, where the solid ends, and the thread lines overlay it. The
   lock checks the thread is wider than its tap drill and its span is a
   real length inside the part (manifest.thread_problems).
+- REFERENCE DIMENSIONS (issue #37): a size other dimensions already fix —
+  an overall length that is the sum of a chain, a span one dimension and a
+  radius settle — is AUXILIARY (ISO 129-1): its value prints in brackets,
+  `(42)`, and no tolerance applies to it. `"ref": true` on a location dim
+  says so, and `"extents_ref": ["h"]` (or `{"section": ["w"]}`, and `"ref"`
+  inside an assembly's `extent_dims`) says it of a view's automatic overall
+  dimensions, which could only be switched off all together before. The
+  brackets are the STYLE's DIMPOST (draw.REF_POST, musa_writer.dimunits'
+  `post`), so what stands between them is the measured def-point distance
+  and nothing else — a reference value can no more be faked than any
+  other. The value check claims it as a `reference dim` and reads the
+  brackets both ways round: a reference value printed without them reads
+  as a requirement, a required value printed with them reads as something
+  nobody has to hold, and each is a finding naming which. The layout check
+  calls it "the reference dimension (42)" (layout_check.dim_posts). BASIC
+  and REFERENCE are exclusive — a boxed value is controlled by a position
+  tolerance, a bracketed one is held by nothing — and the lock says so
+  (manifest.reference_problems).
 - TABULATED DRAWINGS (issue #11): a family that differs in ONE size is
   drawn once. Manifest part `"variants"` {letter, title, dim {view,
   orient, a, b, side}, columns, rows}: the varying size is dimensioned

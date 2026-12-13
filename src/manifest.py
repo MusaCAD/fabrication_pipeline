@@ -301,6 +301,39 @@ def suppress_problems(part: dict, who: str) -> list[str]:
     return out
 
 
+def reference_problems(part: dict, who: str) -> list[str]:
+    """Reference (auxiliary) dimensions (issue #37): `"ref": true` on a
+    location dim, and `extents_ref` naming which overall dimensions of a
+    view are given for information. A reference value prints in
+    brackets and carries no tolerance, so the sheet has to mean it."""
+    out = []
+    for sp in part.get("location_dims") or []:
+        if "ref" in sp and not isinstance(sp["ref"], bool):
+            out.append(f"{who}: location dim ref must be true or false, "
+                       f"not {sp['ref']!r}")
+        if sp.get("ref") and sp.get("basic"):
+            out.append(f"{who}: a location dim is BASIC or REFERENCE, not "
+                       "both — a boxed value is controlled by a position "
+                       "tolerance, a bracketed one is held by nothing")
+    spec = part.get("extents_ref")
+    if spec is None:
+        return out
+    pairs = spec.items() if isinstance(spec, dict) else [("front", spec)]
+    for view, which in pairs:
+        if view not in VIEW_NAMES:
+            out.append(f"{who}: extents_ref names view {view!r} (want one "
+                       f"of {', '.join(sorted(VIEW_NAMES))})")
+        if isinstance(which, (str, bytes)) or not hasattr(which, "__iter__"):
+            out.append(f"{who}: extents_ref[{view!r}] must be a list of "
+                       "\"w\" / \"h\"")
+            continue
+        for ax in which:
+            if ax not in ("w", "h"):
+                out.append(f"{who}: extents_ref[{view!r}] has {ax!r} (want "
+                           "\"w\" or \"h\")")
+    return out
+
+
 def gdt_problems(part: dict, who: str) -> list[str]:
     """The sheet's GD&T: every target has a form the drawing can place and
     names exactly one feature, and every frame's datum letters are datums
@@ -717,6 +750,7 @@ def lock(draft_path: Path) -> None:
                             f"{part.get('scale')!r} (want N:D)")
         problems += detail_problems(part)
         problems += suppress_problems(part, str(part.get("file")))
+        problems += reference_problems(part, str(part.get("file")))
         problems += gdt_problems(part, str(part.get("file")))
         problems += thread_problems(part, str(part.get("file")),
                                     bboxes.get(part.get("file")))

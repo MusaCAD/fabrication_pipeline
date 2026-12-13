@@ -154,18 +154,27 @@ def dimstyle(text_height: float, arrow_size: float, *, precision: int = 0,
             f"{precision} 1 25 {cols}{name}")
 
 
-def dimunits(idx: int, lfac: float = 1.0) -> str:
-    """DIMUNITS for style `idx`, overriding only DIMLFAC (the linear factor
-    every measured length is multiplied by).
+def dimunits(idx: int, lfac: float = 1.0, post: str = "") -> str:
+    """DIMUNITS for style `idx`, overriding DIMLFAC (the linear factor
+    every measured length is multiplied by) and DIMPOST (the text the
+    measurement is composed into).
 
     A DIM always displays the distance between its own def points
     (dimension.cpp measures them; nothing can fake the value), so the only
     honest way to dimension geometry drawn at k times size — an enlarged
-    DETAIL view — is a style with lfac = 1/k. All 15 fields are written,
-    the other 13 at properties.hpp's own defaults; "-" is an empty text."""
+    DETAIL view — is a style with lfac = 1/k.
+
+    `post` is DIMPOST as core/dimension.cpp reads it: the text either side
+    of the "<>" mark, so "(<>)" prints the measurement in brackets — the
+    auxiliary (reference) dimension of ISO 129-1 (issue #37). A prefix
+    REPLACES the type's own decoration (the diameter sign, R), so it
+    belongs on linear dimensions. All 15 fields are written, the rest at
+    properties.hpp's own defaults; "-" is an empty text and a space is
+    carried as \x1f, which the reader turns back into one."""
     if lfac <= 0.0:
         raise ValueError(f"lfac must be > 0, got {lfac}")
-    return (f"DIMUNITS {int(idx)} 2 0 0 {n(lfac)} 0 0 0 2 2 25.4 0 - -")
+    pt = str(post).replace(" ", "\x1f") or "-"
+    return (f"DIMUNITS {int(idx)} 2 0 0 {n(lfac)} 0 0 0 2 2 25.4 0 {pt} -")
 
 
 # ------------------------------------------------------- template handling

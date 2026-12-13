@@ -1551,16 +1551,23 @@ def sheet_dimstyles(ctx):
     extension lines. dim_style_index() appends more on demand (extension
     lines that have to start further out)."""
     ctx.dimunits = []
-    ctx._dimstyle_index = {(EXT_OFFSET, EXT_EXTENSION, 1.0): 0,
-                           (EXT_OFFSET, EXT_EXTENSION_CRAMPED, 1.0): 1}
+    ctx._dimstyle_index = {(EXT_OFFSET, EXT_EXTENSION, 1.0, ""): 0,
+                           (EXT_OFFSET, EXT_EXTENSION_CRAMPED, 1.0, ""): 1}
     return [mw.dimstyle(ctx.mm(3.0), ctx.mm(2.5), color=(255, 0, 255)),
             mw.dimstyle(ctx.mm(3.0), ctx.mm(2.5), color=(255, 0, 255),
                         name="Cramped",
                         ext_extension=ctx.mm(EXT_EXTENSION_CRAMPED))]
 
 
+# DIMPOST for an auxiliary (REFERENCE) dimension: ISO 129-1 prints a value
+# other dimensions already define in brackets, without a tolerance. The
+# measurement goes where the "<>" is (core/dimension.cpp split_post), so
+# the sheet can never print a bracketed value that is not the real one.
+REF_POST = "(<>)"
+
+
 def dim_style_index(ctx, ext_offset=EXT_OFFSET, ext_extension=EXT_EXTENSION,
-                    lfac=1.0):
+                    lfac=1.0, post=""):
     """Index of a DIMSTYLE with this (ext_offset, ext_extension, lfac), in
     printed mm; created on first use. ext_offset is how far from the def
     point the extension line STARTS — the ISO 129-1 interrupted extension
@@ -1569,7 +1576,8 @@ def dim_style_index(ctx, ext_offset=EXT_OFFSET, ext_extension=EXT_EXTENSION,
     away from. `lfac` is DIMLFAC, the factor every measured length is
     multiplied by before it is written: 1/k inside a detail view drawn at k
     times size, so its dimensions read true millimetres."""
-    key = (round(ext_offset, 3), round(ext_extension, 3), round(lfac, 6))
+    key = (round(ext_offset, 3), round(ext_extension, 3), round(lfac, 6),
+           post)
     idx = ctx._dimstyle_index.get(key)
     if idx is None:
         idx = len(ctx.dimstyles)
@@ -1577,8 +1585,8 @@ def dim_style_index(ctx, ext_offset=EXT_OFFSET, ext_extension=EXT_EXTENSION,
             mw.dimstyle(ctx.mm(3.0), ctx.mm(2.5), color=(255, 0, 255),
                         name=f"Ext{idx}", ext_offset=ctx.mm(ext_offset),
                         ext_extension=ctx.mm(ext_extension)))
-        if abs(lfac - 1.0) > 1e-9:
-            ctx.dimunits.append(mw.dimunits(idx, lfac))
+        if abs(lfac - 1.0) > 1e-9 or post:
+            ctx.dimunits.append(mw.dimunits(idx, lfac, post))
         ctx._dimstyle_index[key] = idx
     return idx
 
@@ -2166,9 +2174,28 @@ def _outboard(steps, floor_mm):
     return out or steps
 
 
+def extents_ref(spec, view) -> tuple:
+    """Which of a view's overall dimensions are REFERENCE (issue #37).
+
+    `front_extent_dims: false` is all or nothing, and an overall size the
+    feature dimensions already fix is not a requirement — it is given for
+    information, in brackets. The manifest says which:
+
+      "extents_ref": ["h"]                  the front view's height
+      "extents_ref": {"section": ["w"]}     that view's width
+
+    A bare list means the front view, where the overall dimensions
+    normally stand."""
+    if not spec:
+        return ()
+    if isinstance(spec, dict):
+        return tuple(spec.get(view) or ())
+    return tuple(spec) if view == "front" else ()
+
+
 def dim_extents(ctx, layout, job, off, *, width_side="top",
                 height_side="left", which=("w", "h"), floors=None, geom=(),
-                soft=()):
+                soft=(), ref=()):
     """Overall width/height linear dims, auto-nudged offsets. `which`
     restricts the set — a shared-axis section view must not repeat the
     front view's dim for the shared direction. `floors` maps
@@ -2202,8 +2229,16 @@ def dim_extents(ctx, layout, job, off, *, width_side="top",
                           dim_line_band(ctx, a, b, lp, orient)))
         return cands
 
+    def ref_style(axis):
+        """The dim's style and label when the manifest calls it a
+        reference dimension: the value in brackets, through DIMPOST."""
+        return ({"style": dim_style_index(ctx, post=REF_POST)}
+                if axis in ref else {})
+
     if "w" in which:
         label = fmt_val(x1 - x0)
+        if "w" in ref:
+            label = f"({label})"
         sign = 1 if width_side == "top" else -1
         ybase = y1 if width_side == "top" else y0
         a, b = (x0, ybase), (x1, ybase)
@@ -2217,10 +2252,12 @@ def dim_extents(ctx, layout, job, off, *, width_side="top",
         if lp is not None:
             prec = prec_for(x1 - x0)
             recs.append(mw.dim(0, a, snap_def_points(a, b, "h", prec), lp,
-                               precision=prec))
+                               precision=prec, **ref_style("w")))
             _claim_dim_ink(ctx, layout, a, b, lp, "h", label)
     if "h" in which:
         label = fmt_val(y1 - y0)
+        if "h" in ref:
+            label = f"({label})"
         sign = -1 if height_side == "left" else 1
         xbase = x0 if height_side == "left" else x1
         a, b = (xbase, y0), (xbase, y1)
@@ -2234,7 +2271,7 @@ def dim_extents(ctx, layout, job, off, *, width_side="top",
         if lp is not None:
             prec = prec_for(y1 - y0)
             recs.append(mw.dim(0, a, snap_def_points(a, b, "v", prec), lp,
-                               precision=prec))
+                               precision=prec, **ref_style("h")))
             _claim_dim_ink(ctx, layout, a, b, lp, "v", label)
     return recs
 
@@ -2267,6 +2304,8 @@ def extent_dims_spec(asm: dict):
         return None
     return {"view": view,
             "which": tuple(spec.get("which") or ("w", "h")),
+            # which of them are REFERENCE values, in brackets (issue #37)
+            "ref": tuple(spec.get("ref") or ()),
             # the outer side of a section drawn below the front view is
             # its bottom: the inter-view gap is the front view's
             "width_side": spec.get("width_side")
@@ -4192,7 +4231,13 @@ def place_location_dims(ctx, layout, specs, view_jobs, offs, geom=(),
       "typ"   — TYP tag beside the value (magenta, claimed);
       "basic" — ASME Y14.5 BASIC dimension: the value is boxed, because a
                 position tolerance (the feature's FCF) controls it. The box
-                is part of the claimed rect, so nothing can crowd it.
+                is part of the claimed rect, so nothing can crowd it;
+      "ref"   — ISO 129-1 auxiliary (REFERENCE) dimension: a size other
+                dimensions already define, given for information. Its
+                value prints in brackets, "(42)", and carries no
+                tolerance (issue #37). The brackets come from the
+                STYLE's DIMPOST, so what stands between them is the
+                measurement itself and nothing else.
 
     The def points are PROJECTED onto the view boundary the dim is placed
     against before anything is drawn. Only the measuring axis carries the
@@ -4233,6 +4278,12 @@ def place_location_dims(ctx, layout, specs, view_jobs, offs, geom=(),
         shown = val * lfac
         prec = dim_precision(shown, sp.get("precision"))
         label = f"{shown:.{prec}f}" if prec else fmt_val(shown)
+        ref = bool(sp.get("ref"))
+        if ref:
+            # the label is what the reader sees, so the brackets are part
+            # of it here: they size the gap it needs and name it in every
+            # report it appears in
+            label = f"({label})"
         basic = bool(sp.get("basic"))
         # a value that will not fit between its own extension lines drops to
         # the next text size and oblique arrows (ISO 129-1)
@@ -4271,7 +4322,8 @@ def place_location_dims(ctx, layout, specs, view_jobs, offs, geom=(),
         ext_off = max(EXT_OFFSET,
                       ext_clear_offset(ctx, geom, a, b, probe, orient))
         ext_ext = EXT_EXTENSION_CRAMPED if dim_kw else EXT_EXTENSION
-        dim_kw["style"] = dim_style_index(ctx, ext_off, ext_ext, lfac)
+        dim_kw["style"] = dim_style_index(ctx, ext_off, ext_ext, lfac,
+                                          REF_POST if ref else "")
         cands = []
         for d in LOCDIM_STANDOFFS:          # nearest legal placement wins
             off = base + sign * ctx.mm(d)
@@ -6782,6 +6834,8 @@ def _compose_part_sheet(m, part, proj, dx=0.0, reserve=None,
         suppress.setdefault(sview, []).extend(radii)
     dim_rects: dict = {}
 
+    ref_spec = part.get("extents_ref")
+
     def floors_for(view, wside, hside):
         return {"width": loc_floors.get((view, wside), 0.0),
                 "height": loc_floors.get((view, hside), 0.0)}
@@ -6796,7 +6850,8 @@ def _compose_part_sheet(m, part, proj, dx=0.0, reserve=None,
                                     width_side=w_side, height_side=h_side,
                                     floors=floors_for("front", w_side,
                                                       h_side), geom=geom,
-                                    soft=cut_arrows)
+                                    soft=cut_arrows,
+                                    ref=extents_ref(ref_spec, "front"))
     recs, rr = dim_circles(ctx, layout, front, offs["front"],
                            suppress=suppress.get("front", ()), geom=geom)
     ctx.entities += recs
@@ -6814,7 +6869,8 @@ def _compose_part_sheet(m, part, proj, dx=0.0, reserve=None,
                                     else ("w",),
                                     floors=floors_for("section", "bottom",
                                                       sec_h_side), geom=geom,
-                                    soft=cut_arrows)
+                                    soft=cut_arrows,
+                                    ref=extents_ref(ref_spec, "section"))
         recs, rr = dim_circles(ctx, layout, section, offs["section"],
                                suppress=suppress.get("section", ()), geom=geom)
         ctx.entities += recs
@@ -6830,7 +6886,8 @@ def _compose_part_sheet(m, part, proj, dx=0.0, reserve=None,
         ctx.entities += dim_extents(ctx, layout, flat, offs["section"],
                                     width_side="bottom", height_side="left",
                                     floors=floors_for("flat", "bottom",
-                                                      "left"), geom=geom)
+                                                      "left"), geom=geom,
+                                    ref=extents_ref(ref_spec, "flat"))
         recs, rr = dim_circles(ctx, layout, flat, offs["section"],
                                suppress=suppress.get("flat", ()), geom=geom)
         ctx.entities += recs
@@ -7280,7 +7337,7 @@ def build_assembly_sheet(m, proj):
             ctx.entities += dim_extents(
                 ctx, layout, job, offs[spec["view"]],
                 which=spec["which"], width_side=spec["width_side"],
-                height_side=spec["height_side"])
+                height_side=spec["height_side"], ref=spec["ref"])
     if section is not None:
         ctx.entities += _view_label(
             ctx, layout, section, offs["section"],
