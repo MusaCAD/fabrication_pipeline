@@ -231,6 +231,16 @@ co-author line to git commits.
   collision-checked like everything else. /finalise refuses a detail whose
   parent view is not on the sheet, whose scale is not standard or does not
   enlarge, or whose label collides with the section's.
+  IT DRAWS WHAT ITS PARENT DRAWS (issue #40): the enlargement carries the
+  parent's HIDDEN edges only where the parent carries them
+  (draw.draws_hidden / HIDDEN_EDGE_VIEWS — the front view and the end
+  view do, a section and a flat pattern do not). detail_job used to clip
+  the hidden list whatever the parent was, so a detail of a SECTION drew
+  ink the section itself leaves out: a 0.5 mm ring turned on a domed end,
+  enlarged 5:1, had the far side of its own circular edges drawn dashed
+  across the cut face and read as an insert sunk into the part. One rule
+  in detail_job, so both sheet kinds and a continuation sheet's details
+  obey it.
 - ANGULAR REFERENCES (for less technical vendors): manifest part "angle_refs"
   {"rays": [{angle, r0, r1, text}], "zero": {at, text}, "ccw": {r, a0, a1, at,
   lines}} draws a labelled centre line through each angularly placed feature,

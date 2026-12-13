@@ -946,11 +946,33 @@ def clip_loop_to_circle(loop, c, r, n=72):
     return poly
 
 
+# A SECTION draws its visible edges and its hatch, never its hidden ones:
+# the cut is what the reader is looking at, and dashed lines behind it say
+# nothing about it. A FLAT PATTERN draws no hidden lines either — in a flat
+# slab they are the opposite face of every edge. The views that do draw
+# them are the ones projected whole: the front view and the end view.
+HIDDEN_EDGE_VIEWS = ("front", "aux")
+
+
+def draws_hidden(view: str) -> bool:
+    """Does the view called `view` draw its hidden edges? (issue #40)"""
+    return str(view) in HIDDEN_EDGE_VIEWS
+
+
 def detail_job(parent: dict, spec: dict, k: float) -> dict:
     """The detail view as a projected job: the parent's primitives clipped
     to the detail circle, moved so the region centre is the origin, and
     scaled by k. Its bounds ARE the circle (radius r*k) — the boundary is
-    drawn, so the view occupies that square whatever ink falls inside."""
+    drawn, so the view occupies that square whatever ink falls inside.
+
+    A detail is "the parent's own ink enlarged, so the two can never
+    disagree" — so it draws the parent's HIDDEN edges only where the
+    parent draws them (issue #40). A detail of a SECTION used to clip the
+    hidden list along with the visible one and emit it: a 0.5 mm ring
+    turned on a domed end, enlarged 5:1, had the far side of its own
+    circular edges drawn dashed straight through the cut face, and the
+    ring read as an insert sunk into the part. The section omits those
+    lines; its detail omits them now too."""
     cen = [float(spec["center"][0]), float(spec["center"][1])]
     r = float(spec["radius"])
 
@@ -986,8 +1008,10 @@ def detail_job(parent: dict, spec: dict, k: float) -> dict:
             grp["instance"] = g["instance"]
         groups.append(grp)
     rk = r * k
+    hidden = parent.get("hidden", []) \
+        if draws_hidden(spec.get("of", "front")) else []
     return {"visible": xf(parent.get("visible", [])),
-            "hidden": xf(parent.get("hidden", [])),
+            "hidden": xf(hidden),
             "hatch_groups": groups,
             "bounds": [[-rk, -rk], [rk, rk]], "detail": True}
 
