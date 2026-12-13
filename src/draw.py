@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import re
 import sys
 from pathlib import Path
@@ -253,31 +254,99 @@ def collect_jobs(m: dict) -> list[dict]:
             jobs.append({"id": f"{part['part_id']}:flat", "file": part["file"],
                          "view_dir": fd, "up": fu, "section": None,
                          "project_object": fp["object"]})
-    asm = m.get("assembly_sheet")
-    if asm and asm.get("enabled", True):
+    blanks = {p["file"]: p["project_feature"] for p in m["parts"]
+              if p.get("project_feature")}
+    for asm, tag, file in assembly_sheets(m):
+        if not asm.get("enabled", True):
+            continue
         if asm.get("view") == "iso":
             k = 1.0 / 3.0 ** 0.5
             d, u = [-k, -k, -k], [0, 0, 1]  # classic iso: viewer at (1,1,1)
         else:
             d, u = VIEW_DIRS[asm["front_view"]]
-        blanks = {p["file"]: p["project_feature"] for p in m["parts"]
-                  if p.get("project_feature")}
-        jobs.append({"id": "assembly:front", "file": m["assembly_file"],
+        jobs.append({"id": f"{tag}:front", "file": file,
                      "assembly": True, "view_dir": d, "up": u,
                      "section": None, "link_features": blanks})
         if (asm.get("section") or {}).get("enabled"):
-            jobs.append({"id": "assembly:section", "file": m["assembly_file"],
+            jobs.append({"id": f"{tag}:section", "file": file,
                          "assembly": True, "link_features": blanks,
                          "_defer_section": asm})
         for spec in asm.get("local_sections") or []:
             # a local section is the whole assembly projected along the
             # parent view's own sight with the near material removed; the
             # sheet clips it to the region (issue #45)
-            jobs.append({"id": f"assembly:{local_key(spec)}",
-                         "file": m["assembly_file"], "assembly": True,
+            jobs.append({"id": f"{tag}:{local_key(spec)}",
+                         "file": file, "assembly": True,
                          "link_features": blanks,
                          "_defer_section": asm, "_local": spec})
     return jobs
+
+
+def sheet_manifest(m: dict, asm: dict, analysis: dict) -> dict:
+    """The manifest as ONE assembly sheet sees it (issue #46).
+
+    Every helper on the way down reads `m["assembly_sheet"]` and
+    `m["parts"]` — balloon_plan, not_shown_ids, extent_dims_spec, the
+    table plan — so a sheet of the set is drawn by handing them a
+    manifest whose assembly sheet is THIS one and whose parts are the
+    ones its own document uses. The rest of the product's parts belong to
+    the other sheets of the set: listed here they would be rows nothing
+    on the sheet points at, and balloons the sheet could not place.
+
+    The general arrangement gets the manifest itself, unchanged, so it
+    draws byte for byte as it always did."""
+    if asm is m.get("assembly_sheet"):
+        return m
+    out = dict(m)
+    out["assembly_sheet"] = asm
+    usage = (analysis.get("assembly") or {}).get("part_usage") or {}
+    if usage:
+        out["parts"] = [p for p in m.get("parts") or []
+                        if p.get("file") in usage]
+    return out
+
+
+_ANALYSIS_CACHE: dict = {}
+
+
+def sheet_analysis(m: dict, asm: dict) -> dict:
+    """The analysis one assembly sheet is drawn against (issue #46).
+
+    The general arrangement's is the manifest's own. A SUB-ASSEMBLY
+    sheet's is the one /analyse wrote for that document — `"analysis"` on
+    the entry — because its instance paths, its part_usage and its bbox
+    are that document's own, and the cut plane and the scale are chosen
+    from them. An entry that names none says so, rather than drawing a
+    sub-assembly against the whole product's bbox."""
+    want = asm.get("analysis") if asm is not m.get("assembly_sheet") else None
+    if not want:
+        return read_json(Path(m["_analysis_path"]))
+    path = analysis_for(asm)
+    key = str(path)
+    if key not in _ANALYSIS_CACHE:
+        if not path.exists():
+            die(f"sub_assembly_sheets: {asm.get('drg_no') or '?'} names "
+                f"analysis {want!r}, which is not there ({path}). Run "
+                f"/analyse on {Path(str(asm.get('document'))).name} with "
+                "--out, and name the copy it writes")
+        _ANALYSIS_CACHE[key] = read_json(path)
+    return _ANALYSIS_CACHE[key]
+
+
+def assembly_sheets(m: dict) -> list:
+    """Every assembly sheet this manifest draws, as (spec, tag, document).
+
+    The general arrangement first, then one per `sub_assembly_sheets`
+    entry (issue #46) — each a sheet of its own kind, drawn by the same
+    builder against its own document and its own analysis. A manifest
+    with no such list is the one sheet it always was."""
+    out = []
+    asm = m.get("assembly_sheet")
+    if asm:
+        out.append((asm, "assembly", m.get("assembly_file")))
+    for i, spec in enumerate(sub_sheets(m)):
+        out.append((spec, sub_tag(spec, i), sub_document(m, spec)))
+    return out
 
 
 def cross(a, b):
@@ -305,25 +374,31 @@ def section_basis(front_view: str, projection: str, who: str = ""):
     return s, uv, [-x for x in s]
 
 
-def assembly_section_job(m: dict) -> dict:
+def assembly_section_job(m: dict, asm=None, tag="assembly", file=None,
+                         analysis=None) -> dict:
     """The assembly sheet's own section job: the same geometry rules as a
     part's, plus the instances the section must NOT cut (shafts, screws,
-    pins, O-rings — ISO 128-50), resolved from part ids to instance paths."""
-    asm = m["assembly_sheet"]
+    pins, O-rings — ISO 128-50), resolved from part ids to instance paths.
+
+    `asm`/`tag`/`file`/`analysis` let a SUB-ASSEMBLY sheet ask the same
+    question of its own document (issue #46)."""
+    asm = asm if asm is not None else m["assembly_sheet"]
+    file = file or m["assembly_file"]
     sec = asm["section"]
     s, uv, nrm = section_basis(asm["front_view"],
                                sec.get("projection", "below"),
-                               "assembly_sheet")
-    return {"id": "assembly:section", "file": m["assembly_file"],
+                               f"{tag}_sheet")
+    return {"id": f"{tag}:section", "file": file,
             "assembly": True, "view_dir": s, "up": uv,
             "link_features": {p["file"]: p["project_feature"]
                               for p in m["parts"]
                               if p.get("project_feature")},
-            "section_exempt": not_sectioned_paths(m),
+            "section_exempt": not_sectioned_paths(m, None, asm, analysis),
             "section": {"plane_point": None, "plane_normal": nrm}}
 
 
-def assembly_local_job(m: dict, spec: dict) -> dict:
+def assembly_local_job(m: dict, spec: dict, asm=None, tag="assembly",
+                       file=None, analysis=None) -> dict:
     """A local (broken-out) section's projection job (issue #45).
 
     The cutting plane is PARALLEL to the parent view's own screen, at a
@@ -332,33 +407,41 @@ def assembly_local_job(m: dict, spec: dict) -> dict:
     screw inside an end plug, a hinge pin in a boss, a radial screw the
     main section's one plane never passes through. The sight and the up
     vector are the parent view's, so the cut is drawn in place on it."""
-    asm = m["assembly_sheet"]
+    asm = asm if asm is not None else m["assembly_sheet"]
+    file = file or m["assembly_file"]
     d, u = VIEW_DIRS[asm["front_view"]]
-    return {"id": f"assembly:{local_key(spec)}", "file": m["assembly_file"],
+    return {"id": f"{tag}:{local_key(spec)}", "file": file,
             "assembly": True, "view_dir": d, "up": u,
             "link_features": {p["file"]: p["project_feature"]
                               for p in m["parts"]
                               if p.get("project_feature")},
             "section_exempt": not_sectioned_paths(
-                m, spec.get("not_sectioned")),
+                m, spec.get("not_sectioned"), asm, analysis),
             # material between the viewer and the plane comes away, so the
             # normal points back out of the sheet
             "section": {"plane_point": None,
                         "plane_normal": [-x for x in d]}}
 
 
-def not_sectioned_paths(m: dict, ids=None) -> list:
+def not_sectioned_paths(m: dict, ids=None, asm=None, analysis=None) -> list:
     """Instance paths of the parts the manifest says not to cut.
 
     Stated as part ids (`"not_sectioned": ["02", "05"]`), because that is
     how the user thinks of them; resolved here through the analysis tree,
-    so every instance of such a part is left whole however deep it sits."""
-    sec = (m.get("assembly_sheet") or {}).get("section") or {}
+    so every instance of such a part is left whole however deep it sits.
+
+    `asm` and `analysis` are the sheet's own and the analysis of the
+    document it draws: a sub-assembly sheet resolves its ids in ITS tree
+    (issue #46), where the paths are that document's own."""
+    if asm is None:
+        asm = m.get("assembly_sheet") or {}
+    sec = asm.get("section") or {}
     ids = set(ids if ids is not None else sec.get("not_sectioned") or [])
     if not ids:
         return []
     files = {p["file"] for p in m["parts"] if p["part_id"] in ids}
-    analysis = read_json(Path(m["_analysis_path"]))
+    if analysis is None:
+        analysis = read_json(Path(m["_analysis_path"]))
     return [n["path"] for n in fc_tree.flatten(analysis["assembly"]
                                                ["instances"])
             if n.get("target_file") in files]
@@ -420,23 +503,27 @@ def run_projections(m: dict, analysis: dict) -> dict:
         centre[ax] = lo[ax] + (hi[ax] - lo[ax]) * frac
         job["section"]["plane_point"] = centre
         sec_jobs.append(job)
-    asm = m.get("assembly_sheet") or {}
-    if asm.get("enabled", True) and (asm.get("section") or {}).get("enabled"):
-        job = assembly_section_job(m)
-        lo = analysis["assembly"]["bbox_min"]
-        hi = analysis["assembly"]["bbox_max"]
-        frac = asm["section"].get("offset_frac", 0.5)
-        centre = [lo[i] + (hi[i] - lo[i]) * 0.5 for i in range(3)]
-        nrm = job["section"]["plane_normal"]
-        ax = max(range(3), key=lambda i: abs(nrm[i]))
-        centre[ax] = lo[ax] + (hi[ax] - lo[ax]) * frac
-        job["section"]["plane_point"] = centre
-        sec_jobs.append(job)
-    if asm.get("enabled", True) and asm.get("local_sections"):
-        lo = analysis["assembly"]["bbox_min"]
-        hi = analysis["assembly"]["bbox_max"]
-        for spec in asm["local_sections"]:
-            job = assembly_local_job(m, spec)
+    for asm, tag, file in assembly_sheets(m):
+        if not asm.get("enabled", True):
+            continue
+        # a SUB-ASSEMBLY sheet's cut plane is stated in ITS OWN document's
+        # coordinates, which the top assembly's analysis does not carry:
+        # the entry names the analysis /analyse wrote for that document
+        # and the plane is placed in that bbox (issue #46)
+        sub_ana = analysis if tag == "assembly" else sheet_analysis(m, asm)
+        lo = sub_ana["assembly"]["bbox_min"]
+        hi = sub_ana["assembly"]["bbox_max"]
+        if (asm.get("section") or {}).get("enabled"):
+            job = assembly_section_job(m, asm, tag, file, sub_ana)
+            frac = asm["section"].get("offset_frac", 0.5)
+            centre = [lo[i] + (hi[i] - lo[i]) * 0.5 for i in range(3)]
+            nrm = job["section"]["plane_normal"]
+            ax = max(range(3), key=lambda i: abs(nrm[i]))
+            centre[ax] = lo[ax] + (hi[ax] - lo[ax]) * frac
+            job["section"]["plane_point"] = centre
+            sec_jobs.append(job)
+        for spec in asm.get("local_sections") or []:
+            job = assembly_local_job(m, spec, asm, tag, file, sub_ana)
             centre = [lo[i] + (hi[i] - lo[i]) * 0.5 for i in range(3)]
             nrm = job["section"]["plane_normal"]
             ax = max(range(3), key=lambda i: abs(nrm[i]))
@@ -6198,7 +6285,7 @@ def landing_kind(ctx, job, off, k):
                          (mxb[0] + off[0], mxb[1] + off[1]))[1]
 
 
-def balloon_plan(m, views, id_by_path, ctx=None, offs=None):
+def balloon_plan(m, views, id_by_path, ctx=None, offs=None, items=None):
     """Which view balloons each part number — one balloon per P.NO. on the
     whole sheet (issue #5).
 
@@ -6228,7 +6315,12 @@ def balloon_plan(m, views, id_by_path, ctx=None, offs=None):
         for pid in d.get("balloons") or []:
             in_detail[str(pid)] = local_key(d)
     plan = {}
-    for part in m["parts"]:
+    # on a GENERAL ARRANGEMENT the things ballooned are the SUB-ASSEMBLIES,
+    # one balloon each, landing on that sub-assembly's own ink — the view's
+    # instances having been collapsed to say so (issue #46)
+    things = [{"part_id": it} for it in (items or [])] if items is not None \
+        else m["parts"]
+    for part in things:
         pid = str(part["part_id"])
         if pid in hidden:
             continue                    # its row carries it instead (#45)
@@ -6286,6 +6378,139 @@ def _top_labels(analysis) -> dict:
                                      or [])}
 
 
+# --------------------------------------------- a drawing SET (issue #46)
+# A product with several sub-assemblies is drawn as a GENERAL ARRANGEMENT —
+# the whole thing, ballooned and listed by SUB-ASSEMBLY, each item one
+# sub-assembly with its own drawing number and quantity — plus one assembly
+# sheet per sub-assembly, each at its own scale with a cut plane chosen to
+# show its own small parts.
+#
+# v0.19.0 could draw the second kind only by analysing each sub-assembly
+# document as if it were the top one, in a working copy of its own: five
+# sub-assemblies meant five working copies, and nothing tied the sheets
+# into one set. It could not draw the first at all — balloons and rows were
+# per PART, and a sub-assembly appeared only as a heading row with no item
+# number of its own.
+#
+# So `sub_assembly_sheets` is a list of further assembly sheets, each
+# naming the `document` it draws and the `analysis` of that document (the
+# one /analyse wrote for it — a sub-assembly's cut plane is stated in its
+# OWN coordinates, which the top assembly's analysis does not carry), and
+# `assembly_sheet.items: "sub_assembly"` makes the GA list and balloon
+# those documents rather than their parts.
+ITEM_MODES = ("part", "sub_assembly")
+
+
+def item_mode(asm) -> str:
+    return str((asm or {}).get("items") or "part")
+
+
+def sub_sheets(m) -> list:
+    return list(m.get("sub_assembly_sheets") or [])
+
+
+def sub_document(m, spec) -> str:
+    """The assembly document one sub-assembly sheet draws, absolute.
+
+    Named relative to the model directory, as /analyse names one (issue
+    #45), or absolutely."""
+    doc = str(spec.get("document") or "")
+    if not doc:
+        return ""
+    p = Path(doc)
+    return str(p if p.is_absolute() else Path(m.get("model_dir") or ".") / p)
+
+
+def sub_tag(spec, i) -> str:
+    """The projection-id prefix for one sub-assembly sheet: its own, so
+    two of them cannot collide and neither can collide with the GA's."""
+    return f"sub{i}"
+
+
+def sub_instances(m, analysis) -> list:
+    """Each `sub_assembly_sheets` entry with the GA instances it owns.
+
+    Returns [(spec, [instance path, ...])] in manifest order: a
+    sub-assembly used twice has two paths and ONE item, as a part used
+    twice has one row (issue #9). The entry is matched by the document it
+    names, which is what the analysis records as `target_file` — by the
+    FILE, not by the spelling: /analyse records the path FreeCAD opened
+    the document by, and the manifest's own join need not match it
+    character for character (a symlinked model directory, a folder named
+    two ways). Only when no file matches is the BASE NAME tried, so two
+    sub-assemblies kept as `left/jig.FCStd` and `right/jig.FCStd` are
+    still told apart."""
+    nodes = [n for n in fc_tree.flatten(analysis["assembly"].get("instances")
+                                        or [])
+             if n.get("kind") == "assembly" and n.get("target_file")]
+    out = []
+    for spec in sub_sheets(m):
+        doc = sub_document(m, spec)
+
+        def owned(same):
+            return [n.get("path") or n.get("name", "") for n in nodes
+                    if same(str(n["target_file"]))]
+
+        paths = owned(lambda f: os.path.realpath(f) == os.path.realpath(doc)) \
+            or owned(lambda f: Path(f).name == Path(doc).name)
+        # only the FIRST level: a sub-assembly inside a sub-assembly is
+        # that one's item, and the GA lists what it is itself built from
+        out.append((spec, sorted(p for p in paths if "/" not in p)))
+    return out
+
+
+def item_groups(m, analysis) -> dict:
+    """{instance path -> the item number that path belongs to}.
+
+    A sub-assembly item's ink is every instance under it, so this maps
+    the LEAVES too: "SKIRT/PLATE" is item 01's as much as "SKIRT" is."""
+    out = {}
+    for spec, paths in sub_instances(m, analysis):
+        item = str(spec.get("item") or spec.get("drg_no") or "")
+        for path in paths:
+            out[path] = item
+    return out
+
+
+def collapse_instances(job, groups):
+    """One instance per GROUP, its ink and its box the union of the
+    members' (issue #46).
+
+    A balloon on a general arrangement points at a SUB-ASSEMBLY, so the
+    ink that is "its own and no other's" is the ink of all its parts
+    together — and what it must be told apart from is the OTHER
+    sub-assemblies, not its own siblings. Collapsing the view's instances
+    says exactly that, and every test downstream (own_ink_spot,
+    cut_area_spots, landing_kind) then asks the right question without
+    knowing this happened."""
+    if job is None or not groups:
+        return job
+    merged: dict = {}
+    for inst in job.get("instances") or []:
+        path = inst.get("name", "")
+        head = path.split("/")[0]
+        key = groups.get(path) or groups.get(head)
+        if key is None:
+            merged[path] = dict(inst)          # not under any item: its own
+            continue
+        cur = merged.get(key)
+        if cur is None:
+            merged[key] = {"name": key, "label": key,
+                           "bbox": list(inst["bbox"]),
+                           "edges": list(inst.get("edges") or [])}
+            continue
+        bb, nb = cur["bbox"], inst["bbox"]
+        cur["bbox"] = [min(bb[0], nb[0]), min(bb[1], nb[1]),
+                       max(bb[2], nb[2]), max(bb[3], nb[3])]
+        cur["edges"] = cur["edges"] + list(inst.get("edges") or [])
+    for inst in merged.values():
+        bb = inst["bbox"]
+        inst["center"] = [(bb[0] + bb[2]) / 2.0, (bb[1] + bb[3]) / 2.0]
+    out = dict(job)
+    out["instances"] = list(merged.values())
+    return out
+
+
 def group_usage(part, analysis) -> dict:
     """{sub-assembly label: how many of this part are used under it}.
 
@@ -6332,14 +6557,32 @@ def hardware_kind(part):
             part.get("drg_no", ""))
 
 
+def item_rows(m, analysis, total=None):
+    """The GENERAL ARRANGEMENT's rows, one per SUB-ASSEMBLY (issue #46).
+
+    Each item is a sub-assembly: its description, how many of it the
+    product uses, and the drawing number of its OWN sheet — which is what
+    sends the reader there. Its parts get no rows at all; they are listed
+    on that sheet. A sub-assembly used twice is one row of two, as a part
+    used twice is (issue #9)."""
+    rows = []
+    for spec, paths in sub_instances(m, analysis):
+        rows.append({"kind": "item", "spec": spec, "qty": len(paths) or 1})
+    if total or (total is None and rows):
+        rows.append({"kind": "total",
+                     "qty": sum(r["qty"] for r in rows)})
+    return rows
+
+
 def parts_table_plan(m, analysis, max_rows, group_by="none",
-                     group_hardware=None, total=None):
+                     group_hardware=None, total=None, items="part"):
     """Rows for the parts table, with the fallbacks the sheet may need.
 
     Returns (rows, report). Each row is a dict: kind "head" (a sub-assembly
     heading), "part" (one part), "group" (several bought-out items of one
-    kind) or "total". `report` names the fallback actually used, so /draw
-    can say so rather than quietly dropping something.
+    kind), "item" (one whole sub-assembly, issue #46) or "total". `report`
+    names the fallback actually used, so /draw can say so rather than
+    quietly dropping something.
 
     Everything here is OPT-IN: with the defaults the table is exactly what
     it has always been, one row per manifest part in manifest order, so an
@@ -6347,6 +6590,15 @@ def parts_table_plan(m, analysis, max_rows, group_by="none",
     """
     parts = list(m["parts"])
     report = {"fallbacks": [], "rows": 0, "sheets": 1}
+    if items == "sub_assembly":
+        rows = item_rows(m, analysis, total)
+        report["rows"] = len(rows)
+        if len(rows) > max_rows:
+            report["fallbacks"].append(
+                f"continuation sheet ({len(rows) - max_rows} rows of "
+                f"{len(rows)} moved to sheet 2)")
+            report["sheets"] = 2
+        return rows, report
     head_qty = sub_assembly_qty(analysis) if group_by == "sub_assembly" \
         else {}
 
@@ -6502,6 +6754,19 @@ def parts_row_cells(row, analysis, m):
         return {"pno": "", "description": "TOTAL", "qty": str(row["qty"]),
                 "drg_no": "", "material": "", "size": "", "weight": "",
                 "remarks": ""}
+    if row["kind"] == "item":
+        # a GENERAL ARRANGEMENT item: one whole sub-assembly, whose own
+        # sheet carries its parts. Its DRG NO. is what sends the reader
+        # there, so that cell is the row's whole point (issue #46).
+        spec = row["spec"]
+        return {"pno": str(spec.get("item") or ""),
+                "description": str(spec.get("description") or ""),
+                "qty": str(row["qty"]),
+                "drg_no": str(spec.get("drg_no") or ""),
+                "material": str(spec.get("material") or "-"),
+                "size": str(spec.get("size") or "-"),
+                "weight": str(spec.get("weight") or "-"),
+                "remarks": str(spec.get("remarks") or "SEE DRG")}
     if row["kind"] == "group":
         # one entry per P.NO., however many of each the assembly uses:
         # repeating a number once per instance printed "17, 17, 17, 17"
@@ -7624,20 +7889,30 @@ def continuation_sheet(m, asm, rows, analysis, sheet_of, details=(),
     return ctx, replaced, layout.report()
 
 
-def build_assembly_sheet(m, proj):
+def build_assembly_sheet(m, proj, asm=None, tag="assembly"):
     """The assembly sheet(s): front view, an optional section, any number of
     detail views, one balloon per part number across them all, and the
     parts table grouped by sub-assembly.
 
     Returns [(ctx, replaced, layout report, meta)] — more than one sheet
-    only when the table needs a continuation."""
-    asm = m["assembly_sheet"]
+    only when the table needs a continuation.
+
+    `asm` and `tag` are the sheet's own spec and its projection prefix, so
+    the same builder draws the GENERAL ARRANGEMENT and every
+    `sub_assembly_sheets` entry (issue #46). A sub-assembly sheet is drawn
+    against its own document's analysis and lists only the parts that
+    document uses; the GA may list and balloon its sub-assemblies as whole
+    ITEMS instead of their parts (`items: "sub_assembly"`)."""
+    asm = asm if asm is not None else m["assembly_sheet"]
     num, den = parse_scale(asm["scale"])
     ctx = sheet_context(m, asm, num, den)
-    analysis = read_json(Path(m["_analysis_path"]))
-    front = proj["assembly:front"]
+    analysis = sheet_analysis(m, asm)
+    # a sub-assembly sheet lists the parts ITS document uses, not the
+    # product's: the rest belong to the other sheets of the set
+    m = sheet_manifest(m, asm, analysis)
+    front = proj[f"{tag}:front"]
     sec_spec = asm.get("section") or {}
-    section = proj.get("assembly:section") if sec_spec.get("enabled") else None
+    section = proj.get(f"{tag}:section") if sec_spec.get("enabled") else None
     iso = asm.get("view") == "iso"
     # LOCAL SECTIONS (issue #45): each is cut where its part is, on the
     # front view, and the material in front of its plane comes away — so
@@ -7646,7 +7921,7 @@ def build_assembly_sheet(m, proj):
     local_specs = list(asm.get("local_sections") or [])
     local_src, local_lost = {}, []
     for spec in local_specs:
-        src = proj.get(f"assembly:{local_key(spec)}")
+        src = proj.get(f"{tag}:{local_key(spec)}")
         if src is None:
             local_lost.append(
                 f"{local_key(spec)}: this local section was not projected "
@@ -7657,6 +7932,18 @@ def build_assembly_sheet(m, proj):
     local_regions = [local_region(sp) for sp in local_specs
                      if local_key(sp) in local_src]
     front = punch_regions(front, local_regions)
+    # ONE BALLOON PER SUB-ASSEMBLY (issue #46): collapsing each view's
+    # instances by item is what makes every test below ask about the
+    # sub-assembly's own ink rather than one part's
+    items = None
+    if item_mode(asm) == "sub_assembly":
+        groups = item_groups(m, analysis)
+        items = [str(sp.get("item") or sp.get("drg_no") or "")
+                 for sp, _paths in sub_instances(m, analysis)]
+        front = collapse_instances(front, groups)
+        section = collapse_instances(section, groups)
+        local_src = {k: collapse_instances(v, groups)
+                     for k, v in local_src.items()}
     if iso and section is None:
         # NTS pictorial: shrink to leave room for balloons + notes
         vw = front["bounds"][1][0] - front["bounds"][0][0]
@@ -7684,7 +7971,8 @@ def build_assembly_sheet(m, proj):
         # one spare slot per column: a balloon that has to step past the
         # view's own dimension text eats into the fan's budget, and a
         # column with no slack loses the last number
-        need = ((math.ceil(len(m["parts"]) / 2.0) + 1)
+        n_balloons = len(items) if items is not None else len(m["parts"])
+        need = ((math.ceil(n_balloons / 2.0) + 1)
                 * balloon_pitch(ctx, True)
                 + 1.4 * ctx.mm(BALLOON_TEXT_MM))
         max_rows = max(1, min(max_rows,
@@ -7692,7 +7980,7 @@ def build_assembly_sheet(m, proj):
     rows, table_report = parts_table_plan(
         m, analysis, max_rows, group_by=table.get("group_by", "none"),
         group_hardware=table.get("group_hardware"),
-        total=table.get("total"))
+        total=table.get("total"), items=item_mode(asm))
     here_rows = rows[:max_rows] if table_report["sheets"] > 1 else rows
     rest_rows = rows[max_rows:] if table_report["sheets"] > 1 else []
     rows_h = row_h * len(here_rows)
@@ -7905,7 +8193,11 @@ def build_assembly_sheet(m, proj):
                           analysis["assembly"]["instances"])}
         all_views = dict(views, **detail_jobs, **local_jobs)
         all_offs = dict(offs, **detail_offs, **local_offs)
-        plan = balloon_plan(m, all_views, id_by_path, ctx, all_offs)
+        # on a general arrangement the paths ARE the item numbers: the
+        # view's instances were collapsed to them (issue #46)
+        plan = balloon_plan(m, all_views, id_by_path if items is None
+                            else {i: i for i in items},
+                            ctx, all_offs, items=items)
         # a balloon on a detail that is drawn on sheet 2 is drawn THERE
         elsewhere = {f"detail:{str(sp.get('label', 'B'))}"
                      for sp, _of, _p, _j in later}
@@ -8030,11 +8322,14 @@ def build_assembly_sheet(m, proj):
             pid = pid_of.get(shown)
             if pid in forced:
                 continue        # the manifest said where this one goes
-            part = next((p for p in m["parts"]
-                         if str(p["part_id"]) == pid), None)
-            if part is None or view not in all_views:
+            who = pid if items is not None else next(
+                (p["part_id"] for p in m["parts"]
+                 if str(p["part_id"]) == pid), None)
+            if who is None or view not in all_views:
                 continue
-            k = instance_index(all_views[view], part["part_id"], id_by_path)
+            k = instance_index(all_views[view], who,
+                               {i: i for i in items} if items is not None
+                               else id_by_path)
             if k is not None:
                 moved[pid] = (view, k)
         if moved:
@@ -8059,8 +8354,9 @@ def build_assembly_sheet(m, proj):
         for pid, (view, k) in plan.items():
             if view in elsewhere:
                 later_balloons[view].append((k, disp_no(pid)))
-        missing = [p["part_id"] for p in m["parts"]
-                   if str(p["part_id"]) not in plan]
+        wanted = items if items is not None else [p["part_id"]
+                                                  for p in m["parts"]]
+        missing = [pid for pid in wanted if str(pid) not in plan]
         listed = not_shown_ids(m)
         balloon_report = {"ballooned": {k: v[0] for k, v in plan.items()},
                           "columns": 2 if sides else 1,
@@ -8074,6 +8370,17 @@ def build_assembly_sheet(m, proj):
             # answer that no view can show it: that part keeps its row and
             # its note, and is not reported here.
             if str(pid) in listed:
+                continue
+            if items is not None:
+                spec = next((sp for sp, _p in sub_instances(m, analysis)
+                             if str(sp.get("item")
+                                    or sp.get("drg_no")) == str(pid)), {})
+                layout.unresolved.append(
+                    f"item-{pid}: no view on this general arrangement "
+                    f"shows {spec.get('description') or 'this sub-assembly'}"
+                    " — check it is a first-level sub-assembly of this "
+                    "assembly and that its `document` is the file the "
+                    "analysis records for it")
                 continue
             part = next((p for p in m["parts"]
                          if str(p["part_id"]) == str(pid)), None)
@@ -8153,9 +8460,12 @@ def main() -> None:
     proj = run_projections(m, analysis)
     OUTPUT_MUSA_DIR.mkdir(parents=True, exist_ok=True)
 
-    has_asm = bool(m.get("assembly_sheet") and m["assembly_sheet"].get("enabled", True))
+    # how many assembly DRAWINGS this manifest carries: the general
+    # arrangement and one per sub-assembly sheet (issue #46)
+    n_asm = sum(1 for asm, _t, _f in assembly_sheets(m)
+                if asm and asm.get("enabled", True))
     drawn = sheet_parts(m)
-    total = len(drawn) + (1 if has_asm else 0)
+    total = len(drawn) + n_asm
     sheets = []
     problems = []
     stamp_rects = {}
@@ -8175,7 +8485,7 @@ def main() -> None:
     # leader with no clean knee left (issues #30, #32)
     engine_faults: list = []
     expanded = [(pv, sfx) for part in drawn for pv, sfx in part_sheets(part)]
-    total = len(expanded) + (1 if has_asm else 0)
+    total = len(expanded) + n_asm
     for idx, (part, sfx) in enumerate(expanded, start=1):
         ctx, replaced, lay = build_part_sheet(m, part, proj)
         stamp_rects[part["drg_no"] + sfx] = ctx._stamp_rect
@@ -8244,9 +8554,13 @@ def main() -> None:
                  if (ctx.paper, ctx.orientation) != mw.DEFAULT_PAPER else "")
               + f"(nudges={lay['nudges']}, unresolved="
                 f"{len(lay['unresolved'])})")
-    if m.get("assembly_sheet") and m["assembly_sheet"].get("enabled", True):
-        asm = m["assembly_sheet"]
-        built = build_assembly_sheet(m, proj)
+    # every assembly sheet of the SET: the general arrangement, then one
+    # per sub_assembly_sheets entry (issue #46). Each is a drawing of its
+    # own — its own number, scale, paper, table, balloons and checks.
+    for asm, tag, _file in assembly_sheets(m):
+        if not (asm and asm.get("enabled", True)):
+            continue
+        built = build_assembly_sheet(m, proj, asm, tag)
         for k, (ctx, replaced, lay, meta) in enumerate(built, start=1):
             suffix = "" if k == 1 else f"_{k}"
             drg = asm["drg_no"]
@@ -8275,6 +8589,7 @@ def main() -> None:
                      "assembly_report": meta,
                      "logo": ctx.logo_stamp()}
             entry.update(stamp_entry("assembly", ctx._stamp_rect))
+            entry["tag"] = tag
             if len(built) > 1:
                 entry["sheet_of"] = [k, len(built)]
             sheets.append(entry)
@@ -8286,6 +8601,9 @@ def main() -> None:
                   f"{asm['scale']}"
                   + (f"  (nudges={lay['nudges']})" if k == 1 else ""))
         report = built[0][3]
+        if tag != "assembly":
+            print(f"  sub-assembly sheet: "
+                  f"{Path(str(asm.get('document'))).name}")
         if report.get("section"):
             h = report.get("hatch") or {}
             print(f"  section: {len(h.get('hatch_styles') or {})} parts "
@@ -8299,24 +8617,33 @@ def main() -> None:
             # the table did not fit as asked: say which fallback was used
             print(f"  parts table ({tbl['rows']} rows): "
                   + "; ".join(tbl["fallbacks"]))
-    asm_sheets = [s for s in sheets if s["kind"] == "assembly"]
-    if asm_sheets:
-        asm = m["assembly_sheet"]
-        text = "\n".join(Path(s["file"]).read_text() for s in asm_sheets)
+    # the value check, per assembly DRAWING: each sheet of the set states
+    # its own values and is read against them (issue #46), its own
+    # continuation sheets read together with it
+    for asm, tag, _file in assembly_sheets(m):
+        if not (asm and asm.get("enabled", True)):
+            continue
+        mine = [s for s in sheets
+                if s["kind"] == "assembly" and s.get("tag") == tag]
+        if not mine:
+            continue
+        sub_ana = sheet_analysis(m, asm)
+        text = "\n".join(Path(s["file"]).read_text() for s in mine)
         dims = []
         if MUSA_PLOT.exists():
-            for s in asm_sheets:
+            for s in mine:
                 dims += dump_dims(Path(s["file"]))
-        bb = analysis["assembly"].get("bbox_max")
-        lo = analysis["assembly"].get("bbox_min")
+        bb = sub_ana["assembly"].get("bbox_max")
+        lo = sub_ana["assembly"].get("bbox_min")
         size = [hi - l for hi, l in zip(bb, lo)] if bb and lo else None
-        cells = ((asm_sheets[0].get("assembly_report") or {})
+        cells = ((mine[0].get("assembly_report") or {})
                  .get("parts_table") or {}).get("cells")
-        values = verify.check_assembly(m, asm, text, dims, size, tpl_texts,
-                                       rows=cells)
+        values = verify.check_assembly(
+            sheet_manifest(m, asm, sub_ana), asm, text, dims, size,
+            tpl_texts, rows=cells)
         live, done = verify.waived(values, asm.get("value_waivers"))
-        asm_sheets[0]["values"] = live
-        asm_sheets[0]["values_waived"] = done
+        mine[0]["values"] = live
+        mine[0]["values_waived"] = done
         value_findings += [f"{asm['drg_no']}: {ln}"
                            for ln in verify.report(live)]
     if value_findings:

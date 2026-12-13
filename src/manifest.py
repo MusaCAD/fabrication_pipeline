@@ -560,15 +560,20 @@ def detail_problems(part: dict) -> list[str]:
                                parse_scale(part.get("scale")), have, taken)
 
 
-def assembly_sheet_problems(m: dict) -> list[str]:
+def assembly_sheet_problems(m: dict, asm=None, who=None) -> list[str]:
     """The assembly sheet's own decisions (issue #5): its section, its
     detail views, where each balloon goes and how the table is grouped —
-    checked at the lock exactly as a part sheet's are."""
+    checked at the lock exactly as a part sheet's are.
+
+    `asm`/`who` let each sheet of a drawing SET be checked by the same
+    rules (issue #46): a sub_assembly_sheets entry is an assembly sheet
+    with a document of its own."""
     import draw                  # as elsewhere: draw imports this module
-    asm = m.get("assembly_sheet") or {}
+    if asm is None:
+        asm = m.get("assembly_sheet") or {}
     if not asm or not asm.get("enabled", True):
         return []
-    who = "assembly_sheet"
+    who = who or "assembly_sheet"
     out = []
     scale = parse_scale(asm.get("scale"))
     if scale is None:
@@ -838,6 +843,73 @@ def thread_problems(part: dict, who: str, bbox=None) -> list[str]:
     return out
 
 
+def set_problems(m: dict) -> list[str]:
+    """A drawing SET: the general arrangement's items, and the further
+    assembly sheets the manifest draws (issue #46).
+
+    A product with several sub-assemblies is a GA — the whole thing,
+    listed and ballooned by sub-assembly, each item one document with its
+    own drawing number and quantity — plus one sheet per sub-assembly, at
+    its own scale and with a cut plane chosen to show its own small
+    parts. Each entry names the document it draws AND the analysis
+    /analyse wrote for that document, because a sub-assembly's cut plane
+    and scale are read from its own bbox, which the top assembly's
+    analysis does not carry."""
+    import draw
+    out = []
+    asm = m.get("assembly_sheet") or {}
+    mode = draw.item_mode(asm)
+    subs = draw.sub_sheets(m)
+    if mode not in draw.ITEM_MODES:
+        out.append(f"assembly_sheet: items {asm.get('items')!r} (want "
+                   + ", ".join(draw.ITEM_MODES) + ")")
+    if mode == "sub_assembly" and not subs:
+        out.append("assembly_sheet: items \"sub_assembly\" lists and "
+                   "balloons one item per sub_assembly_sheets entry, and "
+                   "the manifest has none")
+    seen_items, seen_drg = set(), {asm.get("drg_no")} if asm else set()
+    for i, spec in enumerate(subs):
+        who = f"sub_assembly_sheets[{i}]"
+        doc = str(spec.get("document") or "")
+        if not doc:
+            out.append(f"{who}: no document — name the assembly file this "
+                       "sheet draws, as /analyse names one")
+        else:
+            path = Path(draw.sub_document(m, spec))
+            if not path.exists():
+                out.append(f"{who}: document {doc!r} is not there ({path})")
+        want = spec.get("analysis")
+        if not want:
+            out.append(f"{who}: no analysis — a sub-assembly's cut plane "
+                       "and scale are read from ITS OWN bbox, so run "
+                       f"/analyse <dir> {Path(doc).name or '<file>'} --out "
+                       "<name> and name the copy it writes")
+        elif not analysis_for(spec).exists():
+            out.append(f"{who}: analysis {want!r} is not there "
+                       f"({analysis_for(spec)})")
+        for key in ("drg_no", "description"):
+            if not str(spec.get(key) or "").strip():
+                out.append(f"{who}: no {key} — this sheet is a drawing of "
+                           "its own and needs one")
+        drg = spec.get("drg_no")
+        if drg in seen_drg:
+            out.append(f"{who}: drg_no {drg!r} is already another sheet's "
+                       "in this set")
+        seen_drg.add(drg)
+        item = str(spec.get("item") or "")
+        if mode == "sub_assembly":
+            if not item:
+                out.append(f"{who}: no item — on a general arrangement "
+                           "ballooned by sub-assembly this entry is one "
+                           "item and needs its own number")
+            elif item in seen_items:
+                out.append(f"{who}: item {item!r} is already another "
+                           "entry's")
+            seen_items.add(item)
+        out += assembly_sheet_problems(m, spec, who)
+    return out
+
+
 def paper_problems(m: dict) -> list[str]:
     """Per-sheet paper (issue #10): the paper must be one the harness is
     measured for, and the manifest must name a template for it — a sheet
@@ -988,6 +1060,7 @@ def lock(draft_path: Path) -> None:
     problems += quantity_problems(m)
     problems += paper_problems(m)
     problems += assembly_sheet_problems(m)
+    problems += set_problems(m)
     if m.get("template"):
         problems += mw.template_problems(m["template"])
     asm = m.get("assembly_sheet") or {}
