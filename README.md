@@ -79,19 +79,32 @@ detail that the band cannot hold goes there instead of failing the sheet.
   radius — a plate's thickness, a slot's width (`slot_w6.35`) — whose
   datum is the median plane between its two faces, so the triangle
   stands in line with that width's own dimension line and the frame
-  hangs on the same dimension. ANSI31 section hatch, fabrication notes, a shaded
+  hangs on the same dimension. A dimension may carry its own
+  TOLERANCE on the dimension line — `+0.2/0` or `%%p0.05`, on a stated
+  location dim or on a view's automatic overall dimensions — instead of
+  in a note away from the extension lines that show what is measured;
+  what stands in front of it is still the measured distance and nothing
+  else. ANSI31 section hatch, fabrication notes, a shaded
   isometric pictorial, and a fully populated RES title block (scale, rev,
-  weight computed from the model, parts row).
+  weight computed from the model — or stated, for a sheet that draws one
+  representative of a family — parts row).
 - Per assembly: NTS isometric HLR wireframe (or an orthographic view with
   a section, hatched part by part so neighbours can be told apart and
-  leaving shafts, screws and pins uncut), enlarged detail views — hatched
+  leaving shafts, screws and pins uncut — each of them drawn with its own
+  outline wherever the plane passes, however far from the plane's own
+  point it lies, and with a part the table lists but no view draws any
+  ink of its own for reported rather than ballooned on a neighbour's
+  edge), enlarged detail views — hatched
   the same way as the section they come from, so a part reads the same in
   both, and with each letter beside its own circle — one
   circled balloon per part number across the whole sheet — in two columns,
   one each side of the view, when one cannot hold them all OR when two
   columns simply read better, which on a long slender article drawn across
   the sheet saves the far end's leaders running its whole length; in the
-  view its own leader can reach without crossing another; and on the
+  view its own leader can reach without crossing another; ordered as ONE
+  fan whatever views the column serves, so a detail's balloons and the
+  section's below them cannot cross, and kept clear of the sheet's own
+  captions and letters as they are kept clear of the sight arrows; and on the
   continuation sheet with the detail that shows the part when the
   manifest puts that detail there — overall dimensions on the view the
   manifest names and the side of it it names, so they need not stand in
@@ -100,8 +113,9 @@ detail that the band cannot hold goes there instead of failing the sheet.
   total — with SIZE and REMARKS stated per part, which for a bought-out
   item is the only place the vendor learns how it is made, and which may
   differ between the part's own sheet and the assembly table, because the
-  two rows are read by different people — and build
-  notes. Sub-assemblies are followed to the real parts at
+  two rows are read by different people, and with the WEIGHT cell
+  stated the same way where the computed mass is one member of a kit —
+  and build notes. Sub-assemblies are followed to the real parts at
   any depth, so the table counts each part across every sub-assembly that
   uses it and the balloons find it. Every quantity comes from the model's
   own usage count, once: one row per part number, a heading row stating

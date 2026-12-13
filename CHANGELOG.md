@@ -5,6 +5,90 @@ All notable changes to this project. Versions follow
 when the drawing output or the manifest format gains something, the patch
 number for fixes.
 
+## v0.21.0 — 2026-12-13
+
+Five from the sslxbt set: a section that did not cut what was far from
+its plane, a column pin the fan read in the other spelling, fan leaders
+that crossed across the views sharing a column, tolerances on the
+dimension line, and a WEIGHT cell the manifest may state.
+
+### Added
+
+- **A tolerance on the dimension line**
+  ([#41](https://github.com/MusaCAD/fabrication_pipeline/issues/41)). A
+  location dimension printed its measured value and nothing else, so a
+  toleranced length — a groove width 3.6 +0.2/0, a step height
+  0.28 +0.03/0 — had to be written in a leader note instead, away from
+  the extension lines that show what is measured. A location dim now
+  takes `"tol": "+0.2/0"` or `"tol_sym": 0.05` (printed `%%p0.05`), and
+  a view's automatic overall dimensions take `extents_tol` /
+  `extents_tol_sym` by axis or by view (`"tol"` / `"tol_sym"` inside an
+  assembly's `extent_dims`). The tolerance is the dimension STYLE's
+  DIMPOST, as the reference brackets are, so what stands in front of it
+  is the measured def-point distance and nothing else — a toleranced
+  value can no more be faked than any other. The value check reads the
+  two as ONE claim: a dimension that prints `0.28` without its `+0.03/0`
+  is a `changed` finding, because it reads as a size nobody has to hold
+  to. A tolerance cannot sit on a reference value (held by nothing) or a
+  basic one (controlled by its position tolerance), and no dimension
+  carries two; the lock says so.
+- **A WEIGHT cell the manifest may state**
+  ([#43](https://github.com/MusaCAD/fabrication_pipeline/issues/43)).
+  The cell was always computed from the modelled solid's volume and its
+  material's density, which is right for a part drawn as itself and
+  wrong for a sheet that draws one REPRESENTATIVE of several — a
+  tabulated drawing whose variants differ in size, a kit row whose model
+  is one disc of eight. `"weight": "SEE KIT TABLE"` (or `"174 g (KIT)"`,
+  or per row as SIZE and REMARKS may be) replaces it with the words that
+  are true, on the part's own sheet and on the assembly's table; the
+  computed value is then not compared at all, the `weight-unknown` fault
+  is not raised for a row that states its own, and a hardware group row
+  prints only what every member of it states. The value check claims the
+  stated text, which may well carry a number of its own.
+
+### Fixed
+
+- **A section that did not cut what was far from its plane**
+  ([#49](https://github.com/MusaCAD/fabrication_pipeline/issues/49)). An
+  uncut part running through cut parts — a screw in its hole, a rod
+  through a disc stack, a pin in a knuckle — was drawn with no outline
+  of its own: `section_cut` built its half-space from a slab four times
+  the part's own extent CENTRED ON THE PLANE POINT, so a part far from
+  that point kept all of its volume and was classified hidden. The slab
+  is now built from the shape's own corners in the plane's frame, so
+  every part is cut by the plane that cuts the assembly. And a part the
+  drawing LISTS but draws no ink of its own for in a view meant to show
+  it is reported (`part-<pid>`): a balloon pointing at an edge the part
+  shares with its neighbour names the wrong part.
+- **A column pin the fan read in the other spelling**
+  ([#50](https://github.com/MusaCAD/fabrication_pipeline/issues/50)).
+  `balloon_sides` pins were keyed by the manifest's own P.NO. string
+  while the fan looked them up by the number as DRAWN, so every pin on a
+  part numbered `"07"` was dropped in silence and the balloon took
+  whichever side the engine preferred. Pins are matched as the drawing
+  prints them now, at the lock and in the fan, and a pin the sheet
+  cannot keep — an unknown P.NO., one the plan balloons elsewhere, one
+  made when the fan came out as a single column — is a fault naming it
+  and why, because a pin is a decision.
+- **Fan leaders that crossed across the views sharing a column**
+  ([#51](https://github.com/MusaCAD/fabrication_pipeline/issues/51)). A
+  single column was ordered by landing height alone and never settled,
+  so a column carrying balloons for a DETAIL and for the section below
+  it crossed its own leaders; and a balloon stepped down the column for
+  a view in its way could land below the balloons ordered after it, with
+  nothing re-ordering the fan afterwards. One column is one fan now,
+  whatever views its arrows land in: the arrangements are drawn and the
+  sheet keeps the one that reads better (the balloons it could not
+  place, then the ones it had to fault, then the leaders that cross, then
+  the leaders on ink or a row they should not be on, and only then the
+  total length), and a tie keeps today's fan, so a fan nothing improves
+  is the fan it always was. The fan also keeps off the pipeline's own
+  captions and letters, as it keeps off the sight arrows — a detail at
+  the left of the sheet ran every leader of its column up through
+  "DETAIL B (5:1)" — and when the column is not long enough for the
+  skipping that would take, the plain rows are kept and the sheet says
+  which balloon pays for it.
+
 ## v0.20.0 — 2026-12-13
 
 Three from the sslxbt set: a drawing SET from one manifest, a section that

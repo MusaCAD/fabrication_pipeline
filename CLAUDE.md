@@ -97,9 +97,12 @@ co-author line to git commits.
   assembly document authored it; "" = the top one).
 - Origin planes/axes have 1e100 bboxes — filter to PartDesign::Body.
 
-### MusaCAD 0.1.0
+### MusaCAD (source tree v0.10.0, kFormatVersion 51)
 - No scripting API, no CLI args. We author `.musa` v14 text directly
   (grammar reverse-engineered from musa_cad/src/core/io/native_format.cpp)
+  — the reader refuses only a version ABOVE its own kFormatVersion
+  (include/musacad/core/io/document.hpp), so a v14 file still parses as
+  MusaCAD moves on; the harness is what has to keep up, not the grammar
   and plot with our own harness `tools/bin/musa_plot` (extended copy of
   musa_cad/tools/plot_check.cpp, linked against the prebuilt release static
   libs — musa_cad tree itself is never modified or rebuilt).
@@ -276,6 +279,19 @@ co-author line to git commits.
     section must not cut along their length — shafts, rods, screws, nuts,
     pins, O-rings — resolved to instance paths and passed to fc_project as
     `section_exempt`, which leaves those parts whole inside the cut.
+    THE PLANE CUTS WHAT IS FAR FROM IT TOO (issue #49): an uncut part
+    running THROUGH cut parts — a screw in its hole, a rod through a disc
+    stack, a pin in a knuckle — was drawn with no outline of its own,
+    because fc_project.section_cut built its half-space from a slab four
+    times the part's own extent CENTRED ON THE PLANE POINT: a part far
+    from that point kept all of its volume and read as HIDDEN. The slab
+    is built from the shape's own corners in the plane's frame now, so
+    one plane cuts every part the assembly's cut passes through. And a
+    part the table LISTS but whose own ink no view in the plan draws is a
+    FAULT naming it (draw.parts_with_no_ink, `part-<pid>`): the balloon
+    then lands on an edge the part SHARES with its neighbour, which names
+    the wrong part, and the levers are a detail, a local section or
+    `not_shown`.
     A DETAIL of that section is hatched the same way (issue #31):
     draw.detail_job carries each group's `instance` through the clip and
     draw.detail_hatches sends it to assembly_hatches with the SECTION's
@@ -389,6 +405,40 @@ co-author line to git commits.
     always was, byte for byte. `"balloon_sides": "one"` or `"both"`, or
     {"left": ["07"], "right": ["12"]}, says it outright: a PINNED balloon
     keeps its column whatever it costs, as `balloon_in` keeps its view.
+    AS THE DRAWING PRINTS IT (issue #50): a pin is keyed by the number
+    the sheet DRAWS — draw.disp_no, which strips the leading zero — at
+    the lock and in the fan alike. Keyed by the manifest's own spelling
+    at one end and the drawn one at the other, every pin on a part
+    numbered "07" was dropped in silence and the balloon took whichever
+    side the engine preferred. A pin the sheet cannot keep is a FAULT
+    naming it and why (draw.stray_pin_faults): an unknown P.NO., one the
+    plan balloons elsewhere, one made when the fan came out as a single
+    column. A pin is a decision, and a decision the drawing ignores has
+    to be said out loud.
+    ONE COLUMN IS ONE FAN (issue #51): a single column used to be
+    ordered by landing HEIGHT alone and never settled, so a column
+    carrying a DETAIL's balloons and the section's below them crossed
+    its own leaders; and a balloon stepped down the column for a view in
+    its way (issue #20) could land below the balloons ordered after it,
+    with nothing re-ordering the fan afterwards. `_uncross` and
+    `_order_against_ink` now run for one column too (balloons_fan's
+    `settle`), each arrangement is DRAWN and the sheet keeps the one
+    that reads better — draw.fan_mark, which is fan_quality with the
+    leaders that read badly counted between the crossings and the
+    length — and a tie keeps today's fan, so a fan nothing improves is
+    the fan it always was, byte for byte.
+    AND IT KEEPS OFF THE PIPELINE'S OWN WORDS (issue #51): the view
+    captions, the cutting plane's letters and a detail's letter on its
+    parent are recorded as `Layout.labels` and read by knee_spoilt, so a
+    leader through one of them spoils that row as a sight arrow does — a
+    detail at the LEFT of the sheet with its balloons in the left column
+    below it ran EVERY leader up through "DETAIL B (5:1)", which the
+    layout check then reported as `leader-across-text`. The rows are
+    tried with the whole keep-off list first and with the arrows and the
+    pictorial alone second (fan_rows' `skipping`), so a fan that could
+    keep off the arrows does not lose them to a caption it cannot; and
+    a balloon that steps onto a row the fan passed over is walked once
+    down a STRICT ladder that refuses those rows before the old one runs.
     A ROW THE FAN CANNOT USE (issue #30): the cutting plane's sight
     arrows stand at the ends of the view, BETWEEN it and the column, so
     every leader from a row at their height crosses one whichever balloon
@@ -462,6 +512,20 @@ co-author line to git commits.
     plain string still means both, byte for byte; the lock refuses a
     value that is neither, an unknown row key and a map that states
     nothing for either row (manifest.cell_problems).
+    AND THE WEIGHT CELL IS THE PART'S OWN TOO (issue #43): it was always
+    COMPUTED — the modelled solid's volume times its material's density —
+    which is right for a part drawn as itself and wrong for a sheet that
+    draws one REPRESENTATIVE of several: a tabulated drawing whose
+    variants differ in size, a kit row whose model is one disc of eight.
+    The cell printed that member's mass and the reader took it for the
+    family's. `"weight": "SEE KIT TABLE"` (or "174 g (KIT)", or per row
+    like the other two) replaces it with the words that are true
+    (draw.weight_cell, stated_cell telling "nothing stated" from the dash
+    the cell prints); the computed value is then not compared at all, the
+    `weight-unknown` fault is not raised for a row that states its own,
+    and a hardware GROUP row prints only what every member states. The
+    value check claims the stated text — it carries numbers of its own —
+    and the lock checks it like SIZE and REMARKS.
     AND IT NEVER OVERFLOWS (issue #48): an 81-character remark was
     wrapped to two lines at the text floor and DRAWN ANYWAY — 2.6 times
     its column wide, across the cells beside it and out past the border
@@ -587,6 +651,30 @@ co-author line to git commits.
   and REFERENCE are exclusive — a boxed value is controlled by a position
   tolerance, a bracketed one is held by nothing — and the lock says so
   (manifest.reference_problems).
+- A TOLERANCE ON THE DIMENSION LINE (issue #41): a location dim printed
+  its measured value and nothing else, so a toleranced length — a groove
+  width 3.6 +0.2/0, a step height 0.28 +0.03/0 — had to go in a leader
+  NOTE, away from the extension lines that show what is measured, which
+  on a small step is exactly the wrong place for it. A location dim takes
+  `"tol": "+0.2/0"` (deviations as they stand, upper over lower on the
+  one line MusaCAD's dimension text gives us) or `"tol_sym": 0.05`
+  (printed `%%p0.05`, ISO 14405-1), and a view's automatic overall
+  dimensions take `extents_tol` / `extents_tol_sym` — by axis, which
+  means the front view, or by view, as `extents_ref` is written — with
+  `"tol"` / `"tol_sym"` inside an assembly's `extent_dims`. It is the
+  STYLE's DIMPOST again (draw.dim_tol_post, `<> +0.2/0`; the space is
+  carried as \x1f, so DIMPOST is one token and the record stays 15 —
+  layout_check.dim_posts therefore splits on the SPACE, not on
+  whitespace), so what stands in front of it is the measured def-point
+  distance and nothing else. The label the ENGINE lays out carries the
+  tolerance too: it is what the reader sees, so it is what the layout
+  keeps clear. The value check reads the two as ONE claim (a
+  `toleranced dim`): a dimension that prints `0.28` without its
+  `+0.03/0` reads as a size nobody has to hold to, and the value is read
+  off the label's FIRST word, so the numbers in a tolerance cannot stand
+  in for it. A tolerance is a REQUIREMENT, so it cannot sit on a
+  reference value or a basic one, and one dimension carries one
+  tolerance (manifest._tol_problems / _extent_tol_problems).
 - TABULATED DRAWINGS (issue #11): a family that differs in ONE size is
   drawn once. Manifest part `"variants"` {letter, title, dim {view,
   orient, a, b, side}, columns, rows}: the varying size is dimensioned
