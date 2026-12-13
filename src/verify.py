@@ -129,6 +129,11 @@ def stated_values(m: dict, part: dict) -> list[dict]:
                 add("variants value", cell)
     for key in ("description", "drg_no", "material"):
         add("title block", part.get(key), key)
+    # the part's own parts-table row prints these when it states them
+    # (issue #39) — a size with a tolerance in it would otherwise read as
+    # a value the sheet carries and the manifest does not
+    for key in ("size", "remarks"):
+        add("parts table", part.get(key), key)
     add("title block", part.get("qty"), "qty")
     if part.get("scale"):
         add("title block", f"SCALE : {part['scale']}", "scale")

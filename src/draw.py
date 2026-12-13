@@ -5886,6 +5886,25 @@ def parts_table_plan(m, analysis, max_rows, group_by="none",
     return rows, report
 
 
+def cell_value(part, key) -> str:
+    """A parts-table cell the manifest may fill (issue #39).
+
+    SIZE and REMARKS always printed "-", and for a part with no sheet of
+    its own that row is the ONLY place the vendor learns how it is made:
+    a stock item cut to length, a bought-out fastener with a grade and a
+    finish. The size then had to be squeezed into DESCRIPTION and the
+    rest moved into the general notes, away from the row it belongs to.
+    Unstated, the cell is the dash it always was."""
+    v = str(part.get(key) or "").strip()
+    return v or "-"
+
+
+def common_cell(parts, key) -> str:
+    """The value every one of `parts` states for `key`, or "-"."""
+    vals = {cell_value(p, key) for p in parts}
+    return vals.pop() if len(vals) == 1 else "-"
+
+
 def parts_row_cells(row, analysis, m):
     """The eight title-block cells for one planned row."""
     if row["kind"] == "head":
@@ -5912,11 +5931,17 @@ def parts_row_cells(row, analysis, m):
                 seen.add(n)
                 nums.append(n)
         first = row["parts"][0]
+        # one row standing for several parts can only state what they all
+        # state (issue #39): a size or a remark true of one of them would
+        # read as true of the lot. The item count is the group's own fact
+        # and is kept whatever the parts say.
+        common = common_cell(row["parts"], "remarks")
         return {"pno": ", ".join(nums),
                 "description": first["description"], "qty": str(row["qty"]),
                 "drg_no": first["drg_no"], "material": first["material"],
-                "size": "-", "weight": "-",
-                "remarks": f"{len(nums)} ITEMS"}
+                "size": common_cell(row["parts"], "size"), "weight": "-",
+                "remarks": (f"{common}, {len(nums)} ITEMS" if common != "-"
+                            else f"{len(nums)} ITEMS")}
     part = row["part"]
     wkg = part_weight_kg(analysis, part)
     qty = row.get("qty")
@@ -5924,7 +5949,9 @@ def parts_row_cells(row, analysis, m):
             "description": part["description"],
             "qty": str(part["qty"] if qty is None else qty),
             "drg_no": part["drg_no"], "material": part["material"],
-            "size": "-", "weight": weight_label(wkg), "remarks": "-"}
+            "size": cell_value(part, "size"),
+            "weight": weight_label(wkg),
+            "remarks": cell_value(part, "remarks")}
 
 
 # ----------------------------------------------------------- title block
@@ -6604,9 +6631,9 @@ def _compose_part_sheet(m, part, proj, dx=0.0, reserve=None,
     ctx.entities += mw.parts_row_records(ctx, 0, {
         "pno": disp_no(part["part_id"]), "description": part["description"],
         "qty": str(part["qty"]), "drg_no": part["drg_no"],
-        "material": part["material"], "size": "-",
+        "material": part["material"], "size": cell_value(part, "size"),
         "weight": weight_label(wkg),
-        "remarks": "-"}, overflow=layout.unresolved)
+        "remarks": cell_value(part, "remarks")}, overflow=layout.unresolved)
     ctx.entities += mw.date_records(ctx, today())
 
     emit_prims(ctx, front["visible"], offs["front"])

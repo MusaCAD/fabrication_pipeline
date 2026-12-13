@@ -374,6 +374,18 @@ co-author line to git commits.
     no room for one), or that part ballooned in a detail view. The layout
     check reads the same thing back off the finished sheet as
     `leader-hidden`, which NO waiver covers.
+  - SIZE and REMARKS are the part's own (issue #39): optional part keys
+    `"size"` and `"remarks"` fill those cells, on the assembly's parts
+    table and on the part's own row, wrapped like every other cell and
+    failing the sheet rather than shrinking below the text floor. They
+    matter most for a part with `sheet: false`, whose row is the only
+    place the vendor learns how it is made ("CUT FROM GROUND ROD
+    %%c1.5 h9 X 29.2", "A4-70, PASSIVATED"); unstated, the cell is the
+    dash it always was. draw.cell_value reads them, the value check
+    counts them as stated (they carry numbers and tolerances), and a
+    HARDWARE GROUP row states only what every member states
+    (draw.common_cell) — a size true of one of them would read as true
+    of the lot — with the item count kept after the common remark.
   - `parts_table` {group_by: none|sub_assembly, group_hardware, total}.
     Grouped by sub-assembly it uses the v0.5.0 tree: a heading row per
     sub-assembly carrying its own quantity, then its parts, then a TOTAL
