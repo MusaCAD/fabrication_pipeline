@@ -2,10 +2,20 @@
 # Copyright (C) 2026 Pranay Kiran
 """Stage 1 — /analyse: headless FreeCAD extraction of a model directory.
 
-    python3 src/analyse.py <model_dir> [assembly_file.FCStd]
+    python3 src/analyse.py <model_dir> [assembly.FCStd] [--out <name>]
 
-Writes reports/analysis.json (canonical latest) plus a timestamped copy and
-a human-readable reports/analysis.md.
+The assembly may be ANY assembly document of the model, the top one or a
+SUB-ASSEMBLY file on its own — a drawing set is a general arrangement plus
+a sheet per sub-assembly, and each of those is analysed from its own file
+(issue #45). It may sit in a folder of the model dir: name it as a path
+relative to that directory.
+
+Writes reports/analysis.json (canonical latest) plus an immutable copy —
+`--out <name>` names it `analysis_<name>.json`, otherwise it is stamped
+with the time — and a human-readable reports/analysis.md. Each copy
+records its own path, which /finalise writes into the manifest, so a
+manifest redraws against the analysis it was made from however many
+assemblies the project has analysed since.
 """
 
 from __future__ import annotations
@@ -26,7 +36,9 @@ def find_assembly(model_dir: Path) -> Path:
              if f.name.lower().startswith(("assembly", "asm"))]
     if len(cands) != 1:
         die(f"cannot auto-pick assembly in {model_dir} "
-            f"(candidates: {[c.name for c in cands]}); pass it explicitly")
+            f"(candidates: {[c.name for c in cands]}); pass it explicitly "
+            "— a sub-assembly file is named the same way, and is analysed "
+            "as the top assembly of its own drawing")
     return cands[0]
 
 
@@ -137,6 +149,11 @@ def main() -> None:
     standalone = "--no-assembly" in argv
     if standalone:
         argv.remove("--no-assembly")
+    out_name = ""
+    if "--out" in argv:
+        i = argv.index("--out")
+        out_name = argv[i + 1]
+        del argv[i:i + 2]
     if "--parts" in argv:
         i = argv.index("--parts")
         extra = [str(Path(f).resolve()) for f in argv[i + 1:]]
@@ -159,11 +176,18 @@ def main() -> None:
 
     REPORTS_DIR.mkdir(exist_ok=True)
     out_json = REPORTS_DIR / "analysis.json"
-    run_freecad(FC_SCRIPT, str(model_dir), asm.name, str(out_json), *extra,
+    # the whole path, not its name: a sub-assembly may sit in a folder of
+    # the model directory, and naming only the file looked for it in the
+    # wrong place (issue #45)
+    run_freecad(FC_SCRIPT, str(model_dir), str(asm), str(out_json), *extra,
                 timeout=1800)
     data = read_json(out_json)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    write_json(REPORTS_DIR / f"analysis_{stamp}.json", data)
+    copy = REPORTS_DIR / f"analysis_{out_name or stamp}.json"
+    # this run's own copy, which nothing overwrites: the manifest names it
+    data["analysis_file"] = str(copy)
+    write_json(copy, data)
+    write_json(out_json, data)
     md = to_markdown(data)
     (REPORTS_DIR / "analysis.md").write_text(md)
     print(md)

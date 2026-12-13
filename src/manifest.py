@@ -19,8 +19,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import judge
-from common import (MANIFESTS_DIR, REPORTS_DIR, STANDARD_SCALES, die,
-                    read_json, write_json)
+from common import (MANIFESTS_DIR, REPORTS_DIR, STANDARD_SCALES,
+                    analysis_for, die, read_json, write_json)
 import musa_writer as mw
 
 VIEW_DIRS = {   # named front-view choices: (view_dir, up) in world coords
@@ -39,6 +39,14 @@ def default_front(bbox_size) -> str:
     return "+" + smallest
 
 
+def _analysis_src(m):
+    """The analysis a lock check reads: the one the manifest names, else
+    this module's own reports directory (which the tests point at a
+    temporary one)."""
+    return analysis_for(m) if (m or {}).get("analysis") \
+        else REPORTS_DIR / "analysis.json"
+
+
 def propose() -> None:
     src = REPORTS_DIR / "analysis.json"
     if not src.exists():
@@ -48,6 +56,10 @@ def propose() -> None:
         die("no reports/judgement.json — run /judge first")
     a = read_json(src)
     j = read_json(judgement)
+    # which analysis this manifest is of: the run's own immutable copy, so
+    # a project that analyses a second assembly (a sub-assembly sheet of
+    # the same set) can still redraw this one (issue #45)
+    of_analysis = a.get("analysis_file") or ""
     if j["overall"] == "FAIL":
         die("judgement is FAIL — fix models and rerun /analyse + /judge")
 
@@ -107,6 +119,7 @@ def propose() -> None:
         "created": datetime.now().isoformat(timespec="seconds"),
         "model_dir": a["model_dir"],
         "assembly_file": a["assembly"]["file"],
+        "analysis": of_analysis,                 # the run it was made from
         "project": "TBD",                        # title block DESCRIPTION line
         "drg_no_prefix": "TBD",                  # numbering scheme from user
         "drawn_by": "Er. P. PRANAY",
@@ -828,7 +841,7 @@ def quantity_problems(m: dict) -> list[str]:
     has drifted from the model would state one number in the balloon's row
     and another everywhere else. Reported at the lock, where it can still
     be put right."""
-    src = REPORTS_DIR / "analysis.json"
+    src = _analysis_src(m)
     if not src.exists():
         return []
     usage = (read_json(src).get("assembly") or {}).get("part_usage") or {}
@@ -854,7 +867,7 @@ def thin_feature_problems(m: dict) -> list[str]:
     waived it — and one whose scale was raised enough needs no waiver at
     all, because there is nothing left to warn about.
     """
-    src = REPORTS_DIR / "analysis.json"
+    src = _analysis_src(m)
     if not src.exists():
         return []
     bodies = {p["file"]: p["bodies"][0] for p in read_json(src).get("parts", [])
@@ -880,7 +893,7 @@ def thin_feature_problems(m: dict) -> list[str]:
 def lock(draft_path: Path) -> None:
     m = read_json(draft_path)
     problems = []
-    src = REPORTS_DIR / "analysis.json"
+    src = _analysis_src(m)
     bboxes = {p["file"]: p["bodies"][0]["bbox_size"]
               for p in (read_json(src).get("parts", []) if src.exists()
                         else []) if p.get("bodies")}

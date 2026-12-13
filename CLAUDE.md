@@ -579,6 +579,25 @@ co-author line to git commits.
   INSIDE it (a joint on a part of a rigid sub-assembly locates that
   sub-assembly), never by what a sibling or a parent carries, so a
   genuinely unjoined part one level down is still reported — by path.
+- A SUB-ASSEMBLY IS A DRAWING OF ITS OWN (issue #45): `/analyse <dir>
+  <sub_assembly.FCStd>` reads ANY assembly document as the top one, so a
+  drawing SET is a general arrangement plus a sheet per sub-assembly, each
+  with its own parts table, balloons and DRG NO. (confirmed on a real
+  two-part sub-assembly: its own instances, its own joints — they live in
+  that file — its own parts and its own bbox, which is what the scale and
+  the cut plane are chosen from). The file may sit in a FOLDER of the
+  model dir, named as a path relative to it: only its name used to reach
+  FreeCAD, which looked for it in the wrong place. Each run keeps an
+  immutable copy of its analysis — `--out <name>` names it
+  `reports/analysis_<name>.json`, otherwise it is stamped with the time —
+  and the manifest /finalise proposes records that path (`"analysis"`),
+  which /draw and the lock checks read (common.analysis_for), so a set's
+  manifests each redraw against their own model however many assemblies
+  the project has analysed since. A manifest that names none — every one
+  written before this — reads reports/analysis.json exactly as before.
+  The locked manifest is still written to manifests/manifest.json, so a
+  set keeps a named copy of each (the project's own convention) and draws
+  it with `/draw --manifest <path>`.
 - Round 0 output: 4 part sheets + 1 assembly sheet + merged print set.
 - COMPANY TITLE BLOCKS ARE PROJECT FILES, never pipeline files: the
   pipeline is a tool and holds no project or company information. A

@@ -23,8 +23,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import (MANIFESTS_DIR, MUSA_PLOT, OUTPUT_MUSA_DIR,
-                    SCRATCH_DIR, die, dump_dims, paper_key, png_size,
-                    read_json, run_freecad, today, write_json)
+                    SCRATCH_DIR, analysis_for, die, dump_dims, paper_key,
+                    png_size, read_json, run_freecad, today, write_json)
 import fc_tree
 import layout_check
 import musa_writer as mw
@@ -8078,8 +8078,12 @@ def main() -> None:
         # per-project title block: same sheet geometry, different company
         mw.use_template(mw.resolve_template(m["template"]))
         print(f"template: {m['template']}")
-    analysis_path = Path(__file__).resolve().parent.parent / "reports" / \
-        "analysis.json"
+    # the analysis this manifest was made from: a drawing set has one per
+    # assembly, and reports/analysis.json is only the latest (issue #45)
+    analysis_path = analysis_for(m)
+    if not analysis_path.exists():
+        die(f"no {analysis_path} — the manifest names an analysis this "
+            "project does not have; /analyse that assembly again")
     m["_analysis_path"] = str(analysis_path)
     analysis = read_json(analysis_path)
 

@@ -29,6 +29,24 @@ REPORTS_DIR = PROJECT_ROOT / "reports"
 MANIFESTS_DIR = PROJECT_ROOT / "manifests"
 OUTPUT_MUSA_DIR = PROJECT_ROOT / "output" / "musa"
 OUTPUT_PDF_DIR = PROJECT_ROOT / "output" / "pdf"
+
+
+def analysis_for(m=None):
+    """Which analysis a manifest was drawn from.
+
+    A drawing SET has one analysis per assembly — a general arrangement
+    and a sheet for each sub-assembly, each /analysed on its own file —
+    and `reports/analysis.json` is only ever the LATEST of them. A
+    manifest written by /finalise records the immutable copy of the run
+    it was proposed from (`"analysis"`), so it redraws against that one
+    however many assemblies the project has analysed since. A manifest
+    that names none is the single-assembly case and reads the canonical
+    file, exactly as before."""
+    want = (m or {}).get("analysis")
+    if not want:
+        return REPORTS_DIR / "analysis.json"
+    path = Path(want)
+    return path if path.is_absolute() else PROJECT_ROOT / path
 SCRATCH_DIR = PROJECT_ROOT / "output" / "work"
 
 FREECAD_APPIMAGE = Path("/home/pranay/programs/FreeCAD_1.1.1-Linux-x86_64-py311.AppImage")
