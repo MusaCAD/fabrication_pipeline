@@ -41,6 +41,19 @@ and, for assembly SHEETS (issue #5):
                          blocks TOUCH in the cut, so the hatch has to tell
                          them apart), a rod spanning both and a small screw
                          for a detail view
+and, for a section that has to CUT what is FAR from its plane (issue #49):
+  plug.FCStd, disc.FCStd   -- turned parts with a bore down the axis
+  vent_screw.FCStd, tie_rod.FCStd, pin.FCStd -- what runs through a bore
+  asm_stack.FCStd     -- a sub-assembly: three discs and the rod through
+                         them, which the section must not cut
+  asm_cut.FCStd       -- top: the plug the plane passes through, a screw in
+                         its tapped hole, that disc stack 60 mm away (far
+                         enough that the old cutting box missed it, so the
+                         discs kept all their material and hid the rod),
+                         and a dowel pin in the plug's bore on the
+                         viewer's side of the plane, which the cut removes
+                         and the front view hides: a listed part no view
+                         draws a line of
 
 The joints are made with the real Assembly workbench (JointObject), so the
 references land in whatever layout this FreeCAD version actually writes --
@@ -81,6 +94,26 @@ def make_part(out_dir, name, dx, dy, dz):
     box = doc.addObject("PartDesign::AdditiveBox", "Box")
     body.addObject(box)
     box.Length, box.Width, box.Height = dx, dy, dz
+    doc.recompute()
+    path = os.path.join(out_dir, name + ".FCStd")
+    doc.saveAs(path)
+    return path
+
+
+def make_bored(out_dir, name, dia, length, bore):
+    """A turned part with a bore down its axis, built along +Z: a disc of a
+    stack, or a plug with a hole for a screw. A section cuts it, and what
+    runs through the bore is what issue #49 is about."""
+    doc = FreeCAD.newDocument(name)
+    body = doc.addObject("PartDesign::Body", "Body")
+    cyl = doc.addObject("PartDesign::AdditiveCylinder", "Cylinder")
+    body.addObject(cyl)
+    cyl.Radius, cyl.Height, cyl.Angle = dia / 2.0, length, 360.0
+    hole = doc.addObject("PartDesign::SubtractiveCylinder", "Bore")
+    body.addObject(hole)
+    hole.Radius, hole.Height, hole.Angle = bore / 2.0, length + 2.0, 360.0
+    hole.Placement = FreeCAD.Placement(FreeCAD.Vector(0, 0, -1),
+                                       FreeCAD.Rotation())
     doc.recompute()
     path = os.path.join(out_dir, name + ".FCStd")
     doc.saveAs(path)
@@ -357,6 +390,39 @@ def main():
            joints=[("Fixed", "SUB_A.LPLATE.Vertex1", "SUB_B.RBLOCK.Vertex1"),
                    ("Fixed", "SUB_A.LPLATE.Vertex1", "ROD.Vertex1"),
                    ("Fixed", "SUB_A.LPLATE.Vertex1", "SCREW.Vertex1")])
+    # --- a section that has to CUT what is far from its plane (#49) --
+    # The plane passes through the PLUG, at the origin. The disc stack is
+    # 60 mm away along the view's own right — farther from the plane point
+    # than any one disc is wide, which is what the old cutting box was
+    # sized by, so the discs were never cut at all and the ROD running
+    # through them was drawn as if the stack were solid. The TELLTALE is
+    # the rod: inside the stack its outline either is drawn or is not.
+    make_bored(out_dir, "plug", 24.0, 20.0, 4.2)      # M5 tap drill
+    make_rod(out_dir, "vent_screw", 5.0, 15.0)        # M5 major dia
+    make_bored(out_dir, "disc", 20.0, 4.0, 3.1)       # M3 clearance
+    make_rod(out_dir, "tie_rod", 3.0, 30.0)
+    make_rod(out_dir, "pin", 1.0, 6.0)
+    _, cutsub, _ = sub_assembly(
+        out_dir, "asm_stack",
+        [("disc", "DISC1", (0, 0, 0)),
+         ("disc", "DISC2", (0, 0, 4)),
+         ("disc", "DISC3", (0, 0, 8)),
+         ("tie_rod", "TIE_ROD", (0, 0, -6))],
+        joints=("Fixed", "Fixed", "Fixed"))
+    nested(out_dir, "asm_cut",
+           [(cutsub, "STACK", (60, 0, 0), False)],
+           extras=[("plug", "PLUG", (0, 0, -10)),
+                   ("vent_screw", "VENT_SCREW", (0, 0, -15)),
+                   # A DOWEL PIN INSIDE THE PLUG'S BORE, clear of the
+                   # screw and entirely on the viewer's side of the cut
+                   # plane: the section REMOVES it and the front view has
+                   # 10 mm of plug wall in front of it, so no view draws a
+                   # line of it while the table lists it (issue #49).
+                   ("pin", "PIN", (0, 1.2, 2))],
+           joints=[("Fixed", "STACK.DISC1.Vertex1", "PLUG.Vertex1"),
+                   ("Fixed", "PLUG.Vertex1", "VENT_SCREW.Vertex1"),
+                   ("Fixed", "PLUG.Vertex1", "PIN.Vertex1")])
+
     # --- visibility (issue #23) ------------------------------------
     make_hidden_part(out_dir, "hidden_part", 30, 20, 5, body=True, tip=True)
     make_hidden_part(out_dir, "hidden_tip", 30, 20, 5, tip=True)

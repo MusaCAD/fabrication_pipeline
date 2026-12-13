@@ -181,21 +181,50 @@ def project_shape(shape, view_dir, up):
 
 
 def section_cut(shape, plane_point, plane_normal):
-    """Remove material on the +normal side (toward viewer) with a half-space
-    slab: local (-size/2..size/2)^2 laterally x (0..size) along the normal,
-    so it spans the FULL part extent with margin in both lateral axes.
-    NB: assigning Shape.Placement REPLACES the shape's location (it does not
-    compose with a prior translate()), so the lateral centering must be
+    """Remove the material of `shape` on the +normal side of the plane
+    (the side toward the viewer) with a half-space slab.
+
+    The slab is sized and placed from THIS SHAPE's own bounding box, in the
+    plane's own frame: laterally it spans the shape with margin, and along
+    the normal it runs from the plane up past the shape's far corner. That
+    matters for an ASSEMBLY, which is cut part by part (issue #49): the
+    slab used to be centred laterally on the PLANE POINT with a size taken
+    from the part's own extent, so a part farther from that point than its
+    own size was MISSED ENTIRELY and kept 100% of its material — the
+    section then drew it solid, in front of everything behind it, with the
+    hatch painted over it, because section_loops' own slice() does not care
+    where the cutting box went. A disc 60 mm off the plane point hid the
+    rod running through it; a plug hid the screw in its tapped hole, which
+    is the symptom issue #49 was filed for. A part with nothing in front of
+    the plane is returned untouched, which is the same solid the cut would
+    have left and one boolean less.
+
+    NB: assigning Shape.Placement REPLACES the shape's location (it does
+    not compose with a prior translate()), so the lateral offset must be
     baked into the placement base — a corner-anchored box would cut only a
     quadrant, leaving phantom tool-wall edges through the part center."""
     n = FreeCAD.Vector(*plane_normal)
     n.normalize()
     pt = FreeCAD.Vector(*plane_point)
-    bb = shape.BoundBox
-    size = 4.0 * max(bb.XLength, bb.YLength, bb.ZLength, 1.0)
-    box = Part.makeBox(size, size, size)
     rot = FreeCAD.Rotation(FreeCAD.Vector(0, 0, 1), n)
-    base = pt + rot.multVec(FreeCAD.Vector(-size / 2, -size / 2, 0.0))
+    inv = rot.inverted()
+    bb = shape.BoundBox
+    # the shape's own corners in the plane's frame: origin at plane_point,
+    # +z along the normal, so "in front of the plane" is simply z > 0
+    local = [inv.multVec(FreeCAD.Vector(x, y, z) - pt)
+             for x in (bb.XMin, bb.XMax)
+             for y in (bb.YMin, bb.YMax)
+             for z in (bb.ZMin, bb.ZMax)]
+    pad = max(1.0, 0.01 * max(bb.XLength, bb.YLength, bb.ZLength, 1.0))
+    x0 = min(q.x for q in local) - pad
+    x1 = max(q.x for q in local) + pad
+    y0 = min(q.y for q in local) - pad
+    y1 = max(q.y for q in local) + pad
+    h = max(q.z for q in local) + pad
+    if h <= 0.0:
+        return shape                      # none of it is in front of the cut
+    box = Part.makeBox(x1 - x0, y1 - y0, h)
+    base = pt + rot.multVec(FreeCAD.Vector(x0, y0, 0.0))
     box.Placement = FreeCAD.Placement(base, rot)
     return shape.cut(box)
 
@@ -422,6 +451,11 @@ def main():
     p("PROJECTION_WRITTEN", out_path)
 
 
-main()
-sys.stdout.flush()
-os._exit(0)
+# FreeCAD's `-c` executes this file as a module named after the file, not as
+# __main__, so a __main__ guard would never fire. The harness always sets
+# FABPIPE_ARGS; its absence means we are being imported (by the tests), as
+# fc_analyse.py has always allowed.
+if "FABPIPE_ARGS" in os.environ:
+    main()
+    sys.stdout.flush()
+    os._exit(0)

@@ -5478,6 +5478,68 @@ BALLOON_DOT_INSET_MM = 0.9      # how far inside its own cut area a dot
                                 # terminator sits, printed
 
 
+OWN_INK_CELL_MM = 0.4           # printed: how near a view's ink must run
+                                # to an instance's own edge to BE it
+
+
+def draws_own_ink(ctx, job, k, cell_mm=OWN_INK_CELL_MM) -> bool:
+    """Does this view draw any ink that lies on instance `k`'s own edges?
+
+    `own_ink_spot` asks the harder question a balloon's arrow needs — ink
+    that is this part's and NO OTHER's — and a part drawn only along an
+    edge it shares with its neighbour fails that while still being drawn.
+    This asks only whether the part is ON THE SHEET at all, which is what
+    its table row claims (issue #49)."""
+    insts = job.get("instances", []) if job else []
+    if k is None or k >= len(insts):
+        return False
+    own = prim_segments(insts[k].get("edges", []))
+    if not own:
+        return False               # the cut removed it, or it has no edges
+    cell = ctx.mm(cell_mm)
+    own_cells = _cells_of(own, cell)
+    for a, b in prim_segments(job.get("visible") or []):
+        n = max(1, int(math.hypot(b[0] - a[0], b[1] - a[1]) / (cell * 0.5)))
+        for i in range(n + 1):
+            f = i / n
+            c = (int((a[0] + (b[0] - a[0]) * f) // cell),
+                 int((a[1] + (b[1] - a[1]) * f) // cell))
+            if c in own_cells:
+                return True
+    return False
+
+
+def parts_with_no_ink(ctx, views, id_by_path, wanted) -> list:
+    """The part numbers in `wanted` that NO view on this sheet draws any
+    ink of (issue #49).
+
+    A section that fails to cut the material in front of a part draws it
+    not at all — no outline, no cut face — and the table then lists a part
+    the drawing does not show anywhere. Asked per P.NO. and over every
+    view, because a balloon and a table row are per P.NO. and a part shown
+    in any one view is shown: four identical pins round an axis share one
+    number, three of them are removed by the cut or hidden behind the
+    shell, and the one the cut passes through is the drawing of all four.
+    A part with no instance in any view is not asked about — nothing was
+    projected for it, which balloon_plan reports on its own."""
+    out = []
+    for pid in wanted:
+        seen = drawn = False
+        for job in views.values():
+            for k, inst in enumerate((job or {}).get("instances") or []):
+                if id_by_path.get(inst["name"]) != str(pid):
+                    continue
+                seen = True
+                if draws_own_ink(ctx, job, k):
+                    drawn = True
+                    break
+            if drawn:
+                break
+        if seen and not drawn:
+            out.append(str(pid))
+    return out
+
+
 def cut_area_spots(ctx, job, off, name):
     """Points well inside this instance's OWN cut area, as (x, y) in sheet
     coordinates (issue #32).
@@ -8393,6 +8455,29 @@ def build_assembly_sheet(m, proj, asm=None, tag="assembly"):
                 "(`local_sections`), enlarge a view that does show it as a "
                 "detail, point the balloon at a view that shows it "
                 '(`balloon_in`), or list it in the table with no balloon '
+                '("not_shown") and say in a fab note where it goes')
+        # A PART THE DRAWING SHOWS NOTHING OF (issue #49): its table row
+        # claims it, a balloon may even point into the view, and no view
+        # draws a line of it. That happened when a section failed to cut
+        # the material in front of a part — the part was then behind solid
+        # ink with the hatch painted over it — and nothing reported it,
+        # because the sheet does not say which ink is which part and the
+        # value check reads words, not lines.
+        blank = parts_with_no_ink(ctx, all_views, id_by_path if items is None
+                                  else {i: i for i in items},
+                                  [pid for pid in wanted
+                                   if str(pid) not in listed
+                                   and str(pid) in plan])
+        for pid in blank:
+            part = next((p for p in m["parts"]
+                         if str(p["part_id"]) == str(pid)), None)
+            what = (part or {}).get("description") or "this part"
+            layout.faults.append(
+                f"part-{pid}: no view on this sheet draws any ink of "
+                f"{what} — its row claims a part the drawing does not "
+                "show. Check the section really cuts the material in "
+                "front of it, cut it where it is with a local section "
+                "(`local_sections`), or list it with no balloon "
                 '("not_shown") and say in a fab note where it goes')
     ctx.entities += place_notes(ctx, layout, asm.get("fab_notes", []), rows_h)
     layout.unresolved.extend(overflow)
