@@ -454,6 +454,28 @@ co-author line to git commits.
     HARDWARE GROUP row states only what every member states
     (draw.common_cell) — a size true of one of them would read as true
     of the lot — with the item count kept after the common remark.
+    ONE KEY, TWO ROWS (issue #48): the two rows are read by different
+    people — the assembly's reader wants the KIT, the part's own sheet
+    wants the stock it is cut from — so either key may be a map,
+    `{"sheet": "CUT FROM GROUND ROD %%c1.5 h9 X 29.2", "assembly":
+    "1 KIT: 8 DISCS, 18 mm"}` (draw.CELL_ROWS, cell_value's `row`). A
+    plain string still means both, byte for byte; the lock refuses a
+    value that is neither, an unknown row key and a map that states
+    nothing for either row (manifest.cell_problems).
+    AND IT NEVER OVERFLOWS (issue #48): an 81-character remark was
+    wrapped to two lines at the text floor and DRAWN ANYWAY — 2.6 times
+    its column wide, across the cells beside it and out past the border
+    — reported only in `layout.unresolved`, which /export never read, so
+    a later /export plotted and delivered it with a clean layout report.
+    A cell wraps HARDER before it gives up (mw._wrap_cell's `fine` pass
+    breaks inside a comma-separated part, the comma kept on the word it
+    followed, and is taken only when it clears the floor, so a cell that
+    already fitted is untouched); layout_check measures every cell's own
+    printed ink against its column rect (mw.parts_cell_rects →
+    `parts-cell-overflows-column`, naming the column, both widths and
+    the text); and /export REFUSES any sheet drawn with something the
+    engine could not place, since there is no waiver for an annotation
+    the sheet does not carry.
   - `parts_table` {group_by: none|sub_assembly, group_hardware, total}.
     Grouped by sub-assembly it uses the v0.5.0 tree: a heading row per
     sub-assembly carrying its own quantity, then its parts, then a TOTAL
@@ -474,8 +496,51 @@ co-author line to git commits.
     and only exists for two or more of a kind; and TOTAL is the sum of the
     rows. manifest.quantity_problems fails the lock when a manifest qty
     has drifted from the model's.
+  - `items` — WHAT THE SHEET IS A LIST OF (issue #46): `"part"` (the
+    default, today's sheet exactly) or `"sub_assembly"`, which makes
+    each item of a GENERAL ARRANGEMENT one sub-assembly: one row
+    carrying its item number, its description, how many of it the
+    product uses and the DRG NO. of its own sheet — which is what sends
+    the reader there — and ONE balloon on the view, with no rows and no
+    balloons for its parts, which are listed on that sheet. A
+    sub-assembly used twice is one row of two, as a part used twice has
+    always been (draw.item_rows, sub_instances matching each entry to
+    the FIRST-LEVEL instances of the document it names). The view's
+    instances are COLLAPSED per item before anything is placed
+    (draw.collapse_instances: the union of the members' edges and
+    boxes), so the ink a balloon's arrow must land on is "this
+    sub-assembly's and no other's" and own_ink_spot, cut_area_spots and
+    landing_kind all ask the right question without knowing it
+    happened. An entry may state its own MATERIAL, SIZE, WEIGHT and
+    REMARKS cells; unstated, REMARKS reads "SEE DRG".
   - Defaults are the old sheet exactly: no section, no details, an
-    ungrouped table, so an existing assembly sheet redraws unchanged.
+    ungrouped table, no `items`, so an existing assembly sheet redraws
+    unchanged.
+- A DRAWING SET FROM ONE MANIFEST (issue #46): `sub_assembly_sheets` is a
+  LIST of further assembly sheets, each `{document, analysis, item,
+  drg_no, description, ...}` plus everything an `assembly_sheet` may
+  state (scale, paper, section, detail_views, local_sections, balloons).
+  `document` names the assembly file it draws, relative to `model_dir` or
+  absolute; `analysis` names the immutable copy /analyse wrote for THAT
+  document, because a sub-assembly's cut plane and scale are read from
+  ITS OWN bbox, which the product's analysis does not carry (an entry
+  naming none fails the lock, with the `/analyse ... --out` to run).
+  draw.assembly_sheets returns the GA first and then each entry as
+  (spec, tag, document) — `sub0`, `sub1`, ... — and ONE builder draws
+  them all: collect_jobs emits `<tag>:front`/`:section`/`:local:<label>`
+  against that document, run_projections places each section plane in
+  that sheet's own analysis bbox, and draw.sheet_manifest hands the
+  builder a manifest whose `assembly_sheet` is THIS one and whose
+  `parts` are the ones its document uses (the GA gets the manifest
+  itself, unchanged, so it draws byte for byte as before). Every rule a
+  single assembly sheet has therefore applies to every sheet of the set,
+  and each sheet lists and balloons only its own parts. The lock checks
+  the whole set (manifest.set_problems): each entry's document and
+  analysis exist, each has a drg_no and a description, no two sheets
+  share a drg_no, no two entries share an `item` when the GA is listed
+  by sub-assembly, and each entry is run through
+  assembly_sheet_problems naming itself. A manifest with no
+  `sub_assembly_sheets` is the one sheet it always was.
 - THREADS: model the REAL helix in the .FCStd (PartDesign::SubtractiveHelix,
   ISO 60%%d V truncated to d3 = d - 1.2269*P) so the model and the shaded
   pictorial are a true twin — but NEVER project it: a 20+ turn helix
@@ -868,6 +933,23 @@ co-author line to git commits.
   intrusion into title block / parts table / revision table / border —
   bounding-box collision checks with standard-practice auto-nudge; if a
   collision is unresolvable, fail the sheet loudly, never ship it.
+  THE TABLE IS NOT HEADROOM (issue #47): draw.place_views balanced the
+  group by `vpad = min(max(centered, 24mm), max(need_top, free -
+  bottom_reserve))`, which on a crowded sheet keeps the TOP band and
+  gives the BOTTOM one away — so an assembly section was drawn 64.8
+  sheet units into the parts rows, the whole band, and shipped. The
+  bottom reserve is now HARD (`bottom_hard`, passed by both sheet
+  builders): the group is clamped to the table's top edge, and a sheet
+  with genuinely no room DIES naming the table, the rows and the levers
+  (a smaller scale, a bigger sheet, a continuation sheet, a split).
+  AND THE CHECK READS THE FURNITURE IT STANDS ON (issue #47):
+  layout_check treated the whole parts-table band and every title-block
+  rect as the pipeline's own furniture and dropped the ink inside them,
+  so view ink there was reported by NOTHING. SheetContext.furniture now
+  records what the pipeline itself drew (the template, the parts rows,
+  the dates) and check_sheet takes it, so any OTHER ink overlapping the
+  parts table, the title block or the revision table is
+  `ink-in-furniture`, naming how far into it the deepest ink reaches.
 
 ## Pipeline stages
 | Stage | Command | Script | Output |

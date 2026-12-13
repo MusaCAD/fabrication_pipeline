@@ -5,6 +5,84 @@ All notable changes to this project. Versions follow
 when the drawing output or the manifest format gains something, the patch
 number for fixes.
 
+## v0.20.0 — 2026-12-13
+
+Three from the sslxbt set: a drawing SET from one manifest, a section that
+ran into the parts table unreported, and a REMARKS cell that overflowed
+its column and the border unreported.
+
+### Added
+
+- **A drawing set from one manifest**
+  ([#46](https://github.com/MusaCAD/fabrication_pipeline/issues/46)).
+  v0.19.0 could read any assembly document as the top one, but a set of
+  sheets still meant one working copy per sub-assembly — reports/,
+  manifests/ and output/ are one per copy — and nothing tied the sheets
+  together. `sub_assembly_sheets` is now a LIST of further assembly
+  sheets in the same manifest, each naming the document it draws, the
+  analysis /analyse wrote for that document (a sub-assembly's cut plane
+  and scale are read from ITS OWN bbox, which the product's analysis does
+  not carry), and its own drawing number, description, scale, paper,
+  section, details and balloons. The same builder draws them all, so each
+  sheet of a set gets every rule a single assembly sheet has, and each
+  lists and balloons only the parts its own document uses.
+- **A general arrangement listed and ballooned by SUB-ASSEMBLY**
+  ([#46](https://github.com/MusaCAD/fabrication_pipeline/issues/46)).
+  `assembly_sheet.items: "sub_assembly"` makes each item of the GA one
+  sub-assembly: one table row carrying its item number, its description,
+  how many of it the product uses and the drawing number of its own
+  sheet — which is what sends the reader there — and one balloon on the
+  view, with no rows and no balloons for its parts, which are listed on
+  that sheet. A sub-assembly used twice is one row of two, as a part used
+  twice has always been one row of two. The view's instances are
+  collapsed per item before anything is placed, so the ink a balloon's
+  arrow must land on is "this sub-assembly's and no other's" and every
+  landing test downstream asks the right question unchanged. An entry may
+  state its own MATERIAL, SIZE, WEIGHT and REMARKS cells; unstated, the
+  REMARKS cell reads "SEE DRG".
+- **Different REMARKS on the part's own sheet and in an assembly table**
+  ([#48](https://github.com/MusaCAD/fabrication_pipeline/issues/48)). A
+  part's `"size"` and `"remarks"` may now be a map — `{"sheet": "...",
+  "assembly": "..."}` — because the two rows are read by different
+  people: the assembly's reader wants the kit, the part's own sheet wants
+  the stock it is cut from. A plain string still means both, byte for
+  byte. The lock refuses a value that is neither, an unknown row key, and
+  a map that states nothing for either row.
+
+### Fixed
+
+- **A section drawn into the parts table, and nothing reporting it**
+  ([#47](https://github.com/MusaCAD/fabrication_pipeline/issues/47)). On
+  a crowded sheet `place_views` kept the top headroom and gave the bottom
+  reserve away, so the section was drawn over the parts rows — 64.8 sheet
+  units into the band, the whole of it, measured on the fixture. The
+  bottom reserve is now a HARD limit: the view group is clamped to the
+  table's top edge, and a sheet with genuinely no room fails naming the
+  table, the rows and the levers (a smaller scale, a bigger sheet, a
+  continuation sheet) rather than drawing over it.
+- **The layout check reads the furniture it stands on**
+  ([#47](https://github.com/MusaCAD/fabrication_pipeline/issues/47)).
+  The check treated the whole parts-table band and every title-block
+  rect as the pipeline's own furniture and dropped the ink there, so view
+  ink inside them was reported by nothing. The pipeline now records which
+  entities it drew as furniture (the template, the parts rows, the dates)
+  and the check reads any OTHER ink overlapping the parts table, the
+  title block or the revision table as `ink-in-furniture`, naming how
+  far into it the deepest ink reaches.
+- **A REMARKS cell that overflowed its column and the border**
+  ([#48](https://github.com/MusaCAD/fabrication_pipeline/issues/48)). An
+  81-character remark was wrapped to two lines at the text floor and
+  DRAWN ANYWAY, 2.6 times its column wide, across the cells beside it and
+  out past the border — reported only in `layout.unresolved`, which
+  /export never read, so a later /export plotted and delivered the sheet
+  with a clean layout report. Cells now wrap HARDER before they give up
+  (a comma-separated remark may break inside a part, the comma kept on
+  the word it followed), the layout check measures every table cell's own
+  printed ink against its column (`parts-cell-overflows-column`, naming
+  the column, both widths and the text), and /export refuses any sheet
+  drawn with something the engine could not place — there is no waiver
+  for an annotation the sheet does not carry.
+
 ## v0.19.0 — 2026-12-13
 
 Two from the sslxbt set: where the balloon columns go, and how to balloon

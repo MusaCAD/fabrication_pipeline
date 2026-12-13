@@ -98,7 +98,9 @@ detail that the band cannot hold goes there instead of failing the sheet.
   the balloon fan's path, a parts table
   that can be grouped by sub-assembly with quantities per group and in
   total — with SIZE and REMARKS stated per part, which for a bought-out
-  item is the only place the vendor learns how it is made — and build
+  item is the only place the vendor learns how it is made, and which may
+  differ between the part's own sheet and the assembly table, because the
+  two rows are read by different people — and build
   notes. Sub-assemblies are followed to the real parts at
   any depth, so the table counts each part across every sub-assembly that
   uses it and the balloons find it. Every quantity comes from the model's
@@ -149,11 +151,31 @@ detail that the band cannot hold goes there instead of failing the sheet.
   will: the part keeps its parts-table row, reading "NOT SHOWN, SEE NOTE",
   and the sheet carries the note.
 - A SUB-ASSEMBLY can be drawn on its own: `/analyse <dir>
-  <sub_assembly.FCStd>` reads any assembly document as the top one, so a
-  drawing set is a general arrangement plus a sheet per sub-assembly. Each
+  <sub_assembly.FCStd>` reads any assembly document as the top one. Each
   analysis run keeps an immutable copy of itself and each manifest records
   which one it was made from, so a set's drawings redraw against their own
   models.
+- A whole DRAWING SET comes out of ONE manifest: `sub_assembly_sheets`
+  lists the further assembly sheets, each naming the document it draws,
+  the analysis written for that document (a sub-assembly's cut plane and
+  scale are read from its own bbox) and its own drawing number, scale,
+  paper, section, details and balloons. The same builder draws them all,
+  so each sheet of the set gets every rule a single assembly sheet has,
+  and each lists and balloons only the parts its own document uses. The
+  GENERAL ARRANGEMENT can then be listed and ballooned by SUB-ASSEMBLY
+  (`items: "sub_assembly"`): one row and one balloon per sub-assembly,
+  carrying its item number, its quantity and the drawing number of its
+  own sheet, with no rows for its parts — they are listed there. The
+  view's ink is collapsed per item first, so a balloon's arrow lands on
+  ink that is that sub-assembly's and no other's.
+- Nothing is drawn over the furniture, and nothing overflows its cell.
+  The view group is clamped hard to the parts table's top edge — a sheet
+  with no room fails naming the table and the levers rather than drawing
+  the section over the rows — the layout check reads any ink but the
+  pipeline's own inside the parts table, the title block or the revision
+  table, and it measures every table cell's printed ink against its own
+  column. A cell wraps harder before it gives up, then refuses; /export
+  will not plot a sheet drawn with something the engine could not place.
 
 ## Requirements
 
