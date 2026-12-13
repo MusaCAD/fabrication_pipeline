@@ -5,6 +5,89 @@ All notable changes to this project. Versions follow
 when the drawing output or the manifest format gains something, the patch
 number for fixes.
 
+## v0.18.0 — 2026-12-13
+
+Five from the sslxbt set: what a detail draws and dimensions, reference
+dimensions, symmetry, and the two parts-table cells nobody could fill.
+
+### Added
+
+- **Reference (auxiliary) dimensions**
+  ([#37](https://github.com/MusaCAD/fabrication_pipeline/issues/37)). A
+  size that other dimensions already define — an overall length that is
+  the sum of a chain, a span one dimension and a radius fix — is given
+  for information, in brackets, with no tolerance (ISO 129-1). A
+  location dim takes `"ref": true` and a view's automatic overall
+  dimensions take `"extents_ref": ["h"]` (or `{"section": ["w"]}`, or
+  `"ref"` inside an assembly's `extent_dims`), where before they could
+  only be switched off all together. The brackets are the dimension
+  STYLE's DIMPOST, so what stands between them is the measured
+  def-point distance and nothing else. The value check claims it as a
+  `reference dim` and reads the brackets both ways round — a reference
+  value printed plain reads as a requirement, a required value printed
+  in brackets reads as something nobody has to hold — and the layout
+  check names it "the reference dimension (42)". BASIC and REFERENCE
+  are exclusive, and the lock says so.
+
+- **Symmetry, and widths as features of size**
+  ([#38](https://github.com/MusaCAD/fabrication_pipeline/issues/38)).
+  The ISO 1101 three-bar symbol, and `<kind>_w<width>` as a frame and
+  datum target: two parallel faces — a plate's thickness, a slot's
+  width, a tongue in a groove — whose datum is the median plane between
+  them. What carries a width on a sheet is its own location dimension,
+  so the frame attaches under it and the datum triangle stands in line
+  with it, in place of one of its arrowheads. A width no dimension
+  measures fails at the lock and at /draw, and a frame symbol the
+  writer cannot draw is refused at the lock instead of failing the
+  sheet mid-draw.
+
+- **SIZE and REMARKS per part**
+  ([#39](https://github.com/MusaCAD/fabrication_pipeline/issues/39)).
+  Both cells always printed "-", and for a part with no sheet of its own
+  that row is the only place the vendor learns its size and how it is
+  made. Optional `"size"` and `"remarks"` fill them, on the assembly
+  table, a continuation sheet and the part sheet's own row; a hardware
+  group row states only what every member states, keeping its item
+  count; and the value check counts them as stated, since they carry
+  numbers and tolerances.
+
+- **A part-level `suppress_radii`**
+  ([#36](https://github.com/MusaCAD/fabrication_pipeline/issues/36)): a
+  view mapped to radii in true millimetres, for a feature the sheet
+  dimensions somewhere else.
+
+### Fixed
+
+- **A parent view dimensioned the circle its detail dimensions**
+  ([#36](https://github.com/MusaCAD/fabrication_pipeline/issues/36)). A
+  small bore called out on a DETAIL of a section still got the engine's
+  own diameter dim on the section: dimensioned twice, to two
+  precisions, with the stray leader running through the detail's own
+  letter on a small parent view. A callout's `suppress_radii` silences
+  a radius in the callout's own view, and a detail's callout lives in
+  "detail", so nothing could reach the parent. Every radius the detail
+  dimensions is now suppressed on the view the region was taken from —
+  but only when every circle of that size lies inside the region, so
+  four holes with one of them enlarged are still three holes the parent
+  dimensions.
+
+- **A detail of a section drew the lines the section leaves out**
+  ([#40](https://github.com/MusaCAD/fabrication_pipeline/issues/40)).
+  `detail_job` clipped the parent's hidden edges whatever the parent
+  was, so an enlargement showed ink its own parent does not: a 0.5 mm
+  ring turned on a domed end read as an insert sunk into the part. A
+  detail now draws hidden edges only where its parent does — the front
+  view and the end view, not a section or a flat pattern — in the one
+  place that builds a detail job, so both sheet kinds and a
+  continuation sheet's details obey it.
+
+- **A leader could run through somebody else's label**
+  ([#36](https://github.com/MusaCAD/fabrication_pipeline/issues/36)).
+  The engine tests a rung against other leaders, against dimension ink
+  and against the views' own ink, and never against the text already on
+  the sheet. The layout check reports `leader-across-text`; a label
+  standing at the leader's own knee is its own and is not reported.
+
 ## v0.17.2 — 2026-11-29
 
 A part sheet that says it has no room for a pictorial.

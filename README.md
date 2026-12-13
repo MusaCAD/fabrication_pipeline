@@ -48,10 +48,14 @@ detail that the band cannot hold goes there instead of failing the sheet.
 - Per part: front view + full section (or an agreed alternative view),
   true-value dimensions (geometry authored full-size; the template is scaled
   uniformly — paper size and aspect ratio are never touched), feature
-  location dims (pitch / edge references / TYP), depth-annotated fit
+  location dims (pitch / edge references / TYP), reference dimensions
+  for a size other dimensions already fix — printed in brackets, as
+  ISO 129-1 asks, and held by nothing — depth-annotated fit
   callouts (e.g. `3 X Ø4 H7 (REAM) THRU`), enlarged detail views (a
   circled region of a view redrawn at its own scale, dimensioned in true
-  millimetres), ISO 6410 thread convention
+  millimetres, drawing the hidden edges its parent draws and no others,
+  and taking over the dimensioning of the features it enlarges so
+  nothing is sized twice), ISO 6410 thread convention
   (models carry the real helix; views project the thread blank via
   `project_feature` and draw the root line; a tapped hole is drawn from
   its tap drill out to the major diameter, with the thread-end line and a
@@ -62,14 +66,18 @@ detail that the band cannot hold goes there instead of failing the sheet.
   or on a feature of size, where the triangle goes on that feature's own
   size callout even when the views show it only edge-on, as a turned part
   does — and feature control frames (flatness, position, perpendicularity,
-  coaxiality, circular runout), including frames on a plane face, leadered
+  coaxiality, circular runout, symmetry), including frames on a plane face, leadered
   to the nearest edge-on line of that face and never across the section
   hatch. A datum triangle is set back along its own leader far enough to
   clear the callout's text, so no glyph is ever covered. Where one view holds two features of the same size, the datum or
   frame says which it means (`bore_r35.75@tail`, naming a callout's `id`,
   or `@x280`, its coordinate in the view); a frame is drawn only when it
   touches its own size callout or carries a leader to it, and the sheet
-  fails loudly otherwise. ANSI31 section hatch, fabrication notes, a shaded
+  fails loudly otherwise. A feature of size may be a WIDTH as well as a
+  radius — a plate's thickness, a slot's width (`slot_w6.35`) — whose
+  datum is the median plane between its two faces, so the triangle
+  stands in line with that width's own dimension line and the frame
+  hangs on the same dimension. ANSI31 section hatch, fabrication notes, a shaded
   isometric pictorial, and a fully populated RES title block (scale, rev,
   weight computed from the model, parts row).
 - Per assembly: NTS isometric HLR wireframe (or an orthographic view with
@@ -85,7 +93,9 @@ detail that the band cannot hold goes there instead of failing the sheet.
   manifest names and the side of it it names, so they need not stand in
   the balloon fan's path, a parts table
   that can be grouped by sub-assembly with quantities per group and in
-  total, and build notes. Sub-assemblies are followed to the real parts at
+  total — with SIZE and REMARKS stated per part, which for a bought-out
+  item is the only place the vendor learns how it is made — and build
+  notes. Sub-assemblies are followed to the real parts at
   any depth, so the table counts each part across every sub-assembly that
   uses it and the balloons find it. Every quantity comes from the model's
   own usage count, once: one row per part number, a heading row stating
@@ -104,8 +114,9 @@ detail that the band cannot hold goes there instead of failing the sheet.
   modelled to MusaCAD's exact rendering geometry, line bands, extension
   corridors, leaders, frames, notes) with auto-nudge and a hard
   zero-overlap gate: a sheet that cannot be laid out cleanly fails loudly.
-  A leader meets its feature at an angle and never lies on the outline it
-  points at or crosses another leader; when the manifest's order would
+  A leader meets its feature at an angle, never lies on the outline it
+  points at, never crosses another leader, and never runs through a
+  label that names something else; when the manifest's order would
   make two cross, the callouts are re-composed in the order their arrows
   are seen in from the column they share. A size callout whose stated
   arrow point leaves no clean route is tried again on the same feature's
