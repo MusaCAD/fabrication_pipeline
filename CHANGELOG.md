@@ -5,6 +5,72 @@ All notable changes to this project. Versions follow
 when the drawing output or the manifest format gains something, the patch
 number for fixes.
 
+## v0.19.0 — 2026-12-13
+
+Two from the sslxbt set: where the balloon columns go, and how to balloon
+a part no view shows. Plus the answer to a question the set raised — yes,
+a sub-assembly can be drawn on its own — and the plumbing it needed.
+
+### Added
+
+- **Local (broken-out) sections on an assembly sheet**
+  ([#45](https://github.com/MusaCAD/fabrication_pipeline/issues/45)). A
+  part no view shows — a vent screw and its bonded seal inside an end
+  plug and behind the cut plane, a hinge pin in a boss, a radial screw at
+  an angle the one section plane never passes through — had nowhere to
+  put a balloon: its arrow landed on an edge it shares with the part
+  around it, which names the wrong part.
+  `assembly_sheet.local_sections` cuts the article where that part is:
+  the assembly projected along the front view's own sight with the
+  material in front of a plane at `depth_frac` removed, clipped to a
+  region of the view, drawn IN PLACE inside a continuous thin freehand
+  boundary (ISO 128-50 — a local section carries no cutting-plane line
+  and no letter) and hatched as the section is, each cut part told from
+  its neighbour. The view's own ink in the region goes with the material,
+  instance edges and all, so no balloon lands on ink the sheet no longer
+  draws. The cut is a view of its own for the balloons (`local:<label>`,
+  which `balloon_in` may name) while its ink counts as the front view's
+  for any leader reaching past it.
+- **"NOT SHOWN, SEE NOTE"**
+  ([#45](https://github.com/MusaCAD/fabrication_pipeline/issues/45)).
+  When no cut can reach a part, `assembly_sheet.not_shown` lists it: no
+  balloon anywhere, the parts-table row reading "NOT SHOWN, SEE NOTE",
+  and the lock refusing the sheet unless it carries a fab note for that
+  row to point at. The fault for a part nothing shows now NAMES it and
+  the levers rather than reading `balloon-07-no-view-shows-it`.
+- **`assembly_sheet.balloon_sides`**
+  ([#44](https://github.com/MusaCAD/fabrication_pipeline/issues/44)).
+  `"one"`, `"both"`, or `{"left": ["07"], "right": ["12"]}` to pin a part
+  number to a column, kept whatever it costs — as `balloon_in` pins a
+  view.
+- **A drawing set from one model**
+  ([#45](https://github.com/MusaCAD/fabrication_pipeline/issues/45)).
+  `/analyse <dir> <sub_assembly.FCStd>` reads any assembly document as
+  the top one — confirmed on a real sub-assembly fixture: its own
+  instances, its own joints, its own parts and its own bbox — so a set is
+  a general arrangement plus a sheet per sub-assembly. The file may now
+  sit in a folder of the model directory (only its name used to reach
+  FreeCAD). Each run keeps an immutable copy of its analysis, named by
+  `--out <name>`, and the manifest records which run it was proposed
+  from; /draw and the lock checks read that one, so a set's manifests
+  redraw against their own models. A manifest naming none reads
+  reports/analysis.json exactly as before.
+
+### Fixed
+
+- **Balloons all took one column on a long view**
+  ([#44](https://github.com/MusaCAD/fabrication_pipeline/issues/44)). The
+  fan split in two only when one column could not hold the balloons, so
+  on a long slender article drawn across the sheet — the float at 1:2 on
+  A2 landscape — the column on the right gave a part at the LEFT end a
+  leader the whole length of the view, through four of its neighbours'
+  leaders, while the left of the sheet stood empty. Both arrangements are
+  drawn now and the sheet keeps the one that reads better: the balloons
+  it could not place, then the placements it had to fault, then the
+  leaders that cross, and only then the total leader length. A tie keeps
+  the single column, so a fan that was already short is unchanged, byte
+  for byte.
+
 ## v0.18.0 — 2026-12-13
 
 Five from the sslxbt set: what a detail draws and dimensions, reference

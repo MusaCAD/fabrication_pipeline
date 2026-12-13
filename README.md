@@ -17,6 +17,8 @@ decision-by-decision finalisation step.
 ```
 /analyse <model_dir>   headless FreeCAD extraction -> reports/analysis.json
                        (including what each file SHOWS when it is opened)
+         [<assembly.FCStd>] any assembly document, a sub-assembly included
+         [--out <name>]    name this run's own copy of the analysis
 /judge                 fabrication-readiness verdict (report-only)
         ⏸ user approval
 /finalise              conversational elicitation -> locked manifests/manifest.json
@@ -86,8 +88,10 @@ detail that the band cannot hold goes there instead of failing the sheet.
   the same way as the section they come from, so a part reads the same in
   both, and with each letter beside its own circle — one
   circled balloon per part number across the whole sheet — in two columns,
-  one each side of the view, when one cannot hold them all; in the view
-  its own leader can reach without crossing another; and on the
+  one each side of the view, when one cannot hold them all OR when two
+  columns simply read better, which on a long slender article drawn across
+  the sheet saves the far end's leaders running its whole length; in the
+  view its own leader can reach without crossing another; and on the
   continuation sheet with the detail that shows the part when the
   manifest puts that detail there — overall dimensions on the view the
   manifest names and the side of it it names, so they need not stand in
@@ -134,6 +138,22 @@ detail that the band cannot hold goes there instead of failing the sheet.
   to; its arrows land on ink that is their own part's and no other's, or
   on a dot inside that part's own cut area (ISO 6433), and a balloon with
   neither is reported rather than pointed at the part's axis.
+- A part no view shows — a screw inside a plug and behind the cut plane, a
+  pin in a boss, a fastener at an angle the section's one plane misses —
+  is cut WHERE IT IS: a local (broken-out) section through a region of the
+  front view, drawn in place inside a freehand boundary and hatched like
+  the section, with the view's own ink in that region taken away because
+  the material in front of the plane is. The part is then drawn, and takes
+  an ordinary balloon. When no cut can reach it, the sheet names the part
+  and what can be done about it, or the manifest answers that nothing
+  will: the part keeps its parts-table row, reading "NOT SHOWN, SEE NOTE",
+  and the sheet carries the note.
+- A SUB-ASSEMBLY can be drawn on its own: `/analyse <dir>
+  <sub_assembly.FCStd>` reads any assembly document as the top one, so a
+  drawing set is a general arrangement plus a sheet per sub-assembly. Each
+  analysis run keeps an immutable copy of itself and each manifest records
+  which one it was made from, so a set's drawings redraw against their own
+  models.
 
 ## Requirements
 
