@@ -5381,19 +5381,27 @@ def _rebalance(sides, order, capacity):
     return sides
 
 
-def balloon_sides(ctx, views, offs, by_view, capacity, columns):
-    """{(view, instance): "left"|"right"} when ONE column cannot hold them
-    all, else {} (one column, as a sheet with few part numbers has always
-    had).
+def balloon_sides(ctx, views, offs, by_view, capacity, columns,
+                  always=False):
+    """{(view, instance): "left"|"right"}, or {} for one column.
 
     26 part numbers need about 360 mm of column and A3 landscape has 290,
     so the fan splits in two, one each side of the view. Each balloon goes
     on the side ITS OWN PART sits on, so its leader never crosses the view
     to reach a column — and since each side is then fanned top-down by
     where its arrow lands, leaders cannot cross inside a column either.
+
+    `always` asks the same question of a fan ONE column could hold
+    (issue #44). A long slender article drawn across the sheet is the
+    case: with the column on the right, a part at the LEFT end got a
+    leader the whole length of the view, over every other part's ink and
+    through its neighbours' leaders, while the left of the sheet stood
+    empty. Which of the two the sheet keeps is decided by drawing both
+    and reading them (build_assembly_sheet, fan_quality) — a fan that is
+    already short stays exactly as it was.
     """
     total = sum(len(v) for v in by_view.values())
-    if total <= capacity:
+    if total <= capacity and not always:
         return {}
     sides, offset = {}, {}
     for view, items in by_view.items():
@@ -5409,6 +5417,51 @@ def balloon_sides(ctx, views, offs, by_view, capacity, columns):
             sides[(view, k)] = min(reach, key=lambda sd: reach[sd])
             offset[(view, k)] = reach["left"] - reach["right"]
     return _rebalance(sides, offset, capacity)
+
+
+BALLOON_SIDE_MODES = ("auto", "one", "both")
+
+
+def balloon_side_mode(asm):
+    """(mode, {P.NO.: side}) from the manifest's `balloon_sides`
+    (issue #44).
+
+    "auto" (the default) lets the sheet decide: both arrangements are
+    drawn and the one that reads better is kept. "one" and "both" say it
+    outright, and a mapping — {"left": ["07"], "right": ["12"]} — pins
+    those part numbers to a side and leaves the rest to the fan, the way
+    `balloon_in` pins a view."""
+    want = asm.get("balloon_sides")
+    if not want:
+        return "auto", {}
+    if isinstance(want, str):
+        return want, {}
+    pinned = {str(pid): side for side, pids in want.items()
+              for pid in (pids or [])}
+    return "both", pinned
+
+
+def fan_quality(layout, base):
+    """How well a balloon fan reads, best first (issue #44).
+
+    `base` is (leaders, unresolved, faults) counted before the fan ran, so
+    what is measured is this fan's own work: the balloons it could not
+    place at all, then the placements it had to fault, then the leaders
+    that cross each other, and last the total leader LENGTH — which is
+    what a second column buys, and the only thing that separates two fans
+    the engine is otherwise equally happy with.
+
+    Length comes last on purpose: a shorter fan that crosses is worse
+    than a long one that does not."""
+    n0, u0, f0 = base
+    leads = [(t, k) for t, k, lab in layout.leaders[n0:]]
+    cross = sum(1 for i in range(len(leads))
+                for j in range(i + 1, len(leads))
+                if _proper_crossing(leads[i][0], leads[i][1],
+                                    leads[j][0], leads[j][1], 0.0))
+    total = sum(math.hypot(k[0] - t[0], k[1] - t[1]) for t, k in leads)
+    return (len(layout.unresolved) - u0, len(layout.faults) - f0,
+            cross, round(total, 6))
 
 
 def _uncross(order, tip_of, kx, rows, rounds=8):
@@ -7536,9 +7589,16 @@ def build_assembly_sheet(m, proj):
         sight_arrows = [(a, b) for a, b, w in layout.keep_off
                         if "arrow" in w]
 
-        def run_fans(plan):
+        side_mode, pinned_sides = balloon_side_mode(asm)
+
+        def run_fans(plan, two_sided=False):
             """Place every balloon of this plan and say which of them had
-            to be left out because a view was in the way (issue #20)."""
+            to be left out because a view was in the way (issue #20).
+
+            `two_sided` asks for a column each side even when one would
+            hold them all — the arrangement a long view needs (issue #44),
+            tried against the single column and kept when it reads
+            better."""
             by_view: dict = {}
             for pid, (view, k) in plan.items():
                 if view in elsewhere:
@@ -7546,10 +7606,15 @@ def build_assembly_sheet(m, proj):
                 by_view.setdefault(view, []).append((k, disp_no(pid)))
             sides = balloon_sides(ctx, all_views, all_offs, by_view,
                                   balloon_capacity(ctx, top, floor),
-                                  columns)
+                                  columns, always=two_sided)
             if sides:                   # a split fan packs closer
                 sides = balloon_sides(ctx, all_views, all_offs, by_view,
-                                      cap, columns)
+                                      cap, columns, always=two_sided)
+            for pid, (view, k) in plan.items():
+                # the manifest's own choice of side, kept whatever it
+                # costs, as `balloon_in`'s choice of view is
+                if sides and disp_no(pid) in pinned_sides:
+                    sides[(view, k)] = pinned_sides[disp_no(pid)]
             full = None
             if sides:
                 per = {"left": 0, "right": 0}
@@ -7583,7 +7648,31 @@ def build_assembly_sheet(m, proj):
             return recs, blocked, sides, full
 
         snap = layout.snapshot()
-        recs, blocked, sides, full = run_fans(plan)
+        base = (len(layout.leaders), len(layout.unresolved),
+                len(layout.faults))
+
+        def attempt(plan, two_sided):
+            """One whole fan, from the layout as it stood before any
+            balloon was placed, with its own quality in front."""
+            layout.restore(snap)
+            got = run_fans(plan, two_sided)
+            return (fan_quality(layout, base),) + got
+
+        two_sided = side_mode == "both"
+        quality, recs, blocked, sides, full = attempt(plan, two_sided)
+        if side_mode == "auto" and not sides:
+            # ONE column holds them all — but on a long view the far end's
+            # leaders then run its whole length, over the other parts' ink
+            # and through their leaders (issue #44). Draw the fan the
+            # other way too and keep the one that reads better; a tie
+            # keeps the single column, so a sheet nothing improves is the
+            # sheet it always was.
+            trial = attempt(plan, True)
+            if trial[0] < quality:
+                quality, recs, blocked, sides, full = trial
+                two_sided = True
+            else:
+                quality, recs, blocked, sides, full = attempt(plan, False)
         # A balloon the section was in the way of belongs in the section,
         # when the section shows that part at all: moving it is better
         # than a leader over the hatch, and better than no balloon
@@ -7604,15 +7693,14 @@ def build_assembly_sheet(m, proj):
             if k is not None:
                 moved[pid] = (view, k)
         if moved:
-            layout.restore(snap)
             trial_plan = dict(plan, **moved)
-            trial = run_fans(trial_plan)
-            if len(trial[1]) < len(blocked):
+            trial = attempt(trial_plan, two_sided)
+            if len(trial[2]) < len(blocked):
                 plan = trial_plan
-                recs, blocked, sides, full = trial
+                quality, recs, blocked, sides, full = trial
             else:
-                layout.restore(snap)
-                recs, blocked, sides, full = run_fans(plan)
+                quality, recs, blocked, sides, full = attempt(plan,
+                                                              two_sided)
         ctx.entities += recs
         if full:
             side_name, per = full

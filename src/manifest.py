@@ -518,6 +518,7 @@ def assembly_sheet_problems(m: dict) -> list[str]:
     """The assembly sheet's own decisions (issue #5): its section, its
     detail views, where each balloon goes and how the table is grouped —
     checked at the lock exactly as a part sheet's are."""
+    import draw                  # as elsewhere: draw imports this module
     asm = m.get("assembly_sheet") or {}
     if not asm or not asm.get("enabled", True):
         return []
@@ -562,6 +563,31 @@ def assembly_sheet_problems(m: dict) -> list[str]:
         if view not in set(have) | set(labels):
             out.append(f"{who}: balloon_in[{pid}] = {view!r} is not a view "
                        f"on this sheet ({', '.join(sorted(set(have) | set(labels)))})")
+    sides = asm.get("balloon_sides")
+    if sides is not None:
+        if isinstance(sides, str):
+            if sides not in draw.BALLOON_SIDE_MODES:
+                out.append(f"{who}: balloon_sides {sides!r} (want "
+                           + ", ".join(draw.BALLOON_SIDE_MODES) + ")")
+        elif isinstance(sides, dict):
+            bad = [k for k in sides if k not in ("left", "right")]
+            if bad:
+                out.append(f"{who}: balloon_sides names no such column: "
+                           f"{', '.join(map(str, bad))} (want left, right)")
+            seen = set()
+            for side in ("left", "right"):
+                for pid in sides.get(side) or []:
+                    if str(pid) not in ids:
+                        out.append(f"{who}: balloon_sides.{side} names no "
+                                   f"such part: {pid}")
+                    elif str(pid) in seen:
+                        out.append(f"{who}: balloon_sides puts part {pid} on "
+                                   "both columns")
+                    seen.add(str(pid))
+        else:
+            out.append(f"{who}: balloon_sides {sides!r} (want "
+                       + ", ".join(draw.BALLOON_SIDE_MODES)
+                       + ", or an object naming the parts per column)")
     ed = asm.get("extent_dims")
     if ed is not None and not isinstance(ed, (str, dict)):
         out.append(f"{who}: extent_dims {ed!r} (want front, section, none "

@@ -373,6 +373,22 @@ co-author line to git commits.
     missing balloon fails the sheet while a table row has somewhere else
     to go. If two columns still cannot hold them, the sheet says so with
     the counts.
+    AND TWO COLUMNS WHEN THEY READ BETTER (issue #44): the split used to
+    wait for an overflow, so a fan ONE column could hold took one — and on
+    a long slender article drawn across the sheet (the float at 1:2 on A2
+    landscape) that column, on the right, gave a part at the LEFT end a
+    leader the whole length of the view, through four of its neighbours'
+    leaders and over every other part's ink, while the left of the sheet
+    stood empty. Both arrangements are drawn now and the sheet keeps the
+    one that READS better: the balloons it could not place at all, then
+    the placements it had to fault, then the leaders that cross each
+    other, and only then the total leader LENGTH (draw.fan_quality,
+    balloon_sides' `always`). Length comes last on purpose — a shorter fan
+    that crosses is worse than a long one that does not — and a tie keeps
+    the single column, so a fan that was already short is the fan it
+    always was, byte for byte. `"balloon_sides": "one"` or `"both"`, or
+    {"left": ["07"], "right": ["12"]}, says it outright: a PINNED balloon
+    keeps its column whatever it costs, as `balloon_in` keeps its view.
     A ROW THE FAN CANNOT USE (issue #30): the cutting plane's sight
     arrows stand at the ends of the view, BETWEEN it and the column, so
     every leader from a row at their height crosses one whichever balloon
