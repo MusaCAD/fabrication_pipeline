@@ -6433,7 +6433,11 @@ def parts_table_plan(m, analysis, max_rows, group_by="none",
     return rows, report
 
 
-def cell_value(part, key) -> str:
+# which ROW a SIZE or REMARKS value is being read for (issue #48)
+CELL_ROWS = ("sheet", "assembly")
+
+
+def cell_value(part, key, row="sheet") -> str:
     """A parts-table cell the manifest may fill (issue #39).
 
     SIZE and REMARKS always printed "-", and for a part with no sheet of
@@ -6441,14 +6445,28 @@ def cell_value(part, key) -> str:
     a stock item cut to length, a bought-out fastener with a grade and a
     finish. The size then had to be squeezed into DESCRIPTION and the
     rest moved into the general notes, away from the row it belongs to.
-    Unstated, the cell is the dash it always was."""
-    v = str(part.get(key) or "").strip()
+    Unstated, the cell is the dash it always was.
+
+    ONE KEY SERVED TWO ROWS (issue #48): a part is listed twice — on its
+    own sheet and on the assembly's table — and a remark often belongs
+    to only one of them. "STACK BUILT FROM KIT PER TRIM RECORD (NOTE 2)"
+    is true on the assembly, where note 2 is the trim note, and says
+    something else on the part's own sheet, where note 2 is a different
+    note. So the value may be stated per row —
+    `{"sheet": "...", "assembly": "..."}` — and a plain string still
+    means both, which is every manifest written before this. A row the
+    long form does not name is the dash: saying it of the assembly says
+    nothing about the part's own sheet."""
+    v = part.get(key)
+    if isinstance(v, dict):
+        v = v.get(row)
+    v = str(v or "").strip()
     return v or "-"
 
 
-def common_cell(parts, key) -> str:
+def common_cell(parts, key, row="sheet") -> str:
     """The value every one of `parts` states for `key`, or "-"."""
-    vals = {cell_value(p, key) for p in parts}
+    vals = {cell_value(p, key, row) for p in parts}
     return vals.pop() if len(vals) == 1 else "-"
 
 
@@ -6499,25 +6517,31 @@ def parts_row_cells(row, analysis, m):
         # state (issue #39): a size or a remark true of one of them would
         # read as true of the lot. The item count is the group's own fact
         # and is kept whatever the parts say.
-        common = common_cell(row["parts"], "remarks")
+        common = common_cell(row["parts"], "remarks", "assembly")
         return {"pno": ", ".join(nums),
                 "description": first["description"], "qty": str(row["qty"]),
                 "drg_no": first["drg_no"], "material": first["material"],
-                "size": common_cell(row["parts"], "size"), "weight": "-",
+                "size": common_cell(row["parts"], "size", "assembly"),
+                "weight": "-",
                 "remarks": (f"{common}, {len(nums)} ITEMS" if common != "-"
                             else f"{len(nums)} ITEMS")}
     part = row["part"]
     wkg = part_weight_kg(analysis, part)
     qty = row.get("qty")
+    mine = cell_value(part, "remarks", "assembly")
     return {"pno": disp_no(part["part_id"]),
             "description": part["description"],
             "qty": str(part["qty"] if qty is None else qty),
             "drg_no": part["drg_no"], "material": part["material"],
-            "size": cell_value(part, "size"),
+            # this is the ASSEMBLY's table: a value stated per row is read
+            # for that row, and the part's own sheet reads its own (#48)
+            "size": cell_value(part, "size", "assembly"),
             "weight": weight_label(wkg),
-            "remarks": (cell_value(part, "remarks")
+            # ... and a part that states remarks for its own sheet alone
+            # states none here, so the NOT SHOWN row still gets its own
+            "remarks": (mine
                         if str(part["part_id"]) not in not_shown_ids(m)
-                        or part.get("remarks")
+                        or mine != "-"
                         # no balloon points at this row, so the row has to
                         # say so and send the reader to the note (#45)
                         else NOT_SHOWN_REMARK)}
@@ -6894,7 +6918,8 @@ def sheet_quality(ctx, layout):
         table_band=getattr(ctx, "_table_band", None),
         boxes=[b for b in (getattr(ctx, "_pictorial_box", None),) if b],
         blocks=getattr(ctx, "blocks", ()),
-        furniture=getattr(ctx, "furniture", ()))
+        furniture=getattr(ctx, "furniture", ()),
+        cells=getattr(ctx, "_table_cells", ()))
     return (len(layout_check.faults(found)), leader_quality(layout))
 
 
@@ -7129,6 +7154,8 @@ def _compose_part_sheet(m, part, proj, dx=0.0, reserve=None,
     rows_h = mw.PARTS_ROW_H * ctx.t
     ax0, ay0, ax1, _ = ctx.draw_area
     ctx._table_band = table_band(ctx, rows_h)
+    ctx._table_cells = mw.parts_cell_rects(
+        ctx, round(rows_h / (mw.PARTS_ROW_H * ctx.t)))
     layout.claim(ctx._table_band, "parts-rows", "reserved")
     zones = [view_zone(ctx, part, v, j,
                        offs[v if v in offs else "section"])
@@ -7202,9 +7229,13 @@ def _compose_part_sheet(m, part, proj, dx=0.0, reserve=None,
     ctx.entities += mw.parts_row_records(ctx, 0, {
         "pno": disp_no(part["part_id"]), "description": part["description"],
         "qty": str(part["qty"]), "drg_no": part["drg_no"],
-        "material": part["material"], "size": cell_value(part, "size"),
+        "material": part["material"],
+        # the part's OWN sheet row: a value stated per row reads its own
+        # words here, not the assembly table's (issue #48)
+        "size": cell_value(part, "size", "sheet"),
         "weight": weight_label(wkg),
-        "remarks": cell_value(part, "remarks")}, overflow=layout.unresolved)
+        "remarks": cell_value(part, "remarks", "sheet")},
+        overflow=layout.unresolved)
     ctx.entities += mw.date_records(ctx, today())
 
     emit_prims(ctx, front["visible"], offs["front"])
@@ -7520,6 +7551,8 @@ def continuation_sheet(m, asm, rows, analysis, sheet_of, details=(),
     ctx.entities += mw.date_records(ctx, today())
     rows_h = mw.PARTS_ROW_H * ctx.t * len(rows)
     ctx._table_band = table_band(ctx, rows_h)
+    ctx._table_cells = mw.parts_cell_rects(
+        ctx, round(rows_h / (mw.PARTS_ROW_H * ctx.t)))
     layout.claim(ctx._table_band, "parts-rows", "reserved")
 
     ball = balloons or {}
@@ -7717,6 +7750,8 @@ def build_assembly_sheet(m, proj):
     # (issue #9), since nothing had claimed them yet
     ax0, ay0, ax1, _ = ctx.draw_area
     ctx._table_band = table_band(ctx, rows_h)
+    ctx._table_cells = mw.parts_cell_rects(
+        ctx, round(rows_h / (mw.PARTS_ROW_H * ctx.t)))
     layout.claim(ctx._table_band, "parts-rows", "reserved")
     if asm.get("pictorial", True):
         box_recs, stamp_rect = pictorial_box(
@@ -8087,7 +8122,8 @@ def sheet_layout_check(ctx, path: Path, waivers=None):
         table_band=getattr(ctx, "_table_band", None),
         boxes=[box] if box else (),
         blocks=getattr(ctx, "blocks", ()),
-        furniture=getattr(ctx, "furniture", ()))
+        furniture=getattr(ctx, "furniture", ()),
+        cells=getattr(ctx, "_table_cells", ()))
     live, waived_ = verify.waived(layout_check.faults(found), waivers)
     return live, waived_, layout_check.warnings(found)
 

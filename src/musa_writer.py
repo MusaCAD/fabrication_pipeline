@@ -783,18 +783,56 @@ PARTS_CELL_SPACING = 0.72
 PARTS_TEXT_FLOOR = 0.85     # never shrink title-block text below this ratio
 
 
-def _wrap_cell(v: str, lines: int) -> list[str]:
+def _cell_words(v: str) -> list[str]:
+    """Every place a cell value may be broken, finest first (issue #48).
+
+    `_wrap_cell` breaks a comma-delimited value on its COMMAS only, which
+    is right for a material spec and wrong for a remark: "1 KIT: 8 DISCS,
+    18 mm, ABOUT 174 g. STACK BUILT FROM KIT PER TRIM RECORD (NOTE 2)"
+    came out as two lines, the second of them 58 characters, and no
+    comma left to break it at — so the cell could not be made to fit
+    however many lines it was given. The comma parts are split on their
+    SPACES too here, with each part's comma kept on the word it followed:
+    a break is a space turned into a line end and nothing else, so the
+    cell still says exactly what it said."""
+    out = []
+    parts = [p.strip() for p in v.split(",")]
+    for i, part in enumerate(parts):
+        words = [w for w in part.split(" ") if w]
+        if not words:
+            continue
+        if i < len(parts) - 1:
+            words[-1] += ","
+        out.extend(words)
+    return out
+
+
+def _wrap_cell(v: str, lines: int, fine: bool = False) -> list[str]:
     """Split v into at most `lines` lines, balancing length. Breaks on commas
-    first (material specs are comma-delimited), then on spaces."""
+    first (material specs are comma-delimited), then on spaces.
+
+    `fine` breaks a comma-delimited value on its spaces as well — the
+    last resort for a cell no comma can wrap (issue #48). It is tried
+    only after the plain wrap has failed to fit, so every cell that fit
+    before is wrapped exactly as it was."""
     if lines <= 1:
         return [v]
+    if fine and "," in v:
+        parts, sep = _cell_words(v), " "
+        if len(parts) < 2:
+            return [v]
+        return _balance(parts, sep, lines, add_comma=False) or [v]
     parts = [p.strip() for p in v.split(",")] if "," in v else v.split(" ")
     if len(parts) < 2:
         return [v]
     sep = ", " if "," in v else " "
+    return _balance(parts, sep, lines, add_comma="," in v) or [v]
+
+
+def _balance(parts, sep, lines, add_comma):
+    """The most balanced way to cut `parts` into `lines` runs: the one whose
+    longest line is shortest, a block rather than a ragged edge."""
     best, best_cost = None, None
-    # every way of cutting the token list into `lines` runs; pick the one whose
-    # longest line is shortest (a balanced block, not a ragged one)
     import itertools
     for cuts in itertools.combinations(range(1, len(parts)), lines - 1):
         bounds = (0,) + cuts + (len(parts),)
@@ -803,14 +841,14 @@ def _wrap_cell(v: str, lines: int) -> list[str]:
         # dropping the one at each break printed "AA5052-H32 2.0 THK" for a
         # material stated as "AA5052-H32, 2.0 THK", which the value check
         # rightly read as the sheet contradicting the manifest.
-        if "," in v:
+        if add_comma:
             runs = [r + "," for r in runs[:-1]] + runs[-1:]
         if any(not r for r in runs):
             continue
         cost = max(len(r) for r in runs)
         if best_cost is None or cost < best_cost:
             best, best_cost = runs, cost
-    return best or [v]
+    return best
 
 
 def fit_cell_text(v: str, col_w: float, row_h: float) -> tuple[list[str], float]:
@@ -820,11 +858,28 @@ def fit_cell_text(v: str, col_w: float, row_h: float) -> tuple[list[str], float]
     value is wrapped before it is shrunk, and shrunk only to PARTS_TEXT_FLOOR.
     Returns (lines, height). A height below the floor means it does NOT fit and
     the caller must fail the sheet rather than ship text over the column rule.
+
+    WRAP, OR REFUSE (issue #48). A comma-delimited value breaks on its
+    commas, which left a 58-character run of one REMARKS value unbreakable
+    and the cell 2.6 times its own column wide. So when that wrap will not
+    fit, the value is wrapped on its SPACES as well and the finer wrap is
+    taken if THAT fits. It is a second attempt, never a first: a cell that
+    fit before is wrapped exactly as it was, down to the byte.
     """
     avail = max(col_w - 2.0 * PARTS_CELL_PAD, 1.0)
+    floor = TB_TEXT_H * PARTS_TEXT_FLOOR
+    best = _fit_wrap(v, avail, row_h, False)
+    if best[1] < floor:
+        fine = _fit_wrap(v, avail, row_h, True)
+        if fine[1] >= floor:
+            return fine
+    return best
+
+
+def _fit_wrap(v, avail, row_h, fine) -> tuple[list[str], float]:
     best = ([v], 0.0)
     for nl in (1, 2, 3):
-        lines = _wrap_cell(v, nl)
+        lines = _wrap_cell(v, nl, fine)
         if len(lines) != nl and nl > 1:
             continue
         # glyph_w is linear in h, so invert it directly
@@ -838,6 +893,28 @@ def fit_cell_text(v: str, col_w: float, row_h: float) -> tuple[list[str], float]
         if h >= TB_TEXT_H - 1e-9:
             return lines, TB_TEXT_H
     return best
+
+
+def parts_cell_rects(ctx: SheetContext, nrows: int) -> list[tuple]:
+    """Every parts-table cell's TEXT BOX as (column key, rect) in sheet
+    units — the column inset by its own padding, which is the width
+    fit_cell_text sized the text to.
+
+    What the layout check measures the printed cell text against
+    (issue #48): the overflow the writer knows about is reported only by
+    the engine, and nothing downstream read that — so a REMARKS value
+    2.6 times its own column wide went out over the WEIGHT cell and past
+    the table's right-hand border with a clean layout report. Read off
+    the finished sheet instead, it is a fault like any other."""
+    out = []
+    for i in range(nrows):
+        y0 = PARTS_ROW_BASE_Y + i * PARTS_ROW_H
+        y1 = y0 + PARTS_ROW_H
+        for key, xl, xr in PARTS_COLS:
+            out.append((key, (ctx.tx(ctx.fx(xl + PARTS_CELL_PAD)), ctx.ty(y0),
+                              ctx.tx(ctx.fx(xr - PARTS_CELL_PAD)),
+                              ctx.ty(y1))))
+    return out
 
 
 def parts_row_records(ctx: SheetContext, row_idx: int,

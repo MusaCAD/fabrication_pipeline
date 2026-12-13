@@ -108,6 +108,10 @@ INK_TOL = 0.15          # ink may touch text by this much (pen width)
 ANGLE_SIN = 0.026       # sin(1.5 deg): "running along", not crossing
 ARROW_MM = 2.5          # a leader's arrowhead, when the sheet states no
 ARROW_HALF = 0.18       # dimstyle; half-width as a fraction of its length
+# the slack a parts-table cell's measurement gets: the rect given here is
+# already the box the writer sized the text to, and both sides estimate
+# the same stroke font, so only a real overflow is a finding
+CELL_SLOP_MM = 0.15
 CROWD_MM = 0.8          # two annotations closer than this read as one
 # ... and so do two closer than this FRACTION of their height, whatever
 # the sheet's text size: the lines of one callout's own stack stand 0.8
@@ -489,7 +493,8 @@ SYMBOL_KINDS = ("POLYLINE", "CIRCLE", "ARC", "HATCH")
 
 
 def check_sheet(musa_text: str, draw_area, unit_mm=1.0, table_band=None,
-                where="", boxes=(), blocks=(), furniture=()) -> list[dict]:
+                where="", boxes=(), blocks=(), furniture=(),
+                cells=()) -> list[dict]:
     """Every layout fault this sheet carries.
 
     `draw_area` is the sheet's own drawing area and `unit_mm` how many
@@ -511,7 +516,15 @@ def check_sheet(musa_text: str, draw_area, unit_mm=1.0, table_band=None,
     grid and cells. Everything else inside the table band or on a block
     is the drawing's, and a view there is a fault (issue #47) — before
     this the band was furniture whole, so a section drawn down through
-    the vendor's parts list read as the list's own rules."""
+    the vendor's parts list read as the list's own rules.
+
+    `cells` is the parts table's own cells as (column, rect)
+    (musa_writer.parts_cell_rects): a cell whose text is wider than its
+    column is read back here (issue #48). The writer already knew — it
+    reports the overflow and prints the text at the floor anyway — but
+    only /draw's own exit message carried that, so a REMARKS value 2.6
+    times its column wide went out over the WEIGHT cell and past the
+    table's right-hand border with a clean layout report."""
     recs = parse(musa_text)
     u = lambda mm: mm / unit_mm if unit_mm else mm        # noqa: E731
 
@@ -616,6 +629,29 @@ def check_sheet(musa_text: str, draw_area, unit_mm=1.0, table_band=None,
                 f"the drawing is drawn into {name}: ink at "
                 f"{worst[0][0] * unit_mm:.0f}, {worst[0][1] * unit_mm:.0f} mm "
                 f"reaches {deepest * unit_mm:.1f} printed mm into it")
+
+    # 0b. a parts-table cell printed wider than its own column (#48)
+    for r in recs:
+        if r.kind != "MTEXT":
+            continue
+        ink = text_ink(r)
+        if ink is None:
+            continue
+        mid = ((ink[0] + ink[2]) / 2.0, (ink[1] + ink[3]) / 2.0)
+        for key, cell in cells:
+            if not (cell[0] <= mid[0] <= cell[2]
+                    and cell[1] <= mid[1] <= cell[3]):
+                continue
+            room = cell[2] - cell[0]
+            over = (ink[2] - ink[0]) - room
+            if over > u(CELL_SLOP_MM):
+                add("parts-cell-overflows-column",
+                    f"the {key.upper()} cell prints "
+                    f"{(ink[2] - ink[0]) * unit_mm:.1f} mm of text in a "
+                    f"{room * unit_mm:.1f} mm column — "
+                    f"{over * unit_mm:.1f} mm of it is over the cells "
+                    f"beside it: {unescape(r.content).strip()[:60]!r}")
+            break
 
     def who(lab, tip) -> str:
         """This leader, by name. A balloon carries its own number

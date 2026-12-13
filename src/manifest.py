@@ -394,6 +394,39 @@ def suppress_problems(part: dict, who: str) -> list[str]:
     return out
 
 
+def cell_problems(part: dict, who: str) -> list[str]:
+    """SIZE and REMARKS stated per ROW (issue #48).
+
+    A part is listed twice — on its own sheet and on the assembly's parts
+    table — and one key served both, so a remark that belongs to one of
+    them was printed on the other too: "STACK BUILT FROM KIT PER TRIM
+    RECORD (NOTE 2)" is true on the assembly, where note 2 is the trim
+    note, and names a different note on the part's own sheet. The long
+    form is {"sheet": "...", "assembly": "..."}; a plain string still
+    means both. A row the long form does not name prints the dash, so an
+    empty map says nothing anywhere and is a mistake, not a choice."""
+    import draw
+    out = []
+    for key in ("size", "remarks"):
+        v = part.get(key)
+        if v is None or isinstance(v, str):
+            continue
+        if not isinstance(v, dict):
+            out.append(f"{who}: {key} must be text, or a map of row -> text "
+                       f'({{"sheet": "...", "assembly": "..."}}); got '
+                       f"{type(v).__name__}")
+            continue
+        bad = [k for k in v if k not in draw.CELL_ROWS]
+        if bad:
+            out.append(f"{who}: {key} names row(s) "
+                       f"{', '.join(repr(b) for b in sorted(bad))} "
+                       f"(want {' or '.join(draw.CELL_ROWS)})")
+        if not any(str(v.get(k) or "").strip() for k in draw.CELL_ROWS):
+            out.append(f"{who}: {key} states nothing for either row — drop "
+                       f"the key, or say which row the words are for")
+    return out
+
+
 def reference_problems(part: dict, who: str) -> list[str]:
     """Reference (auxiliary) dimensions (issue #37): `"ref": true` on a
     location dim, and `extents_ref` naming which overall dimensions of a
@@ -946,6 +979,7 @@ def lock(draft_path: Path) -> None:
         problems += detail_problems(part)
         problems += suppress_problems(part, str(part.get("file")))
         problems += reference_problems(part, str(part.get("file")))
+        problems += cell_problems(part, str(part.get("file")))
         problems += gdt_problems(part, str(part.get("file")))
         problems += thread_problems(part, str(part.get("file")),
                                     bboxes.get(part.get("file")))

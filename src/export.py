@@ -66,6 +66,18 @@ def main() -> None:
     # the value check (issue #14): /draw compared every value the manifest
     # states with what the sheet prints. A difference nobody waived stops
     # the export — a dropped tolerance reaches the vendor otherwise.
+    # what the ENGINE could not place (issue #48). /draw prints this and
+    # exits on it — but it has already written the sheets and sheets.json
+    # by then, so an /export run afterwards plotted and delivered them: a
+    # REMARKS cell 2.6 times its own column wide went to a vendor with
+    # /draw's own message scrolled off the top of a forty-sheet log.
+    held = [f"{s['drg_no']}: {u}" for s in meta["sheets"]
+            for u in ((s.get("layout") or {}).get("unresolved") or [])]
+    if held:
+        die("these sheets were drawn with something the engine could not "
+            "place:\n  " + "\n  ".join(held)
+            + "\n  fix it and re-run /draw — there is no waiver for an "
+              "annotation the sheet does not carry")
     bad = []
     for sheet in meta["sheets"]:
         for t in sheet.get("template_problems") or []:

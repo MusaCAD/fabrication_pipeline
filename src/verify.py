@@ -37,6 +37,20 @@ import re
 
 TEXT_RECORDS = ("MTEXT", "TEXT", "LEADER")
 
+
+def row_cell(part, key, row):
+    """A SIZE or REMARKS value as the given ROW prints it (issue #48).
+
+    The same rule as draw.cell_value, which is what writes the cell: the
+    value may be stated per row — {"sheet": ..., "assembly": ...} — and a
+    plain string means both. Here it decides which WORDS this sheet is
+    claimed to carry: claiming the assembly's remark on the part's own
+    sheet reports a sheet that is right as missing it."""
+    v = part.get(key)
+    if isinstance(v, dict):
+        v = v.get(row)
+    return v
+
 # What the pipeline itself writes that is not a manifest value: view
 # captions, the date, sheet numbering, single letters (datum boxes, section
 # and detail letters, variant marks), bare numbers (dimension values,
@@ -133,7 +147,7 @@ def stated_values(m: dict, part: dict) -> list[dict]:
     # (issue #39) — a size with a tolerance in it would otherwise read as
     # a value the sheet carries and the manifest does not
     for key in ("size", "remarks"):
-        add("parts table", part.get(key), key)
+        add("parts table", row_cell(part, key, "sheet"), key)
     add("title block", part.get("qty"), "qty")
     if part.get("scale"):
         add("title block", f"SCALE : {part['scale']}", "scale")
