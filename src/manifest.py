@@ -427,11 +427,89 @@ def cell_problems(part: dict, who: str) -> list[str]:
     return out
 
 
+def _tol_problems(sp, who: str, what: str) -> list[str]:
+    """A tolerance on a dimension (issue #41): `"tol": "+0.03/0"` or
+    `"tol_sym": 0.05`, printed after the measurement.
+
+    It is a REQUIREMENT, so it cannot be put on a value nobody has to
+    hold (a reference dimension, in brackets) nor on one a position
+    tolerance already controls (a basic dimension, in a box); and a
+    dimension carries one tolerance, not two."""
+    out = []
+    for key in ("tol", "tol_sym"):
+        val = sp.get(key)
+        if val is None:
+            continue
+        if not isinstance(val, (str, int, float)) or isinstance(val, bool) \
+                or str(val).strip() == "":
+            out.append(f"{who}: {what} {key} must be a tolerance to print "
+                       f"after the value, not {val!r}")
+    if sp.get("tol") is not None and sp.get("tol_sym") is not None:
+        out.append(f"{who}: {what} states both tol and tol_sym — one "
+                   "dimension carries one tolerance")
+    if (sp.get("tol") is not None or sp.get("tol_sym") is not None):
+        if sp.get("ref"):
+            out.append(f"{who}: {what} is a REFERENCE dimension and "
+                       "carries a tolerance — a bracketed value is held "
+                       "by nothing (ISO 129-1)")
+        if sp.get("basic"):
+            out.append(f"{who}: {what} is a BASIC dimension and carries a "
+                       "tolerance — a boxed value is controlled by its "
+                       "position tolerance, not by a deviation")
+    return out
+
+
+def _extent_tol_problems(src: dict, who: str) -> list[str]:
+    """`extents_tol` / `extents_tol_sym` on a part, by axis or by view
+    (issue #41) — the same shapes `extents_ref` takes."""
+    # draw.py is imported here, not at the top: it imports this module
+    from draw import extents_ref
+    out = []
+    for key in ("extents_tol", "extents_tol_sym"):
+        spec = src.get(key)
+        if spec is None:
+            continue
+        if not isinstance(spec, dict):
+            out.append(f"{who}: {key} must map \"w\" / \"h\" (or a view) "
+                       "to a tolerance")
+            continue
+        per_axis = set(spec) <= {"w", "h"}
+        pairs = [("front", spec)] if per_axis else list(spec.items())
+        for view, axes in pairs:
+            if view not in VIEW_NAMES:
+                out.append(f"{who}: {key} names view {view!r} (want one "
+                           f"of {', '.join(sorted(VIEW_NAMES))})")
+                continue
+            if not isinstance(axes, dict):
+                out.append(f"{who}: {key}[{view!r}] must map \"w\" / "
+                           "\"h\" to a tolerance")
+                continue
+            for ax, val in axes.items():
+                if ax not in ("w", "h"):
+                    out.append(f"{who}: {key}[{view!r}] has {ax!r} (want "
+                               "\"w\" or \"h\")")
+                    continue
+                if not isinstance(val, (str, int, float)) \
+                        or isinstance(val, bool) or str(val).strip() == "":
+                    out.append(f"{who}: {key}[{view!r}][{ax!r}] must be a "
+                               "tolerance to print after the value, not "
+                               f"{val!r}")
+                if ax in extents_ref(src.get("extents_ref"), view):
+                    out.append(f"{who}: the {view} view's {ax} extent is a "
+                               "REFERENCE dimension and carries a "
+                               "tolerance — a bracketed value is held by "
+                               "nothing (ISO 129-1)")
+    return out
+
+
 def reference_problems(part: dict, who: str) -> list[str]:
     """Reference (auxiliary) dimensions (issue #37): `"ref": true` on a
     location dim, and `extents_ref` naming which overall dimensions of a
     view are given for information. A reference value prints in
-    brackets and carries no tolerance, so the sheet has to mean it."""
+    brackets and carries no tolerance, so the sheet has to mean it.
+
+    And the other way round (issue #41): a tolerance is a requirement,
+    so it cannot sit on a reference value or on a basic one."""
     out = []
     for sp in part.get("location_dims") or []:
         if "ref" in sp and not isinstance(sp["ref"], bool):
@@ -441,6 +519,8 @@ def reference_problems(part: dict, who: str) -> list[str]:
             out.append(f"{who}: a location dim is BASIC or REFERENCE, not "
                        "both — a boxed value is controlled by a position "
                        "tolerance, a bracketed one is held by nothing")
+        out += _tol_problems(sp, who, "location dim")
+    out += _extent_tol_problems(part, who)
     spec = part.get("extents_ref")
     if spec is None:
         return out

@@ -13,8 +13,9 @@ The manifest is machine-readable and so is the sheet, so this is a
 comparison, not a reading:
 
   stated   - callout and note text, GD&T tolerances and datum letters,
-             thread designations, the variants table, the title block, and
-             the VALUE each location dimension must measure;
+             thread designations, the variants table, the title block,
+             the VALUE each location dimension must measure and the
+             TOLERANCE it carries with it (issue #41);
   printed  - every MTEXT / TEXT / LEADER content in the .musa, plus every
              DIM label as MusaCAD itself composes it (musa_plot
              --dump-dims, so DIMLFAC, precision and zero suppression are
@@ -74,6 +75,16 @@ FURNITURE = tuple(re.compile(p) for p in (
     r"^%%c[\d.]+$",                         # a bare diameter dim value
     r"^[\d.]+ (kg|g)$",                      # the weight, computed here
 ))
+
+
+def _dim_tol_text(sp) -> str:
+    """The tolerance a location dim states, as the sheet prints it.
+
+    draw.dim_tol_text is the one that renders it; this module is read by
+    draw, so it asks for it when it is needed rather than importing it
+    at the top and making the two circular."""
+    import draw
+    return draw.dim_tol_text(sp)
 
 
 def unescape(s: str) -> str:
@@ -164,6 +175,17 @@ def stated_values(m: dict, part: dict) -> list[dict]:
         # brackets (issue #37): it must still measure what the manifest
         # says, and it must not read as a requirement
         kind = "reference dim" if sp.get("ref") else "location dim"
+        tol = "" if sp.get("ref") else _dim_tol_text(sp)
+        if tol:
+            # a toleranced dimension is read as a WHOLE (issue #41): the
+            # value alone, printed without its deviation, is a different
+            # requirement — the one the vendor would hold if the
+            # tolerance had been dropped on the way to the sheet
+            out.append({"kind": "toleranced dim",
+                        "text": f"{fmt_value(val)} {tol}",
+                        "value": fmt_value(val), "tol": tol,
+                        "where": sp.get("view", "front")})
+            continue
         add(kind, fmt_value(val), sp.get("view", "front"))
     return out
 
@@ -213,6 +235,18 @@ def stated_assembly_values(m: dict, asm: dict, rows=None) -> list[dict]:
 
 def _value_tokens(s: str) -> list[str]:
     return re.findall(r"-?\d+(?:\.\d+)?", s)
+
+
+def _lead_value(label: str):
+    """The MEASUREMENT a dim label begins with, or None.
+
+    A label is prefix + measurement + suffix, and the suffix of a
+    toleranced dimension carries numbers of its own ("3.6 +0.2/0"), so
+    the value is read off the first word and not from the whole string
+    (issue #41)."""
+    words = str(label).split()
+    toks = _value_tokens(words[0]) if words else []
+    return float(toks[0]) if toks else None
 
 
 def _closest(text: str, printed: list[str]):
@@ -265,6 +299,39 @@ def check_sheet(m: dict, part: dict, musa_text: str, dims=(), bbox=None,
 
     for claim in claims:
         text = claim["text"]
+        if claim["kind"] == "toleranced dim":
+            # MusaCAD composes the label as measurement + suffix, so the
+            # value and its deviation are read TOGETHER: a label that
+            # measures the value and prints no tolerance is the dimension
+            # the manifest did not state — the one the vendor would hold
+            # if the tolerance had been dropped on the way to the sheet
+            # (issue #41). The value is matched as a number, as every
+            # other dim claim is, so nothing here depends on how many
+            # decimals the style prints.
+            where = f" ({claim['where']} view)" if claim["where"] else ""
+            want = float(claim["value"])
+            same = [lab for lab in labels
+                    if _lead_value(lab) is not None
+                    and abs(_lead_value(lab) - want) < 0.005]
+            if any(norm(claim["tol"]) in norm(lab) for lab in same):
+                continue
+            if same:
+                findings.append({
+                    "kind": "changed",
+                    "what": f"toleranced dim {text}{where} is printed "
+                            f"without its tolerance {claim['tol']} — it "
+                            "reads as a size nobody has to hold to",
+                    "found": norm(same[0])})
+            else:
+                # the WHOLE claim is what the label would look like, so a
+                # dimension that carries the right deviation and the
+                # wrong measurement is that dimension CHANGED, not one
+                # the sheet never drew
+                near, _ = _closest(text, labels)
+                findings.append({"kind": "changed" if near else "missing",
+                                 "what": f"toleranced dim {text}{where}",
+                                 "found": near or ""})
+            continue
         if claim["kind"] in ("location dim", "reference dim"):
             ref = claim["kind"] == "reference dim"
             have, mine = (ref_values, ref_labels) if ref \

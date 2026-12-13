@@ -377,10 +377,14 @@ def dim_posts(musa_text: str) -> dict:
     """DIMPOST per DIMSTYLE index, as the sheet states it: the text a
     measurement is composed into, "(<>)" for an auxiliary (REFERENCE)
     dimension (issue #37). Read separately from dim_styles so a finding
-    can call a dimension what the reader sees it as."""
+    can call a dimension what the reader sees it as.
+
+    Split on the SPACE and not on whitespace: a post carries its own
+    spaces as \x1f (a tolerance is "<>\x1f+0.2/0", issue #41), which the
+    strict parser reads as one token and str.split() does not."""
     out = {}
     for line in musa_text.splitlines():
-        tok = line.split()
+        tok = line.split(" ")
         if len(tok) == 15 and tok[0] == "DIMUNITS":
             try:
                 idx = int(tok[1])

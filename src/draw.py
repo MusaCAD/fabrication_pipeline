@@ -1888,6 +1888,68 @@ def sheet_dimstyles(ctx):
 REF_POST = "(<>)"
 
 
+def tol_text(val, symmetric=False) -> str:
+    """A tolerance as it is printed after the measurement (issue #41).
+
+    `"tol": "+0.2/0"` is written as it stands — deviations, upper over
+    lower, on the one line MusaCAD's dimension text gives us — and
+    `"tol_sym": 0.05` is written "%%p0.05", the symmetrical form of
+    ISO 14405-1. A value that already carries the sign is left alone, so
+    a manifest may spell either out in full."""
+    if val is None or val == "":
+        return ""
+    txt = fmt_val(float(val)) if isinstance(val, (int, float)) \
+        else str(val).strip()
+    if not txt:
+        return ""
+    if symmetric and not txt.startswith("%%p"):
+        txt = f"%%p{txt}"
+    return txt
+
+
+def dim_tol_text(sp) -> str:
+    """The tolerance a location dim or an extent states, or ""."""
+    return tol_text(sp.get("tol")) or tol_text(sp.get("tol_sym"), True)
+
+
+def dim_tol_post(txt: str) -> str:
+    """The DIMPOST that prints `txt` after the measurement (issue #41).
+
+    The measurement itself still comes from the def points — MusaCAD
+    composes prefix + measurement + suffix and nothing replaces the
+    middle (core/dimension.cpp split_post) — so the tolerance can no
+    more be faked than the size it qualifies. A tolerance in a leader
+    note could be: that is where one had to go before, away from the
+    extension lines that show what is measured."""
+    return f"<> {txt}" if txt else ""
+
+
+def extents_tols(src, view) -> dict:
+    """{axis: tolerance text} for a view's overall dimensions (#41).
+
+      "extents_tol":     {"w": "+0.2/0"}             the front view
+      "extents_tol_sym": {"h": "0.05"}               written %%p0.05
+      "extents_tol":     {"section": {"w": "+0.2/0"}}  that view
+
+    A map of AXES means the front view, where the overall dimensions
+    normally stand; a map of anything else names the views, as
+    `extents_ref` does."""
+    out: dict = {}
+    for key, sym in (("extents_tol", False), ("extents_tol_sym", True)):
+        spec = src.get(key)
+        if not isinstance(spec, dict) or not spec:
+            continue
+        if set(spec) <= {"w", "h"}:
+            per = spec if view == "front" else {}
+        else:
+            per = spec.get(view) or {}
+        for ax, val in per.items():
+            txt = tol_text(val, sym)
+            if txt:
+                out[ax] = txt
+    return out
+
+
 def dim_style_index(ctx, ext_offset=EXT_OFFSET, ext_extension=EXT_EXTENSION,
                     lfac=1.0, post=""):
     """Index of a DIMSTYLE with this (ext_offset, ext_extension, lfac), in
@@ -2517,7 +2579,7 @@ def extents_ref(spec, view) -> tuple:
 
 def dim_extents(ctx, layout, job, off, *, width_side="top",
                 height_side="left", which=("w", "h"), floors=None, geom=(),
-                soft=(), ref=()):
+                soft=(), ref=(), tol=None):
     """Overall width/height linear dims, auto-nudged offsets. `which`
     restricts the set — a shared-axis section view must not repeat the
     front view's dim for the shared direction. `floors` maps
@@ -2530,6 +2592,7 @@ def dim_extents(ctx, layout, job, off, *, width_side="top",
     ox, oy = off
     x0, y0, x1, y1 = mn[0] + ox, mn[1] + oy, mx[0] + ox, mx[1] + oy
     floors = floors or {}
+    tols = {ax: t for ax, t in (tol or {}).items() if ax not in ref}
     h = ctx.mm(3.0)
     recs = []
     # coarse reference offsets first (existing sheets keep their spot), then
@@ -2552,15 +2615,21 @@ def dim_extents(ctx, layout, job, off, *, width_side="top",
         return cands
 
     def ref_style(axis):
-        """The dim's style and label when the manifest calls it a
-        reference dimension: the value in brackets, through DIMPOST."""
-        return ({"style": dim_style_index(ctx, post=REF_POST)}
-                if axis in ref else {})
+        """The dim's style when the manifest says something about it: a
+        reference value in brackets, or a tolerance after the
+        measurement — both through DIMPOST, so what stands between them
+        is the measured def-point distance and nothing else."""
+        post = REF_POST if axis in ref else dim_tol_post(tols.get(axis, ""))
+        return {"style": dim_style_index(ctx, post=post)} if post else {}
 
     if "w" in which:
         label = fmt_val(x1 - x0)
         if "w" in ref:
             label = f"({label})"
+        elif "w" in tols:
+            # the label is what the reader sees, so the tolerance is part
+            # of it here: it sizes the gap the dimension line leaves
+            label = f"{label} {tols['w']}"
         sign = 1 if width_side == "top" else -1
         ybase = y1 if width_side == "top" else y0
         a, b = (x0, ybase), (x1, ybase)
@@ -2580,6 +2649,8 @@ def dim_extents(ctx, layout, job, off, *, width_side="top",
         label = fmt_val(y1 - y0)
         if "h" in ref:
             label = f"({label})"
+        elif "h" in tols:
+            label = f"{label} {tols['h']}"
         sign = -1 if height_side == "left" else 1
         xbase = x0 if height_side == "left" else x1
         a, b = (xbase, y0), (xbase, y1)
@@ -2628,6 +2699,14 @@ def extent_dims_spec(asm: dict):
             "which": tuple(spec.get("which") or ("w", "h")),
             # which of them are REFERENCE values, in brackets (issue #37)
             "ref": tuple(spec.get("ref") or ()),
+            # and which carry a tolerance after the measurement (#41)
+            "tol": {ax: txt for ax, txt in
+                    ((ax, tol_text(v)) for ax, v in
+                     (spec.get("tol") or {}).items())
+                    if txt} | {ax: txt for ax, txt in
+                               ((ax, tol_text(v, True)) for ax, v in
+                                (spec.get("tol_sym") or {}).items())
+                               if txt},
             # the outer side of a section drawn below the front view is
             # its bottom: the inter-view gap is the front view's
             "width_side": spec.get("width_side")
@@ -4752,6 +4831,13 @@ def place_location_dims(ctx, layout, specs, view_jobs, offs, geom=(),
             # of it here: they size the gap it needs and name it in every
             # report it appears in
             label = f"({label})"
+        tol = "" if ref else dim_tol_text(sp)
+        if tol:
+            # and so is the tolerance (issue #41): the vendor holds the
+            # value and the deviation together, so they are dimensioned
+            # together — on the dimension line, between the extension
+            # lines that show what is measured
+            label = f"{label} {tol}"
         basic = bool(sp.get("basic"))
         # a value that will not fit between its own extension lines drops to
         # the next text size and oblique arrows (ISO 129-1)
@@ -4791,7 +4877,8 @@ def place_location_dims(ctx, layout, specs, view_jobs, offs, geom=(),
                       ext_clear_offset(ctx, geom, a, b, probe, orient))
         ext_ext = EXT_EXTENSION_CRAMPED if dim_kw else EXT_EXTENSION
         dim_kw["style"] = dim_style_index(ctx, ext_off, ext_ext, lfac,
-                                          REF_POST if ref else "")
+                                          REF_POST if ref
+                                          else dim_tol_post(tol))
         cands = []
         for d in LOCDIM_STANDOFFS:          # nearest legal placement wins
             off = base + sign * ctx.mm(d)
@@ -7882,7 +7969,8 @@ def _compose_part_sheet(m, part, proj, dx=0.0, reserve=None,
                                     floors=floors_for("front", w_side,
                                                       h_side), geom=geom,
                                     soft=cut_arrows,
-                                    ref=extents_ref(ref_spec, "front"))
+                                    ref=extents_ref(ref_spec, "front"),
+                                    tol=extents_tols(part, "front"))
     recs, rr = dim_circles(ctx, layout, front, offs["front"],
                            suppress=suppress.get("front", ()), geom=geom)
     ctx.entities += recs
@@ -7901,7 +7989,8 @@ def _compose_part_sheet(m, part, proj, dx=0.0, reserve=None,
                                     floors=floors_for("section", "bottom",
                                                       sec_h_side), geom=geom,
                                     soft=cut_arrows,
-                                    ref=extents_ref(ref_spec, "section"))
+                                    ref=extents_ref(ref_spec, "section"),
+                                    tol=extents_tols(part, "section"))
         recs, rr = dim_circles(ctx, layout, section, offs["section"],
                                suppress=suppress.get("section", ()), geom=geom)
         ctx.entities += recs
@@ -8438,7 +8527,8 @@ def build_assembly_sheet(m, proj, asm=None, tag="assembly"):
             ctx.entities += dim_extents(
                 ctx, layout, job, offs[spec["view"]],
                 which=spec["which"], width_side=spec["width_side"],
-                height_side=spec["height_side"], ref=spec["ref"])
+                height_side=spec["height_side"], ref=spec["ref"],
+                tol=spec.get("tol"))
     if section is not None:
         ctx.entities += _view_label(
             ctx, layout, section, offs["section"],

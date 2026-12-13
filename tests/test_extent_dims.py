@@ -62,7 +62,7 @@ class ExtentDimsSpecTest(unittest.TestCase):
         got = self.spec()
         self.assertEqual(got, {"view": "front", "which": ("w", "h"),
                                "width_side": "top", "height_side": "left",
-                               "ref": ()})
+                               "ref": (), "tol": {}})
 
     def test_the_section_takes_the_outer_side_by_default(self):
         """The section is drawn below the front view, so the gap above it
@@ -70,7 +70,7 @@ class ExtentDimsSpecTest(unittest.TestCase):
         self.assertEqual(self.spec(extent_dims="section"),
                          {"view": "section", "which": ("w", "h"),
                           "width_side": "bottom", "height_side": "left",
-                          "ref": ()})
+                          "ref": (), "tol": {}})
 
     def test_an_overall_dimension_may_be_a_reference_value(self):
         """issue #37: the sum of a chain, given for information."""
@@ -90,13 +90,13 @@ class ExtentDimsSpecTest(unittest.TestCase):
             self.spec(extent_dims={"view": "section", "which": ["w"],
                                    "width_side": "top"}),
             {"view": "section", "which": ("w",), "width_side": "top",
-             "height_side": "left", "ref": ()})
+             "height_side": "left", "ref": (), "tol": {}})
 
     def test_a_side_may_be_named_for_the_front_view_too(self):
         self.assertEqual(
             self.spec(extent_dims={"height_side": "right"}),
             {"view": "front", "which": ("w", "h"), "width_side": "top",
-             "height_side": "right", "ref": ()})
+             "height_side": "right", "ref": (), "tol": {}})
 
 
 class ExtentDimsLockTest(unittest.TestCase):
