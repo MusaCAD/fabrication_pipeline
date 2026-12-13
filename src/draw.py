@@ -5811,9 +5811,51 @@ def balloon_side_mode(asm):
         return "auto", {}
     if isinstance(want, str):
         return want, {}
-    pinned = {str(pid): side for side, pids in want.items()
+    # keyed by the DISPLAYED number, which is what the fan knows a
+    # balloon by (issue #50): the manifest writes a part id as the table
+    # writes it, "07", and the balloon itself reads "7", so a pin on any
+    # one-digit part number matched nothing and was dropped in silence.
+    # Both spellings pin the same part now, here and at the lock.
+    pinned = {disp_no(pid): side for side, pids in want.items()
               for pid in (pids or [])}
     return "both", pinned
+
+
+def stray_pin_faults(pinned, plan, elsewhere=(), sides=None):
+    """What to say about a `balloon_sides` pin the drawing could not keep
+    (issue #50).
+
+    A pin is a decision, like `balloon_in`, and used to be dropped without
+    a word: one naming a part no balloon on THIS sheet carries (a wrong
+    number, a `not_shown` part, or one ballooned on the continuation
+    sheet, which has a column of its own and is not this fan), and one
+    made when the fan came out as a single column, where there is no side
+    to pin to. `pinned` is keyed by the DISPLAYED number, as the fan knows
+    a balloon; `sides` is the fan's own side map, empty or None when it
+    took one column."""
+    if not pinned:
+        return []
+    out = []
+    # named in the order the parts list reads, so "7, 12" and not "12, 7"
+    order = sorted(pinned, key=lambda s: (0, int(s), "") if s.isdigit()
+                   else (1, 0, s))
+    served = {disp_no(pid) for pid, (view, _k) in plan.items()
+              if view not in elsewhere}
+    for shown in order:
+        if shown not in served:
+            out.append(
+                f"balloon_sides: nothing on this sheet balloons part "
+                f"{shown}, so pinning it to the {pinned[shown]} column "
+                "does nothing — check the number against the parts list, "
+                "and that the part is not `not_shown` or ballooned on a "
+                "continuation sheet")
+    if not sides:
+        out.append(
+            "balloon_sides: " + ", ".join(order)
+            + " are pinned to a column, and this fan came out as ONE "
+              "column, so there is no side to pin them to — drop the "
+              'pins, or ask for two columns with "balloon_sides": "both"')
+    return out
 
 
 def fan_quality(layout, base):
@@ -8404,6 +8446,14 @@ def build_assembly_sheet(m, proj, asm=None, tag="assembly"):
                 quality, recs, blocked, sides, full = attempt(plan,
                                                               two_sided)
         ctx.entities += recs
+        # A PIN THE DRAWING IGNORED (issue #50): one naming a part no
+        # balloon on this sheet carries, or one made when the fan came out
+        # as a single column, used to be dropped without a word — so did
+        # every pin on a one-digit part number, which is what the issue
+        # was filed for. A pin is a decision; if it cannot be kept the
+        # sheet says which one and why.
+        layout.faults += stray_pin_faults(pinned_sides, plan, elsewhere,
+                                          sides)
         if full:
             side_name, per = full
             layout.unresolved.append(

@@ -696,16 +696,21 @@ def assembly_sheet_problems(m: dict, asm=None, who=None) -> list[str]:
             if bad:
                 out.append(f"{who}: balloon_sides names no such column: "
                            f"{', '.join(map(str, bad))} (want left, right)")
+            # a P.NO. is written here as the parts list writes it, "07",
+            # and the balloon on the sheet reads "7": both spellings name
+            # that part, on this side and in the fan (issue #50)
+            by_shown = {draw.disp_no(i): i for i in ids}
             seen = set()
             for side in ("left", "right"):
                 for pid in sides.get(side) or []:
-                    if str(pid) not in ids:
+                    shown = draw.disp_no(pid)
+                    if shown not in by_shown:
                         out.append(f"{who}: balloon_sides.{side} names no "
                                    f"such part: {pid}")
-                    elif str(pid) in seen:
-                        out.append(f"{who}: balloon_sides puts part {pid} on "
-                                   "both columns")
-                    seen.add(str(pid))
+                    elif shown in seen:
+                        out.append(f"{who}: balloon_sides puts part "
+                                   f"{by_shown[shown]} on both columns")
+                    seen.add(shown)
         else:
             out.append(f"{who}: balloon_sides {sides!r} (want "
                        + ", ".join(draw.BALLOON_SIDE_MODES)
