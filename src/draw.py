@@ -1516,7 +1516,14 @@ def detail_marker(ctx, layout, spec, parent_job, parent_off, sheet=None):
         tie = rect is not None
     if rect is None:
         return recs                       # already recorded as unresolved
-    layout.labels.append((rect, label))
+    # WHERE THE LETTER REALLY IS (issue #53): the fan keeps off the
+    # pipeline's own labels (knee_spoilt), and what was recorded here was
+    # the CLAIM — the box the ladder reserved — not the letter's ink,
+    # which mtext draws two thirds of a millimetre lower. So the fan was
+    # tested against a box the letter is not in: it avoided rows the
+    # letter does not spoil and took rows it does.
+    layout.labels.append((mw.mtext_ink((rect[0], rect[1]), [label], h,
+                                       attach=3), label))
     if tie:
         # from the circle's edge to the side of the letter it faces
         lx = min(max(cx, rect[0]), rect[2])
