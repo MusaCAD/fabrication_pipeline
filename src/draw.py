@@ -7857,9 +7857,10 @@ def _compose_part_sheet(m, part, proj, dx=0.0, reserve=None,
     zones = [view_zone(ctx, part, v, j,
                        offs[v if v in offs else "section"])
              for v, j in view_jobs.items()]
+    ctx._stamp_stem = part["part_id"]
     if part.get("pictorial", True):
         box_recs, stamp_rect = pictorial_box(ctx, layout,
-                                             shaded_png(part["part_id"]),
+                                             shaded_png(ctx._stamp_stem),
                                              zones=zones,
                                              floor=ay0 + rows_h)
         ctx.entities += box_recs
@@ -8320,7 +8321,8 @@ def continuation_sheet(m, asm, rows, analysis, sheet_of, details=(),
             ctx, layout,
             [f"PARTS TABLE CONTINUED FROM SHEET {sheet_of[0] - 1}."], rows_h)
     layout.unresolved.extend(overflow)
-    ctx._stamp_rect = None
+    ctx._stamp_rect = None                # a continuation sheet has none
+    ctx._stamp_stem = ""
     return ctx, replaced, layout.report()
 
 
@@ -8476,9 +8478,17 @@ def build_assembly_sheet(m, proj, asm=None, tag="assembly"):
     ctx._table_cells = mw.parts_cell_rects(
         ctx, round(rows_h / (mw.PARTS_ROW_H * ctx.t)))
     layout.claim(ctx._table_band, "parts-rows", "reserved")
+    # EVERY SHEET OF A SET SHOWS ITS OWN ARTICLE (issue #52): the sheet
+    # records the stem it was drawn for, and sheets.json names THAT file,
+    # so what /export stamps is what the layout reserved room for.
+    ctx._stamp_stem = tag
     if asm.get("pictorial", True):
+        # pictorial is keyed by the sheet's own TAG, so a sub-assembly
+        # sheet is stamped with a render of the document IT draws and not
+        # with the whole product's. The general arrangement's tag is
+        # "assembly", so it is stamped with the file it always was.
         box_recs, stamp_rect = pictorial_box(
-            ctx, layout, shaded_png("assembly"), zones=zones,
+            ctx, layout, shaded_png(ctx._stamp_stem), zones=zones,
             floor=ay0 + rows_h)
         ctx.entities += box_recs
         ctx._stamp_rect = stamp_rect
@@ -9076,7 +9086,7 @@ def main() -> None:
                        "projection": part["section"].get("projection",
                                                          "below"),
                        "replaced_fields": replaced, "layout": lay,
-                       **stamp_entry(part["part_id"],
+                       **stamp_entry(ctx._stamp_stem,
                                      stamp_rects[part["drg_no"] + sfx]),
                        "logo": ctx.logo_stamp()})
         if lay["unresolved"]:
@@ -9122,7 +9132,7 @@ def main() -> None:
                      "replaced_fields": replaced, "layout": lay,
                      "assembly_report": meta,
                      "logo": ctx.logo_stamp()}
-            entry.update(stamp_entry("assembly", ctx._stamp_rect))
+            entry.update(stamp_entry(ctx._stamp_stem, ctx._stamp_rect))
             entry["tag"] = tag
             if len(built) > 1:
                 entry["sheet_of"] = [k, len(built)]

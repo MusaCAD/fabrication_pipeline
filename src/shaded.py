@@ -8,7 +8,10 @@ tools/bin/musa_plot --stamp in the same painter session).
 
 FreeCAD exports STL headlessly (fc_shaded.py); pyvista renders offscreen
 with a consistent iso camera and white background. Output:
-output/work/shaded/<part_id|assembly>.png
+output/work/shaded/<part_id>.png for a part sheet, and one per ASSEMBLY
+sheet of the set, named by its tag — shaded/assembly.png for the general
+arrangement, shaded/sub0.png ... for each `sub_assembly_sheets` entry
+(issue #52), each a render of the document that sheet draws.
 """
 
 from __future__ import annotations
@@ -18,6 +21,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import draw  # noqa: E402  (needs the path above)
 from common import MANIFESTS_DIR, SCRATCH_DIR, die, read_json, run_freecad
 
 FC_SHADED = Path(__file__).resolve().parent / "fc_shaded.py"
@@ -70,15 +74,30 @@ def render_png(stl: Path, png: Path) -> None:
     pl.screenshot(str(png))
 
 
-def main() -> None:
-    m = read_json(MANIFESTS_DIR / "manifest.json")
-    SHADED_DIR.mkdir(parents=True, exist_ok=True)
+def mesh_jobs(m: dict) -> list[dict]:
+    """One mesh job per sheet that carries a pictorial, by its own stem."""
     jobs = [{"file": part["file"], "assembly": False,
              "out": str(SHADED_DIR / f"{part['part_id']}.stl")}
             for part in m["parts"] if part.get("sheet", True)]
-    if m.get("assembly_sheet") and m["assembly_sheet"].get("enabled", True):
-        jobs.append({"file": m["assembly_file"], "assembly": True,
-                     "out": str(SHADED_DIR / "assembly.stl")})
+    # ONE RENDER PER ASSEMBLY SHEET (issue #52): the general arrangement
+    # shows the whole product, and every sub_assembly_sheets entry shows
+    # the document IT draws, seen the same way. One render for the lot
+    # stamped the whole float on a sheet of one of its sub-assemblies,
+    # which is not what that sheet is a drawing of. The stem is the
+    # sheet's own tag (draw.assembly_sheets: "assembly", "sub0", ...),
+    # which is what draw.py stamps and /export plots.
+    for asm, tag, doc in draw.assembly_sheets(m):
+        if not (asm and asm.get("enabled", True)) or not doc:
+            continue
+        jobs.append({"file": doc, "assembly": True,
+                     "out": str(SHADED_DIR / f"{tag}.stl")})
+    return jobs
+
+
+def main() -> None:
+    m = read_json(MANIFESTS_DIR / "manifest.json")
+    SHADED_DIR.mkdir(parents=True, exist_ok=True)
+    jobs = mesh_jobs(m)
     out = run_freecad(FC_SHADED, *jobs, timeout=600)
     if out.count("MESH_OK") != len(jobs):
         die(f"mesh export incomplete:\n{out[-1500:]}")
