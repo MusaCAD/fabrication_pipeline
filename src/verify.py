@@ -21,12 +21,22 @@ comparison, not a reading:
              --dump-dims, so DIMLFAC, precision and zero suppression are
              already applied and a detail view reads as it prints).
 
-Findings are of four kinds:
+Both sides are read AS THE SHEET PRINTS THEM (issue #54): the manifest
+and the pipeline spell a symbol with its control code ("%%c40", "%%p0.05")
+and MusaCAD draws the glyph, so every string compared here goes through
+musa_writer.substitute_text first. A DIM's label does not — it is what
+MusaCAD itself composed, and a code still in it is a code the reader will
+see on paper, which is a finding of its own.
+
+Findings are of five kinds:
   missing     a stated value is nowhere on the sheet;
   changed     it is there but different (the same callout, another number);
   extra       the sheet prints a value the manifest does not account for;
   impossible  a dimension bigger than the part it dimensions — which is
-              what a model coordinate printed as a dimension looks like.
+              what a model coordinate printed as a dimension looks like;
+  unrendered  a control code printed as its own characters in a dimension
+              label — "49 %%p0.10" where the vendor should read "49
+              ±0.10" (issue #54). Never waived: a code is not a value.
 
 /draw records them; /export refuses to run on any that is not waived.
 """
@@ -35,8 +45,16 @@ from __future__ import annotations
 
 import difflib
 import re
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import musa_writer as mw  # noqa: E402  (needs the path above)
 
 TEXT_RECORDS = ("MTEXT", "TEXT", "LEADER")
+
+# a %%-code (or a \U+ escape) still standing in text the reader sees
+RAW_CODE = re.compile(r"%%[0-9a-zA-Z%]|\\[Uu]\+[0-9a-fA-F]{4}")
 
 
 def row_cell(part, key, row):
@@ -56,7 +74,9 @@ def row_cell(part, key, row):
 # captions, the date, sheet numbering, single letters (datum boxes, section
 # and detail letters, variant marks), bare numbers (dimension values,
 # balloons, P.NO.), and the table words.
-FURNITURE = tuple(re.compile(p) for p in (
+# ...rendered like everything else, so "%%c12" is matched as the sheet
+# prints it (issue #54)
+FURNITURE = tuple(re.compile(mw.substitute_text(p)) for p in (
     r"^\d{2}-\d{2}-\d{2}$",                 # DD-MM-YY
     r"^SHEET \d+ OF \d+$",
     r"^SECTION [A-Z]-[A-Z]$",
@@ -97,6 +117,19 @@ def norm(s) -> str:
     return " ".join(str(s).split())
 
 
+def shown(s) -> str:
+    """A string as the VENDOR reads it: control codes expanded, one space
+    between words (issue #54).
+
+    The manifest and the pipeline both spell a symbol with its code and
+    MusaCAD draws the glyph, so comparing the two raw worked only
+    because neither side was rendered — and a code that never got
+    expanded, as a style's DIMPOST does not, matched the manifest's own
+    code and passed. Rendered, the two agree when the sheet is right and
+    differ when it is not."""
+    return norm(mw.substitute_text(str(s)))
+
+
 def printed_texts(musa_text: str) -> list[str]:
     """Every string the sheet prints, in document order. MTEXT, TEXT and
     LEADER all carry their content on the line after the record and their
@@ -123,7 +156,7 @@ def stated_values(m: dict, part: dict) -> list[dict]:
     out = []
 
     def add(kind, text, where=""):
-        t = norm(text)
+        t = shown(text)
         if t and t != "None":
             out.append({"kind": kind, "text": t, "where": where})
 
@@ -185,8 +218,8 @@ def stated_values(m: dict, part: dict) -> list[dict]:
             # requirement — the one the vendor would hold if the
             # tolerance had been dropped on the way to the sheet
             out.append({"kind": "toleranced dim",
-                        "text": f"{fmt_value(val)} {tol}",
-                        "value": fmt_value(val), "tol": tol,
+                        "text": shown(f"{fmt_value(val)} {tol}"),
+                        "value": fmt_value(val), "tol": shown(tol),
                         "where": sp.get("view", "front")})
             continue
         add(kind, fmt_value(val), sp.get("view", "front"))
@@ -209,7 +242,7 @@ def stated_assembly_values(m: dict, asm: dict, rows=None) -> list[dict]:
     out = []
 
     def add(kind, text, where=""):
-        t = norm(text)
+        t = shown(text)
         if t and t != "None":
             out.append({"kind": kind, "text": t, "where": where})
 
@@ -288,7 +321,7 @@ def check_sheet(m: dict, part: dict, musa_text: str, dims=(), bbox=None,
                 template_texts=(), claims=None) -> list[dict]:
     """Compare one sheet with what its manifest states. `claims` overrides
     the part-sheet reading (the assembly sheet states different things)."""
-    printed = [norm(t) for t in printed_texts(musa_text)]
+    printed = [shown(t) for t in printed_texts(musa_text)]
     fwd, rev = _blobs(printed)
     labels = [norm(d.get("label", "")) for d in dims]
     # a bracketed label is a reference value (ISO 129-1, draw.REF_POST):
@@ -385,11 +418,30 @@ def check_sheet(m: dict, part: dict, musa_text: str, dims=(), bbox=None,
             findings.append({"kind": "changed", "what": what,
                              "found": _closest(text, printed)[0] or ""})
 
+    # UNRENDERED — a control code still standing in a label MusaCAD
+    # composed (issue #54). MusaCAD runs a TEXT, an MTEXT, a LEADER and a
+    # dimension's own prefix and suffix through its code substitution and
+    # a STYLE's DIMPOST through nothing (MusaCAD issue #164), so a
+    # tolerance written "%%p0.10" there printed its three characters on
+    # the sheet and the check passed, both sides being raw. Rendering
+    # both sides catches it as a difference; this catches it by NAME,
+    # and nothing waives it: "%%p" is not a value the vendor can read.
+    for lab in labels:
+        hit = RAW_CODE.search(lab)
+        if hit:
+            findings.append({
+                "kind": "unrendered", "waivable": False,
+                "what": f"the dimension {lab!r} prints the control code "
+                        f"{hit.group(0)!r} as its own characters — the "
+                        f"reader sees {lab!r} where "
+                        f"{shown(lab)!r} is meant",
+                "found": ""})
+
     # EXTRA — a printed VALUE the manifest does not account for. Text with
     # no digits in it cannot be a wrong value, and the pipeline's own
     # furniture is known, so what is left is a number the drawing states
     # and the manifest does not.
-    tpl = {norm(t) for t in template_texts}
+    tpl = {shown(t) for t in template_texts}
     for p in printed:
         bare = NUMBERED.sub("", p)          # the notes' own numbering
         if not bare or not re.search(r"\d", bare):
@@ -436,13 +488,18 @@ def waived(findings: list[dict], waivers) -> tuple[list, list]:
 
     A finding that carries `waivable: False` is never waived, whatever
     the manifest names: a leader hidden under the pictorial is not
-    printed at all, and no reason makes the vendor see it (issue #30)."""
+    printed at all, and no reason makes the vendor see it (issue #30).
+
+    The waiver is read AS THE SHEET PRINTS IT, like everything else here
+    (issue #54), so a manifest that names the value in the pipeline's own
+    spelling — `%%c30 f7` — still waives the finding now that the finding
+    carries the glyph."""
     live, done = [], []
     for f in findings:
         text = f"{f['kind']} {f['what']} {f.get('found', '')}"
         if f.get("waivable") is False:
             live.append(f)
-        elif any(str(w) and str(w) in text for w in (waivers or [])):
+        elif any(str(w) and shown(w) in text for w in (waivers or [])):
             done.append(f)
         else:
             live.append(f)

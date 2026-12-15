@@ -36,6 +36,66 @@ def esc(s: str) -> str:
     return s.replace("\\", "\\\\").replace("\n", "\\n")
 
 
+# The AutoCAD %%-codes and the \U+XXXX escape, as MusaCAD expands them
+# (core/text/text_codes.cpp substitute_text_codes). The reader runs a
+# TEXT, an MTEXT, a LEADER and a dimension's own prefix and suffix
+# through it; it does NOT run a STYLE's DIMPOST through it (MusaCAD issue
+# #164), so a tolerance written "%%p0.10" there printed its control code
+# as three literal characters on the sheet (issue #54).
+TEXT_CODES = {"d": "\u00b0", "p": "\u00b1", "c": "\u2300",
+              "b": "\u2334", "h": "\u21a7", "v": "\u2335"}
+
+
+def substitute_text(s: str) -> str:
+    """A string as the sheet PRINTS it: the control codes expanded.
+
+    The pipeline's own spelling of a symbol is its code — "%%c40", "0%%d
+    REF", "%%p0.05" — because that is what the manifest, the reference
+    drawing and every record written here use. What the vendor reads is
+    the glyph, so anything that has to be compared with the printed sheet
+    (verify.py) or written where the reader will not expand it (DIMPOST)
+    goes through this first. Mirrors substitute_text_codes exactly,
+    including the overline/underline toggles, which carry no glyph, and
+    an unknown %%x, which keeps one literal "%"."""
+    out = []
+    i = 0
+    while i < len(s):
+        if s[i] == "%" and i + 2 < len(s):
+            c = s[i + 2]
+            lc = c.lower()
+            if lc in TEXT_CODES and s[i + 1] == "%":
+                out.append(TEXT_CODES[lc])
+                i += 3
+                continue
+            if s[i + 1] == "%" and c == "%":
+                out.append("%")
+                i += 3
+                continue
+            if s[i + 1] == "%" and lc in ("o", "u"):
+                i += 3                   # a decoration toggle: no glyph
+                continue
+            if s[i + 1] == "%" and c.isdigit():
+                j, val, k = i + 2, 0, 0
+                while j < len(s) and k < 3 and s[j].isdigit():
+                    val = val * 10 + int(s[j])
+                    j += 1
+                    k += 1
+                out.append(chr(val) if 0 < val <= 0xFF else s[i:j])
+                i = j
+                continue
+        if s[i] == "\\" and s[i + 1:i + 3].lower().startswith("u") \
+                and s[i + 2:i + 3] == "+":
+            hexs = s[i + 3:i + 7]
+            if len(hexs) == 4 and all(ch in "0123456789abcdefABCDEF"
+                                      for ch in hexs):
+                out.append(chr(int(hexs, 16)))
+                i += 7
+                continue
+        out.append(s[i])
+        i += 1
+    return "".join(out)
+
+
 # ---------------------------------------------------------------- entities
 
 def line(a, b, props: str = P) -> str:
@@ -170,10 +230,19 @@ def dimunits(idx: int, lfac: float = 1.0, post: str = "") -> str:
     REPLACES the type's own decoration (the diameter sign, R), so it
     belongs on linear dimensions. All 15 fields are written, the rest at
     properties.hpp's own defaults; "-" is an empty text and a space is
-    carried as \x1f, which the reader turns back into one."""
+    carried as \x1f, which the reader turns back into one.
+
+    The control codes are expanded HERE (issue #54): MusaCAD runs a
+    dimension's own prefix and suffix through substitute_text and a
+    STYLE's DIMPOST through nothing (MusaCAD issue #164), so "%%p0.10"
+    written into this field printed as its own three characters beside
+    the measurement — a symmetric tolerance that read as a code, not as
+    a tolerance. What goes into the file is the glyph the reader draws,
+    which is what %%p means; the measurement mark "<>" carries no code
+    and comes through untouched."""
     if lfac <= 0.0:
         raise ValueError(f"lfac must be > 0, got {lfac}")
-    pt = str(post).replace(" ", "\x1f") or "-"
+    pt = substitute_text(str(post)).replace(" ", "\x1f") or "-"
     return (f"DIMUNITS {int(idx)} 2 0 0 {n(lfac)} 0 0 0 2 2 25.4 0 {pt} -")
 
 

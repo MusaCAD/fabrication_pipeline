@@ -160,7 +160,7 @@ class SheetTest(unittest.TestCase):
     def test_the_symmetrical_form_reaches_the_sheet(self):
         _m, _ctx, _lay, musa = build(
             location_dims=[dict(SPAN_DIM, tol_sym=0.05)])
-        self.assertTrue(tol_styles(musa.read_text(), "%%p0.05"))
+        self.assertTrue(tol_styles(musa.read_text(), "\u00b10.05"))
 
     def test_an_extent_dim_can_carry_one_axis_at_a_time(self):
         _m, _ctx, _lay, musa = build(location_dims=[],
@@ -282,9 +282,13 @@ class RendererTest(unittest.TestCase):
         self.assertIn(f"{SPAN:g} {TOL}", labels)
 
     def test_and_the_symmetrical_one(self):
+        """The manifest and the pipeline spell it "%%p"; what the sheet
+        composes is the SIGN, because a style's DIMPOST is not run
+        through MusaCAD's code substitution (issue #54)."""
         labels, _musa = self.labels(
             location_dims=[dict(SPAN_DIM, tol_sym=0.05)])
-        self.assertIn(f"{SPAN:g} %%p0.05", labels)
+        self.assertIn(f"{SPAN:g} \u00b10.05", labels)
+        self.assertNotIn(f"{SPAN:g} %%p0.05", labels)
 
     def test_the_value_check_reads_it_back_clean(self):
         _m, _ctx, _lay, musa = build(

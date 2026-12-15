@@ -111,8 +111,9 @@ class ValueCheckTest(unittest.TestCase):
     def test_the_part_sheet_states_its_own_size_and_remarks(self):
         claims = verify.stated_values(manifest(), manifest()["parts"][0])
         texts = [c["text"] for c in claims]
-        self.assertIn(verify.norm(ROD), texts)
-        self.assertIn("ENDS CHAMFERED 0.2 X 45%%d", texts)
+        self.assertIn(verify.shown(ROD), texts)
+        self.assertIn(verify.shown("ENDS CHAMFERED 0.2 X 45%%d"),
+                      texts)
 
     def test_a_part_that_states_neither_claims_neither(self):
         claims = verify.stated_values(manifest(), manifest()["parts"][1])
@@ -124,7 +125,7 @@ class ValueCheckTest(unittest.TestCase):
         claims = verify.stated_assembly_values(
             manifest(), manifest()["assembly_sheet"], cells)
         texts = [c["text"] for c in claims]
-        self.assertIn(verify.norm(ROD), texts)
+        self.assertIn(verify.shown(ROD), texts)
 
     def test_a_sheet_printing_another_length_is_reported(self):
         """The cell carries a number, so a wrong one has to be caught."""

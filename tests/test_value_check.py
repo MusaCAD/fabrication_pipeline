@@ -97,7 +97,8 @@ class DroppedValueTest(unittest.TestCase):
         self.assertEqual(len(found), 1, found)
         self.assertEqual(found[0]["kind"], "changed")
         self.assertIn("f7", found[0]["what"])
-        self.assertEqual(found[0]["found"], "%%c30")
+        # the sheet is read as the vendor reads it (issue #54)
+        self.assertEqual(found[0]["found"], "⌀30")
 
     def test_a_callout_that_is_not_there_at_all_is_missing(self):
         found = self.check("SOMETHING ELSE ENTIRELY", "%%c30 f7 (SPIGOT)")
@@ -105,7 +106,7 @@ class DroppedValueTest(unittest.TestCase):
 
     def test_the_value_it_does_print_is_quoted(self):
         found = self.check("%%c30 h7", "%%c30 f7")
-        self.assertEqual(found[0]["found"], "%%c30 h7")
+        self.assertEqual(found[0]["found"], "⌀30 h7")
 
     def test_a_sheet_that_says_what_the_manifest_says_is_silent(self):
         self.assertEqual(self.check("%%c30 f7", "%%c30 f7"), [])
@@ -152,7 +153,8 @@ class ModelCoordinateTest(unittest.TestCase):
 
     def test_every_dimension_within_the_part_is_fine(self):
         found = verify.check_sheet(
-            {}, part_with(), sheet_of([]), dims=[{"label": "49"}, {"label": "%%c30"}],
+            {}, part_with(), sheet_of([]),
+            dims=[{"label": "49"}, {"label": "⌀30"}],
             bbox=[49.0, 30.0, 30.0])
         self.assertEqual(found, [])
 

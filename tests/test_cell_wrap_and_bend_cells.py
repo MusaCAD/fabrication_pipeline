@@ -62,7 +62,8 @@ class BendTableCells(unittest.TestCase):
     def test_cells_are_furniture(self):
         """The ANGLE, IN. R and DIR columns are the pipeline's own text."""
         for cell in ("90%%d", "45%%d", "22.5%%d", "R2", "R1.5", "UP", "DOWN"):
-            self.assertTrue(any(r.match(cell) for r in verify.FURNITURE),
+            self.assertTrue(any(r.match(verify.shown(cell))
+                            for r in verify.FURNITURE),
                             f"{cell!r} is not recognised as furniture")
 
     def test_real_values_are_not_swallowed(self):
