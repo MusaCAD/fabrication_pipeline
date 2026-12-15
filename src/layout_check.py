@@ -65,6 +65,10 @@ the engine's opinion of the sheet does not come into it. What it reports:
                     a datum box nearer another callout's text than its
                     own, or on that other callout's own LINE, so the
                     sheet names the wrong feature as the datum;
+  hatch-empty       a section hatch with no line inside its own
+                    boundary (issue #55) — a cut area smaller than the
+                    pattern's pitch prints as a bare outline, which a
+                    reader takes for a hole;
   text-off-sheet    text outside the drawing area altogether;
   leaders-parallel  two leaders closer than 2 mm and running together (a
                     WARNING: it reads badly but says nothing false).
@@ -105,6 +109,9 @@ PARALLEL_GAP = 2.0      # leaders closer than this read as one bundle
 PARALLEL_MM = 4.0
 CROSS_EPS = 0.5         # how far from its own ends a crossing has to be
 INK_TOL = 0.15          # ink may touch text by this much (pen width)
+# ANSI31's own perpendicular line spacing, in pattern units: the printed
+# pitch is this times the HATCH record's scale (issue #55)
+ANSI31_DELTA = 0.125
 ANGLE_SIN = 0.026       # sin(1.5 deg): "running along", not crossing
 ARROW_MM = 2.5          # a leader's arrowhead, when the sheet states no
 ARROW_HALF = 0.18       # dimstyle; half-width as a fraction of its length
@@ -138,11 +145,12 @@ _FIELDS = {
 
 
 class Rec:
-    __slots__ = ("kind", "nums", "props", "content", "font")
+    __slots__ = ("kind", "nums", "props", "content", "font", "hatch")
 
     def __init__(self, kind, nums, props, content="", font=""):
         self.kind, self.nums, self.props = kind, nums, props
         self.content, self.font = content, font
+        self.hatch = None                # HATCH: (pattern scale, angle)
 
     @property
     def anno(self) -> bool:
@@ -187,6 +195,12 @@ def parse(musa_text: str) -> list[Rec]:
             r = Rec(kind, [c for lp in loops for c in lp], props,
                     content=lines[i] if i < len(lines) else "")
             r.nums = loops                   # HATCH keeps its loops
+            # ...and its pattern scale and angle, which is what says how
+            # far apart the lines inside it fall (issue #55)
+            try:
+                r.hatch = (float(rest[j]), float(rest[j + 1]))
+            except (ValueError, IndexError):
+                r.hatch = None
             i += 1                           # the pattern name
             out.append(r)
             continue
@@ -999,6 +1013,30 @@ def check_sheet(musa_text: str, draw_area, unit_mm=1.0, table_band=None,
                 f"{max(CROWD_MM, CROWD_FRAC * _text_h(r) * unit_mm):.2f} mm "
                 "two annotations need to read apart, so they read as one "
                 "block")
+
+    # 12. a section hatch that puts no line inside its own boundary
+    #     (issue #55). The engine fits the pitch to the region as it
+    #     draws it; this reads the finished sheet, which is the only
+    #     place the answer is certain — a cut area with nothing in it
+    #     prints as a bare outline and the vendor reads a hole, and on
+    #     an assembly section the balloon's own dot then sits inside
+    #     what looks like one.
+    for r in recs:
+        if r.kind != "HATCH" or r.hatch is None or not r.nums:
+            continue
+        if r.content.strip().upper() != "ANSI31":
+            continue                      # SOLID fills every region it has
+        pitch = ANSI31_DELTA * r.hatch[0]
+        if mw.hatch_lines_in(r.nums[0], pitch, r.hatch[1]) >= 1:
+            continue
+        rect = rect_of([(q, q) for q in r.nums[0]])
+        add("hatch-empty",
+            f"the cut area at ({rect[0]:.0f}, {rect[1]:.0f}), "
+            f"{(rect[2] - rect[0]) * unit_mm:.1f} x "
+            f"{(rect[3] - rect[1]) * unit_mm:.1f} mm printed, carries no "
+            f"hatch line — its own pattern falls "
+            f"{pitch * unit_mm:.1f} mm apart, so it prints as a bare "
+            "outline and reads as a hole")
     return out
 
 

@@ -183,6 +183,25 @@ def hatch(loops, pattern: str = "ANSI31", *, scale: float = 1.0,
     return " ".join(parts) + f"\n{esc(pattern)}"
 
 
+def hatch_lines_in(loop, pitch: float, angle: float = 0.0) -> int:
+    """How many lines of an ANSI31 family at this pitch fall INSIDE the
+    region bounded by `loop` (issue #55).
+
+    MusaCAD lays the family out from the pattern ORIGIN, at multiples of
+    the perpendicular pitch (hatch_pattern.cpp generate_pattern_segments),
+    and a line anywhere within the region's own extent along that
+    perpendicular meets it — the projection of a connected set onto an
+    axis is an interval. So the count is exact, and a region whose
+    extent is under one pitch can print with no line in it at all: a
+    plain outline, which a reader takes for a hole."""
+    if not loop or pitch <= 0.0:
+        return 0
+    perp = math.pi / 4 + angle + math.pi / 2
+    ux, uy = math.cos(perp), math.sin(perp)
+    vs = [q[0] * ux + q[1] * uy for q in loop]
+    return int(math.floor(max(vs) / pitch) - math.ceil(min(vs) / pitch)) + 1
+
+
 def dimstyle(text_height: float, arrow_size: float, *, precision: int = 0,
              name: str = "Standard", color=None,
              ext_offset: float | None = None,

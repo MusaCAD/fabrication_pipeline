@@ -5529,6 +5529,41 @@ def cutting_plane(ctx, layout, front_job, f_off, label, projection="below",
     return recs, segs, arrows
 
 
+# ------------------------------------------------------------ hatch pitch
+# ANSI31 is one family of 45%%d lines whose perpendicular spacing is 0.125
+# pattern units, so a HATCH written at scale ctx.mm(25.4) prints its lines
+# 3.175 mm apart whatever the sheet scale.
+ANSI31_PITCH_MM = 3.175
+# ...and no closer than this, however small the region: below it the lines
+# read as a smear rather than as hatch.
+HATCH_PITCH_FLOOR_MM = 1.2
+
+
+def hatch_fit(ctx, loop, spacing: float = 1.0, angle: float = 0.0):
+    """(spacing, solid) — the ANSI31 spacing a cut region can hold.
+
+    A region smaller than its own hatch pitch prints as an EMPTY OUTLINE
+    (issue #55): a section plane crossing a radial M4 screw cuts a 4 mm
+    disc, which at 1:2 is 2 mm on paper against a 3.2 mm pitch, and the
+    plotted section showed a plain ring that reads as a bore — with the
+    balloon's own dot (ISO 6433) sitting inside what looks like a hole.
+    So the pitch is HALVED until the region holds a couple of lines,
+    down to a floor where hatch stops reading as hatch; halving keeps
+    the six styles apart (1.0 and 1.6 become 0.5 and 0.8), which is what
+    tells two parts that meet in the cut from each other. A region that
+    cannot hold even one line at the floor — a sliver lying along the
+    lines — is filled SOLID instead, as a thin cut is.
+
+    A region that already holds two lines is untouched, so every section
+    drawn before this one draws exactly as it did."""
+    floor = ctx.mm(HATCH_PITCH_FLOOR_MM)
+    pitch = ctx.mm(ANSI31_PITCH_MM) * spacing
+    while mw.hatch_lines_in(loop, pitch, angle) < 2 and pitch / 2.0 >= floor:
+        spacing /= 2.0
+        pitch /= 2.0
+    return spacing, mw.hatch_lines_in(loop, pitch, angle) < 1
+
+
 def section_hatches(ctx, sec_job, s_off):
     """One HATCH per material region: outer loop + hole islands, ANSI31.
     Nesting is resolved in fc_project (Shape.slice + containment depth)."""
@@ -5539,8 +5574,12 @@ def section_hatches(ctx, sec_job, s_off):
         shifted += [[(x + ox, y + oy) for x, y in hole]
                     for hole in g["holes"]]
         # ANSI31 spacing is 0.125 units (inch-based pattern): x25.4 gives
-        # 3.175 mm printed spacing at any sheet scale
-        recs.append(mw.hatch(shifted, "ANSI31", scale=ctx.mm(25.4)))
+        # 3.175 mm printed spacing at any sheet scale — closer on a
+        # region too small to hold a line at that pitch (issue #55)
+        spacing, solid = hatch_fit(ctx, shifted[0])
+        recs.append(mw.hatch(shifted, "SOLID") if solid else
+                    mw.hatch(shifted, "ANSI31",
+                             scale=ctx.mm(25.4) * spacing))
     return recs
 
 
@@ -6589,7 +6628,7 @@ def assembly_hatches(ctx, sec_job, s_off, styles=None):
     if styles is None:
         styles = hatch_styles_by_instance(groups, ctx.mm(0.5))
     thin = ctx.mm(THIN_SOLID_MM)
-    recs, solid = [], []
+    recs, solid, dense = [], [], []
     for g in groups:
         loops = [[(x + ox, y + oy) for x, y in g["outer"]]]
         loops += [[(x + ox, y + oy) for x, y in hole]
@@ -6601,11 +6640,21 @@ def assembly_hatches(ctx, sec_job, s_off, styles=None):
             continue
         ang, spacing = HATCH_STYLES[styles.get(g.get("instance", ""), 0)]
         # ANSI31 spacing is 0.125 units (inch pattern): x25.4 prints at
-        # 3.175 mm whatever the sheet scale
-        recs.append(mw.hatch(loops, "ANSI31", scale=ctx.mm(25.4) * spacing,
+        # 3.175 mm whatever the sheet scale — and CLOSER on a region
+        # that cannot hold a line at that pitch, which would otherwise
+        # print as a bare outline and read as a hole (issue #55)
+        fit, blank = hatch_fit(ctx, loops[0], spacing, ang)
+        if blank:
+            recs.append(mw.hatch(loops, "SOLID"))
+            solid.append(g.get("instance", "?"))
+            continue
+        if fit != spacing:
+            dense.append(g.get("instance", "?"))
+        recs.append(mw.hatch(loops, "ANSI31", scale=ctx.mm(25.4) * fit,
                              angle=ang))
     return recs, {"hatch_styles": {k: v for k, v in sorted(styles.items())},
-                  "solid_filled": sorted(set(solid))}
+                  "solid_filled": sorted(set(solid)),
+                  "close_hatched": sorted(set(dense))}
 
 
 def detail_hatches(ctx, job, off, styles=None):
@@ -9094,7 +9143,10 @@ def main() -> None:
             print(f"  section: {len(h.get('hatch_styles') or {})} parts "
                   f"hatched"
                   + (f", {len(h['solid_filled'])} filled solid (thin)"
-                     if h.get("solid_filled") else ""))
+                     if h.get("solid_filled") else "")
+                  + (f", {len(h['close_hatched'])} hatched close (too "
+                     "small for the pattern's own pitch)"
+                     if h.get("close_hatched") else ""))
         if report.get("details"):
             print(f"  details: {', '.join(report['details'])}")
         tbl = report.get("parts_table") or {}
