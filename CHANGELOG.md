@@ -5,6 +5,74 @@ All notable changes to this project. Versions follow
 when the drawing output or the manifest format gains something, the patch
 number for fixes.
 
+## v0.22.0 — 2026-12-15
+
+Four from the sslxbt set: a drawing set whose every sheet showed the
+whole product, a balloon fan that could not pass over the cutting
+plane's letter, a symmetric tolerance that printed its control code, and
+a cut area that printed as an empty outline.
+
+### Added
+
+- **A pictorial per sheet of a set**
+  ([#52](https://github.com/MusaCAD/fabrication_pipeline/issues/52)).
+  `shaded.py` rendered one assembly job — the manifest's own
+  `assembly_file` — and the builder stamped that image on every assembly
+  sheet, so each sub-assembly sheet of a set carried a picture of the
+  whole product instead of the article it draws. Each assembly sheet is
+  keyed by its own tag now (`assembly` for the general arrangement,
+  `sub0`, `sub1`, ... per `sub_assembly_sheets` entry): shaded.py
+  renders one job per sheet from the document THAT sheet draws, and
+  sheets.json names the file the layout reserved room for, so /export
+  stamps what was planned and fails loudly on a render that is not
+  there. The only lever before was `"pictorial": false` on every entry.
+- **An empty hatch reported off the finished sheet**
+  ([#55](https://github.com/MusaCAD/fabrication_pipeline/issues/55)).
+  `layout_check` reads every ANSI31 hatch record back and reports
+  `hatch-empty` for one whose boundary no line of its own pattern falls
+  inside — the pitch is fitted as the sheet is drawn, and this is the
+  reading that says it printed.
+
+### Fixed
+
+- **A balloon fan that kept off a box the letter is not in**
+  ([#53](https://github.com/MusaCAD/fabrication_pipeline/issues/53)). On
+  the hull trim stack's A3-landscape sheet the leader of balloon 14 ran
+  through the cutting plane's right-hand "A", and the fan would not pass
+  that row over although the column had a dozen free rows. `fan_rows`
+  and `knee_spoilt` read `Layout.labels`, and `detail_marker` recorded
+  the CLAIM it reserved for its letter rather than the ink the letter
+  draws, two thirds of a millimetre lower: a balloon beside the detail's
+  own circle then looked spoilt at EVERY row, no row cleared the whole
+  fan, and the skipping was abandoned for all of them. The letter's own
+  ink is recorded now, so what the fan keeps off is where the letter is.
+- **A symmetric tolerance that printed its control code**
+  ([#54](https://github.com/MusaCAD/fabrication_pipeline/issues/54),
+  [MusaCAD#164](https://github.com/MusaCAD/MusaCAD/issues/164)).
+  `"tol_sym": 0.1` wrote DIMPOST `<> %%p0.10` and the sheet read
+  `49 %%p0.10`: MusaCAD runs a dimension's own prefix and suffix through
+  its code substitution and a STYLE's DIMPOST through nothing. The
+  pipeline writes the GLYPH into DIMPOST now (`musa_writer.
+  substitute_text`, which mirrors MusaCAD's own table), and the manifest
+  and the pipeline go on spelling it `%%p`. The value check compares
+  both sides AS THE SHEET PRINTS THEM, so a code that was never expanded
+  can no longer match the code the manifest states; and a `%%` code left
+  in a composed dimension label is an `unrendered` finding of its own,
+  which no waiver covers.
+- **A cut area that printed as an empty outline**
+  ([#55](https://github.com/MusaCAD/fabrication_pipeline/issues/55)). A
+  section plane crossing a radial M4 screw cuts a 4 mm disc — 2 mm on
+  paper at 1:2 against an ANSI31 pitch of 3.175 mm — and the plotted
+  section showed a plain ring with nothing in it, which a reader takes
+  for a bore, with the balloon's own dot (ISO 6433) sitting inside what
+  looks like a hole. Eighteen cut areas on the sslxbt set carried one
+  hatch line or none; eleven carried none. The pitch is fitted to the
+  region now — halved, which keeps the six styles apart, until it holds
+  a couple of lines, down to a floor where hatch stops reading as hatch
+  — and a region that holds none even there is filled solid, as a thin
+  cut is. The same rule covers an assembly section, a detail of one and
+  a part sheet's own; a region that already read is untouched.
+
 ## v0.21.0 — 2026-12-13
 
 Five from the sslxbt set: a section that did not cut what was far from

@@ -136,6 +136,15 @@ co-author line to git commits.
   size, style at lfac = 1/k. musa_writer.dimunits() writes it; it must come
   AFTER the DIMSTYLE records (SheetContext.dimunits renders it there).
 - Angles in radians. `%%p` ±, `%%c` ⌀, `%%d` °. ANSI31 = section hatch.
+- THE CODES ARE EXPANDED AT THE FILE'S EDGE (issue #54, MusaCAD #164):
+  MusaCAD runs a TEXT, an MTEXT, a LEADER and a dimension's OWN prefix
+  and suffix through `text::substitute_text`, and a STYLE's DIMPOST
+  through nothing — so `"tol_sym": 0.1` printed `49 %%p0.10` on paper.
+  mw.substitute_text mirrors that table (codes, `%%nnn`, `\U+XXXX`,
+  the decoration toggles) and mw.dimunits puts the GLYPH in DIMPOST;
+  everywhere else the pipeline goes on spelling it `%%p`. The composed
+  label of a diameter or angular DIM already carries the glyph
+  (verified with --dump-dims), so a `%%` left in one is always a fault.
 - Always use src/musa_writer.py helpers, never hand-format records.
 
 ## Scale model (THE core invariant — hard rules)
@@ -275,7 +284,26 @@ co-author line to git commits.
     a different hatch angle or spacing (ISO 128-50) — draw.py colours the
     adjacency graph of the cut areas, so it is about the drawing, not the
     part numbering. A cut region thinner than THIN_SOLID_MM printed is
-    filled SOLID instead of hatched. `not_sectioned` lists the part ids a
+    filled SOLID instead of hatched.
+    AND A CUT AREA ALWAYS CARRIES INK (issue #55): a region smaller than
+    its own hatch pitch got no line at all and printed as a BARE
+    OUTLINE, which a reader takes for a hole — a section plane crossing
+    a radial M4 screw cuts a 4 mm disc, 2 mm on paper at 1:2 against an
+    ANSI31 pitch of 3.175 mm, with the balloon's own dot (ISO 6433)
+    sitting inside what looks like a bore. draw.hatch_fit HALVES the
+    spacing until the region holds a couple of lines
+    (mw.hatch_lines_in counts them exactly: MusaCAD lays the family out
+    from the pattern ORIGIN, so a line anywhere in the region's own
+    extent along the perpendicular meets it), down to
+    HATCH_PITCH_FLOOR_MM where hatch stops reading as hatch, and a
+    region that holds none even there is filled SOLID. Halving keeps
+    the six styles apart (1.0 and 1.6 become 0.5 and 0.8), so two parts
+    that meet in the cut are still told apart; a region that already
+    read is untouched, byte for byte. The same rule covers an assembly
+    section, a DETAIL of one at its own scale and a part sheet's own
+    (draw.section_hatches), the report names what was hatched close,
+    and layout_check reads the finished sheet back as `hatch-empty`.
+    `not_sectioned` lists the part ids a
     section must not cut along their length — shafts, rods, screws, nuts,
     pins, O-rings — resolved to instance paths and passed to fc_project as
     `section_exempt`, which leaves those parts whole inside the cut.
@@ -456,6 +484,16 @@ co-author line to git commits.
     no room for one), or that part ballooned in a detail view. The layout
     check reads the same thing back off the finished sheet as
     `leader-hidden`, which NO waiver covers.
+    AND IT KEEPS OFF WHERE THE WORDS ARE (issue #53): `Layout.labels`
+    holds the INK of each label, not the box the ladder claimed for it.
+    draw.detail_marker recorded its claim — the same width and height
+    at the MTEXT ANCHOR's y, two thirds of a millimetre above the
+    letter — so a balloon landing beside a detail's own circle looked
+    SPOILT at every row of the column; no row cleared the whole fan,
+    `fan_rows` abandoned the skipping for all of them, and a balloon
+    with a dozen free rows kept the one with the cutting plane's "A" on
+    it. The letter's own mtext_ink is recorded now, so what the fan
+    keeps off is where the letter is.
   - A PART NO VIEW SHOWS (issue #45): a vent screw and its bonded seal
     inside an end plug and BEHIND the cut plane, a hinge pin in the boss
     of a tail, a radial screw at an angle the one section plane never
@@ -605,6 +643,16 @@ co-author line to git commits.
   by sub-assembly, and each entry is run through
   assembly_sheet_problems naming itself. A manifest with no
   `sub_assembly_sheets` is the one sheet it always was.
+  AND EVERY SHEET SHOWS ITS OWN ARTICLE (issue #52): the shaded
+  pictorial is keyed by the sheet's own TAG — src/shaded.py renders one
+  assembly job per sheet of the set, from the document THAT sheet draws,
+  to `output/work/shaded/<tag>.png` (`assembly`, `sub0`, `sub1`, ...) —
+  and the builder records the stem it reserved room for
+  (`ctx._stamp_stem`), which is what sheets.json names and /export
+  stamps. One render for the lot put a picture of the whole float on
+  the sheet of one of its sub-assemblies, and the only lever was
+  `"pictorial": false` on every entry. A missing render fails at
+  /export, as a part sheet's does.
 - THREADS: model the REAL helix in the .FCStd (PartDesign::SubtractiveHelix,
   ISO 60%%d V truncated to d3 = d - 1.2269*P) so the model and the shaded
   pictorial are a true twin — but NEVER project it: a 20+ turn helix
@@ -797,11 +845,22 @@ co-author line to git commits.
   EXTRA nobody asked for (issue #21); printed =
   every MTEXT/TEXT/LEADER content in the .musa plus every DIM label as
   MusaCAD composes it (dump_dims, so DIMLFAC and precision are applied).
-  Four kinds of finding — missing, changed (it names the words that are
+  Five kinds of finding — missing, changed (it names the words that are
   not there: "the sheet is missing: f7"), extra (a printed VALUE the
   manifest does not account for; the pipeline's own furniture and the
-  template's text are known) and impossible (a dim bigger than the part,
-  which is what a model coordinate looks like). Wrapped text still matches
+  template's text are known), impossible (a dim bigger than the part,
+  which is what a model coordinate looks like) and unrendered (a %%-code
+  still standing in a composed DIM label, issue #54 — never waived,
+  because a code is not a value). BOTH SIDES ARE READ AS THE SHEET
+  PRINTS THEM (issue #54): the manifest and the pipeline spell a symbol
+  with its control code ("%%c40", "%%p0.05") and MusaCAD draws the
+  glyph, so every string compared here — the claims, the printed text,
+  the template's own words, the FURNITURE patterns and a
+  `value_waivers` entry — goes through mw.substitute_text first
+  (verify.shown). Raw against raw, a code that was never expanded
+  matched the code the manifest states and passed. A DIM's label is NOT
+  rendered: it is what MusaCAD itself composed, so a code left in it is
+  a code the reader will see. Wrapped text still matches
   because the sheet is read as one running string both ways round (the
   notes block draws bottom-up). /draw prints and records them; /export
   REFUSES to run on any that is not waived by an explicit manifest
@@ -940,6 +999,11 @@ co-author line to git commits.
     leader-through-arrowhead      a shaft through another leader's
                                   arrowhead, or two arrows landing in one
                                   place (`arrowhead` + `seg_meets_poly`);
+    hatch-empty                   a section hatch with no line of its
+                                  own pattern inside its boundary
+                                  (issue #55) — a cut area smaller than
+                                  the pitch prints as a bare outline and
+                                  reads as a hole;
     leader-hidden                 a leader UNDER the pictorial, whose
                                   stamp is opaque (`inside_run` measures
                                   how much is lost). NEVER WAIVABLE —

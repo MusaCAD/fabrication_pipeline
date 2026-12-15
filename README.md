@@ -89,7 +89,10 @@ detail that the band cannot hold goes there instead of failing the sheet.
   weight computed from the model — or stated, for a sheet that draws one
   representative of a family — parts row).
 - Per assembly: NTS isometric HLR wireframe (or an orthographic view with
-  a section, hatched part by part so neighbours can be told apart and
+  a section, hatched part by part so neighbours can be told apart — a cut
+  area too small to hold a line of its own pattern is hatched closer, or
+  filled solid below the pitch where hatch stops reading as hatch, so no
+  cut ever prints as a bare outline and reads as a hole — and
   leaving shafts, screws and pins uncut — each of them drawn with its own
   outline wherever the plane passes, however far from the plane's own
   point it lies, and with a part the table lists but no view draws any
@@ -181,7 +184,10 @@ detail that the band cannot hold goes there instead of failing the sheet.
   carrying its item number, its quantity and the drawing number of its
   own sheet, with no rows for its parts — they are listed there. The
   view's ink is collapsed per item first, so a balloon's arrow lands on
-  ink that is that sub-assembly's and no other's.
+  ink that is that sub-assembly's and no other's. Each sheet of the set
+  carries a shaded pictorial of the document IT draws, rendered from that
+  document, so a sub-assembly's sheet shows the sub-assembly and not the
+  whole article.
 - Nothing is drawn over the furniture, and nothing overflows its cell.
   The view group is clamped hard to the parts table's top edge — a sheet
   with no room fails naming the table and the levers rather than drawing
@@ -241,7 +247,12 @@ The VALUE check compares every value the manifest states — callout and
 note text, tolerances, datum letters, the title block, the value each
 location dimension must measure — with what the sheet actually prints. A
 dropped fit class or a model coordinate printed as a dimension is named,
-with the sheet it is on.
+with the sheet it is on. Both sides are read as the sheet PRINTS them:
+the manifest spells a symbol with its control code (`%%c40`, `%%p0.05`)
+and the drawing shows the glyph, so a code that never got expanded —
+which is what a style's DIMPOST did — can no longer match the code the
+manifest states, and a `%%` code left in a composed dimension label is a
+finding of its own that no waiver covers.
 
 The LAYOUT check reads how the sheet looks: leaders crossing each other,
 a leader running along the outline it points at, reaching its feature
@@ -255,7 +266,8 @@ label, two annotations too close to read apart — closer than half the
 leading between the lines of one note — a datum box sitting nearer
 another callout than the one it belongs to or on that callout's own
 line, a callout column so
-narrow the note comes out one word a line, text outside the drawing area
+narrow the note comes out one word a line, a section hatch with no line
+of its own inside its boundary, text outside the drawing area
 or on the title block, and — as a warning — two leaders running together
 closer than 2 mm. Each finding names the leader, and a balloon by its own
 number, so one crossing can be waived without waiving the kind. Each
