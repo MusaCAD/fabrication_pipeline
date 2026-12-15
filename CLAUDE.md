@@ -30,6 +30,20 @@ co-author line to git commits.
   carries every SHEET once in sheets.json order; delivery takes the
   DRAWINGS and the print set, not the loose sheets. A one-sheet drawing
   keeps its plain `<DRG>.pdf` exactly as before.
+- A DEVELOPMENT RUN NEVER DELIVERS INTO A PROJECT'S FOLDERS (2026-12-15):
+  reproducing a bug on a real manifest means plotting a real project's
+  sheets, and a staged copy of that manifest carries the project's own
+  `deliver_to` — so an /export run from a dev worktree OVERWROTE the 13
+  tracked sheet PDFs in
+  /home/pranay/projects/sslxbt/mechanical/fabrication/tf07a/, and the
+  clean-up that followed then DELETED them; the project restored them
+  from git. In a SOFTWARE-UPDATE session every output path —
+  `deliver_to` first of all, and anything else a reproduction writes —
+  points inside the worktree or the session scratchpad, before the run,
+  not after it. /export is NOT run with a `deliver_to` outside them
+  unless the user has said so for that run: the delivery folder is the
+  project's, it holds files nothing in this repo tracks, and a dev run
+  has no business writing there.
 - MusaCAD gaps found while drafting are FILED UPSTREAM (gh issue on
   MusaCAD/MusaCAD) — see memory musacad-gap-issues; workarounds live in the
   harness (e.g. --min-lw 0.30 floors hairline text strokes, MusaCAD
