@@ -822,6 +822,23 @@ co-author line to git commits.
   could be found nowhere else) and the layout check reads how it came
   out. A diagram that does not fit DIES naming what did not fit, in
   millimetres, rather than drawing over the title block.
+  AND THE GRID KEEPS OFF THE BORDER (issue #68): the gaps took whatever
+  the boxes left, so whenever the computed gap came out under
+  MAX_GAP_MM the grid filled its area EXACTLY and the outermost boxes
+  sat on the area's own edge — which is the sheet's border line, so the
+  box merged with the frame and lost the side it is drawn with, and a
+  group framing a block in the first or last column (or the top or
+  bottom row) could not be placed at all and killed a sheet with plenty
+  of room. The room needed outside the outermost boxes now comes off
+  the area BEFORE the grid is laid out and the gaps pay for it:
+  diagram.BOX_MARGIN_MM for every edge, plus diagram.group_reserve —
+  GROUP_PAD_MM where a group frames an edge block and the caption band
+  on top of it where that group is captioned and sits in the top or
+  bottom row. The layout check reads the same thing back off the
+  finished sheet as `ink-on-border` (layout_check.BORDER_CLEAR_MM),
+  asked only of a sheet that states the area its ink was laid out in
+  (`ctx._ink_area`, which draw.sheet_layout_check passes) — a part
+  sheet's ink is placed view by view, not laid out to an area.
   /draw asks for no analysis and runs no projection when the manifest
   states nothing but diagrams; one that draws nothing at all says so.
   samples/sample_diagram.py draws and plots a complete one.

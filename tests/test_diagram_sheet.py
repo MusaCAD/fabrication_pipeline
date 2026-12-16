@@ -118,6 +118,187 @@ class WhereTheBoxesGoTest(unittest.TestCase):
         self.assertIn("bigger paper", problem)
 
 
+# ------------------------------------------ the room outside the boxes
+
+class TheGridKeepsOffTheEdgeTest(unittest.TestCase):
+    """A grid that fills its area to the last millimetre puts its
+    outermost boxes ON the sheet's own border, where a box has no side
+    of its own and a group frame round it has nowhere to go (issue #68).
+    The room is taken off the area BEFORE the grid is laid out, and the
+    gaps pay for it."""
+
+    AREA = (0.0, 0.0, 275.0, 160.0)
+    # four boxes wide enough that the gap comes out under MAX_GAP_MM,
+    # which is what used to stretch the grid to the area's own edges
+    ROW = [{"id": c, "at": [0, i], "label": ["BAG FILTER F-201",
+                                             "50 MICRON"]}
+           for i, c in enumerate("abcd")]
+
+    def grid(self, reserve=None, blocks=None, area=None):
+        return diagram.lay_grid(blocks or self.ROW, area or self.AREA,
+                                lambda v: v, reserve=reserve)
+
+    def test_the_margin_is_room_a_reader_can_see(self):
+        """Pinned: a margin of nothing is no margin, and the box is back
+        on the border it was taken off."""
+        self.assertGreaterEqual(diagram.BOX_MARGIN_MM, 2.0)
+
+    def test_the_gap_really_would_have_filled_the_area(self):
+        """Otherwise this test proves nothing: with a gap at the cap the
+        grid is narrower than its area whatever the margin does."""
+        bw, _bh = diagram.box_size(self.ROW, lambda v: v)
+        free = (self.AREA[2] - self.AREA[0] - 4 * bw) / 3.0
+        self.assertLess(free, diagram.MAX_GAP_MM)
+
+    def test_no_box_stands_on_the_areas_edge(self):
+        rects, problem = self.grid()
+        self.assertIsNone(problem)
+        self.assertGreaterEqual(min(r[0] for r in rects.values())
+                                - self.AREA[0], 2.0)
+        self.assertGreaterEqual(self.AREA[2]
+                                - max(r[2] for r in rects.values()), 2.0)
+
+    def test_nor_on_the_top_or_the_bottom(self):
+        # an area short enough that the vertical gap is under the cap,
+        # which is what used to stretch the grid to the area's own edges
+        area = (0.0, 0.0, 275.0, 60.0)
+        blocks = [{"id": "a", "at": [0, 0]}, {"id": "b", "at": [1, 0]}]
+        bw, bh = diagram.box_size(blocks, lambda v: v)
+        self.assertLess(area[3] - area[1] - 2 * bh, diagram.MAX_GAP_MM)
+        rects, problem = self.grid(blocks=blocks, area=area)
+        self.assertIsNone(problem)
+        self.assertGreaterEqual(min(r[1] for r in rects.values())
+                                - area[1], 2.0)
+        self.assertGreaterEqual(area[3]
+                                - max(r[3] for r in rects.values()), 2.0)
+
+    def test_the_grid_is_still_centred_in_what_is_left(self):
+        rects, _p = self.grid()
+        left = min(r[0] for r in rects.values()) - self.AREA[0]
+        right = self.AREA[2] - max(r[2] for r in rects.values())
+        self.assertAlmostEqual(left, right, places=6)
+
+    def test_a_group_on_an_edge_block_is_given_its_frame_room(self):
+        res = diagram.group_reserve(
+            self.ROW, [{"blocks": ["a", "b"]}], lambda v: v)
+        rects, _p = self.grid(res)
+        self.assertGreaterEqual(
+            min(r[0] for r in rects.values()) - self.AREA[0],
+            diagram.BOX_MARGIN_MM + diagram.GROUP_PAD_MM)
+
+    def test_and_the_frame_then_fits_inside_the_area(self):
+        res = diagram.group_reserve(
+            self.ROW, [{"blocks": ["a", "b"]}], lambda v: v)
+        rects, _p = self.grid(res)
+        mine = [rects[i] for i in ("a", "b")]
+        self.assertGreaterEqual(min(r[0] for r in mine)
+                                - diagram.GROUP_PAD_MM, self.AREA[0])
+
+    def test_a_group_in_the_middle_asks_for_no_SIDE_room(self):
+        """Its own row is the only row, so it is the top one and the
+        bottom one; left and right are somebody else's columns."""
+        res = diagram.group_reserve(
+            self.ROW, [{"blocks": ["b", "c"]}], lambda v: v)
+        self.assertEqual((res["left"], res["right"]), (0.0, 0.0))
+
+    def test_and_one_walled_in_on_every_side_asks_for_no_room_at_all(self):
+        blocks = [{"id": f"{r}{c}", "at": [r, c]}
+                  for r in range(3) for c in range(3)]
+        res = diagram.group_reserve(blocks, [{"blocks": ["11"]}],
+                                    lambda v: v)
+        self.assertEqual(set(res.values()), {0.0})
+
+    def test_a_captioned_group_on_the_top_row_asks_for_its_caption_too(self):
+        plain = diagram.group_reserve(
+            self.ROW, [{"blocks": ["a"]}], lambda v: v)
+        capped = diagram.group_reserve(
+            self.ROW, [{"blocks": ["a"], "caption": "INLET SKID"}],
+            lambda v: v)
+        self.assertGreater(capped["top"], plain["top"])
+        self.assertEqual(capped["left"], plain["left"])
+
+    def test_the_last_column_and_the_last_row_are_edges_too(self):
+        res = diagram.group_reserve(
+            self.ROW, [{"blocks": ["d"]}], lambda v: v)
+        self.assertEqual(res["right"], diagram.GROUP_PAD_MM)
+        self.assertEqual(res["left"], 0.0)
+        # one row: its only row is both the top and the bottom one
+        self.assertGreater(res["top"], 0.0)
+        self.assertGreater(res["bottom"], 0.0)
+
+    def test_a_group_naming_no_block_of_this_sheet_asks_for_nothing(self):
+        res = diagram.group_reserve(self.ROW, [{"blocks": ["zz"]}],
+                                    lambda v: v)
+        self.assertEqual(set(res.values()), {0.0})
+
+    def test_a_diagram_that_truly_does_not_fit_says_what_it_kept(self):
+        res = diagram.group_reserve(
+            self.ROW, [{"blocks": ["a"], "caption": "X"}], lambda v: v)
+        rects, problem = diagram.lay_grid(
+            self.ROW, (0.0, 0.0, 150.0, 40.0), lambda v: v, reserve=res)
+        self.assertIsNone(rects)
+        self.assertIn("does not fit", problem)
+        self.assertIn("margin", problem)
+        self.assertIn("group frames", problem)
+
+    def test_an_area_the_margins_swallow_says_so_rather_than_drawing(self):
+        rects, problem = diagram.lay_grid(
+            self.ROW, (0.0, 0.0, 6.0, 6.0), lambda v: v)
+        self.assertIsNone(rects)
+        self.assertIn("does not fit", problem)
+
+
+class TheBorderIsNotADrawingLineTest(unittest.TestCase):
+    """And the finished sheet is read back for it: a box drawn flush
+    with the border merges with the frame, and the check that exists for
+    how a sheet LOOKS said nothing (issue #68)."""
+
+    AREA = (0.0, 0.0, 100.0, 100.0)
+
+    def sheet(self, x0):
+        box = mw.polyline([(x0, 10.0), (40.0, 10.0), (40.0, 30.0),
+                           (x0, 30.0)], closed=True, props=mw.P)
+        return f"MUSACAD 14\n{box}\nEND\n"
+
+    def faults(self, x0, **kw):
+        return [f["kind"] for f in layout_check.check_sheet(
+            self.sheet(x0), self.AREA, 1.0, **kw)]
+
+    def test_a_box_on_the_border_is_reported(self):
+        self.assertIn("ink-on-border", self.faults(0.0, ink_area=self.AREA))
+
+    def test_so_is_ink_past_it(self):
+        found = layout_check.check_sheet(
+            self.sheet(-5.0), self.AREA, 1.0, ink_area=self.AREA)
+        said = " ".join(f["what"] for f in found)
+        self.assertIn("ink-on-border", [f["kind"] for f in found])
+        self.assertIn("past", said)
+
+    def test_a_box_that_keeps_its_distance_is_not(self):
+        self.assertNotIn("ink-on-border",
+                         self.faults(10.0, ink_area=self.AREA))
+
+    def test_a_sheet_that_states_no_ink_area_is_asked_nothing(self):
+        """A part sheet's ink is placed view by view, not laid out to an
+        area: this is the diagram sheet's own rule."""
+        self.assertNotIn("ink-on-border", self.faults(0.0))
+
+    def test_the_finding_says_where_and_how_near(self):
+        found = layout_check.check_sheet(
+            self.sheet(0.5), self.AREA, 1.0, ink_area=self.AREA)
+        said = [f["what"] for f in found if f["kind"] == "ink-on-border"][0]
+        self.assertIn("0.5 printed mm", said)
+        self.assertIn("border", said)
+
+    def test_the_pipelines_OWN_furniture_is_not_the_drawings_ink(self):
+        """The template's border runs along that edge itself."""
+        rec = [l for l in self.sheet(0.0).splitlines()
+               if l.startswith("POLYLINE")][0]
+        self.assertNotIn("ink-on-border",
+                         self.faults(0.0, ink_area=self.AREA,
+                                     furniture=[rec]))
+
+
 # -------------------------------------------------------- the connectors
 
 class WhereTheArrowsRunTest(unittest.TestCase):
@@ -367,6 +548,9 @@ class WhatTheSheetMustPrintTest(unittest.TestCase):
 
 # -------------------------------------------------------- the whole sheet
 
+SPEC_GROUP_BLOCKS = ["supply", "filter"]
+
+
 class TheFinishedSheetTest(unittest.TestCase):
     """The sample sheet, built through the real builder and read back."""
 
@@ -393,6 +577,51 @@ class TheFinishedSheetTest(unittest.TestCase):
 
     def test_nothing_was_left_unplaced(self):
         self.assertEqual(self.info["layout"]["unresolved"], [])
+
+    def test_the_sheet_states_the_room_its_ink_was_given(self):
+        """The layout check cannot read it off the file: a .musa does
+        not say where the drawing area ends (issue #68)."""
+        area = self.info["ink_area"]
+        self.assertIsNotNone(area)
+        sheet = self.info["sheet_area"]
+        self.assertTrue(sheet[0] <= area[0] and area[2] <= sheet[2]
+                        and sheet[1] <= area[1] and area[3] <= sheet[3])
+
+    def test_no_box_of_it_stands_on_the_border(self):
+        """The group frames the first two blocks of the row — an EDGE
+        block, which is what used to kill the sheet (issue #68)."""
+        self.assertEqual([g["blocks"] for g in self.sample.SPEC["groups"]],
+                         [SPEC_GROUP_BLOCKS])
+        faults = layout_check.faults(layout_check.check_sheet(
+            self.text, self.info["sheet_area"], 1.0,
+            blocks=self.info["blocks"], furniture=self.info["furniture"],
+            ink_area=self.info["ink_area"]))
+        self.assertEqual(faults, [], layout_check.report(faults))
+
+    def test_and_draw_asks_the_same_question_of_the_finished_file(self):
+        """Through sheet_layout_check itself, which is what /draw runs:
+        the ctx carries the area, so a sheet with ink on the border is
+        reported without anybody passing it in."""
+        import re
+        ctx = self.sample_ctx()
+        path = Path(self.tmp.name) / "onborder.musa"
+        edge = mw.polyline(
+            [(ctx.draw_area[0], ctx.draw_area[1] + ctx.mm(20.0)),
+             (ctx.draw_area[0] + ctx.mm(30.0),
+              ctx.draw_area[1] + ctx.mm(20.0))], props=mw.P)
+        path.write_text(re.sub(r"\nEND\s*$", f"\n{edge}\nEND\n",
+                               ctx.render()))
+        live, _waived, _warn = draw.sheet_layout_check(ctx, path)
+        self.assertIn("ink-on-border", [f["kind"] for f in live])
+
+    def sample_ctx(self):
+        tpl = Path(self.tmp.name) / "tpl_check.musa"
+        import widen_template
+        widen_template.widen(ROOT / "templates" / "template.musa", tpl,
+                             "A3", "landscape")
+        m = self.sample.manifest(tpl)
+        ctx, _r, _l, _meta = draw.build_diagram_sheet(m, self.sample.SPEC)
+        return ctx
         self.assertEqual(self.info["layout"]["faults"], [])
 
     def test_every_stated_label_prints(self):
@@ -417,7 +646,7 @@ class TheFinishedSheetTest(unittest.TestCase):
 
     def test_the_boxes_and_the_words_are_really_on_it(self):
         printed = verify.printed_texts(self.text)
-        self.assertIn("FEED PUMP\n1.5 kW", printed)
+        self.assertIn("FEED PUMP P-301\n1.5 kW", printed)
         self.assertTrue(any("COMMISSIONING SEQUENCE" in p for p in printed))
 
     def test_nothing_lands_on_the_title_block(self):

@@ -155,6 +155,10 @@ ARROW_HALF = 0.18       # dimstyle; half-width as a fraction of its length
 # already the box the writer sized the text to, and both sides estimate
 # the same stroke font, so only a real overflow is a finding
 CELL_SLOP_MM = 0.15
+# how near the drawing's own ink may come to the edge of the room it was
+# given (issue #68): a line ON the sheet's border merges with it, so the
+# box it belongs to loses the side it is drawn with
+BORDER_CLEAR_MM = 1.0
 CROWD_MM = 0.8          # two annotations closer than this read as one
 # ... and so do two closer than this FRACTION of their height, whatever
 # the sheet's text size: the lines of one callout's own stack stand 0.8
@@ -556,7 +560,8 @@ SYMBOL_KINDS = ("POLYLINE", "CIRCLE", "ARC", "HATCH")
 
 def check_sheet(musa_text: str, draw_area, unit_mm=1.0, table_band=None,
                 where="", boxes=(), blocks=(), furniture=(),
-                cells=(), details=(), labels=()) -> list[dict]:
+                cells=(), details=(), labels=(),
+                ink_area=None) -> list[dict]:
     """Every layout fault this sheet carries.
 
     `draw_area` is the sheet's own drawing area and `unit_mm` how many
@@ -596,7 +601,14 @@ def check_sheet(musa_text: str, draw_area, unit_mm=1.0, table_band=None,
     reports the overflow and prints the text at the floor anyway — but
     only /draw's own exit message carried that, so a REMARKS value 2.6
     times its column wide went out over the WEIGHT cell and past the
-    table's right-hand border with a clean layout report."""
+    table's right-hand border with a clean layout report.
+
+    `ink_area` is the room this sheet's own ink was given, on a sheet
+    whose ink is laid out to an area rather than placed view by view — a
+    diagram sheet (issue #68). Ink at that edge merges with the sheet's
+    own border line, and a box that merges with the frame has lost the
+    side it is drawn with; a .musa does not say where the edge is, so
+    the engine states it."""
     recs = parse(musa_text)
     u = lambda mm: mm / unit_mm if unit_mm else mm        # noqa: E731
 
@@ -682,17 +694,17 @@ def check_sheet(musa_text: str, draw_area, unit_mm=1.0, table_band=None,
     own = {_seg_key(a, b)
            for r in (parse("\n".join(furniture)) if furniture else ())
            for a, b in segments(r)}
+    drawn = [(a, b, "")
+             for r in recs
+             if not r.anno
+             and r.kind in ("LINE", "POLYLINE", "ARC", "CIRCLE")
+             for a, b in segments(r)
+             if _seg_key(a, b) not in own]
     for name, rect in ((("the parts table", table_band),)
                       + tuple(("the " + n, r) for n, r in blocks)):
         if rect is None:
             continue
         worst, deepest, whose = None, 0.0, ""
-        drawn = [(a, b, "")
-                 for r in recs
-                 if not r.anno
-                 and r.kind in ("LINE", "POLYLINE", "ARC", "CIRCLE")
-                 for a, b in segments(r)
-                 if _seg_key(a, b) not in own]
         # A DIMENSION'S OWN LINES ARE DRAWN INK TOO (issue #57): this loop
         # read the sheet's LINE, POLYLINE, ARC and CIRCLE records, and a
         # DIM draws neither of those — MusaCAD draws its dimension line
@@ -717,6 +729,32 @@ def check_sheet(musa_text: str, draw_area, unit_mm=1.0, table_band=None,
                 f"the drawing is drawn into {name}: ink{whose} at "
                 f"{worst[0][0] * unit_mm:.0f}, {worst[0][1] * unit_mm:.0f} mm "
                 f"reaches {deepest * unit_mm:.1f} printed mm into it")
+
+    # 0a. THE DRAWING'S OWN INK ON THE BORDER (issue #68). A diagram's
+    # boxes are spread over the room the sheet gives them, and that room
+    # ends at the sheet's own frame: a box laid out flush with it has no
+    # side of its own there, and a group frame round that box has nowhere
+    # to go at all. Only a sheet that states the area its ink was laid
+    # out in is asked.
+    if ink_area is not None:
+        clear = u(BORDER_CLEAR_MM)
+        worst, least = None, None
+        for a, b, _n in drawn:
+            for pt in (a, b):
+                d = min(pt[0] - ink_area[0], ink_area[2] - pt[0],
+                        pt[1] - ink_area[1], ink_area[3] - pt[1])
+                if d < clear and (least is None or d < least):
+                    worst, least = pt, d
+        if worst is not None:
+            how = (f"reaches {-least * unit_mm:.1f} printed mm past"
+                   if least < 0 else
+                   f"stands {least * unit_mm:.1f} printed mm from")
+            add("ink-on-border",
+                f"the drawing's own ink at {worst[0] * unit_mm:.0f}, "
+                f"{worst[1] * unit_mm:.0f} mm {how} the edge of the room "
+                "it was given — it merges with the sheet's own border and "
+                "loses the line it is drawn with (keep "
+                f"{BORDER_CLEAR_MM:.1f} mm clear)")
 
     # 0b. a parts-table cell printed wider than its own column (#48)
     for r in recs:

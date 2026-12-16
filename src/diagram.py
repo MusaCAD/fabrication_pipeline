@@ -44,6 +44,9 @@ BOX_PAD_MM = 3.0           # white space inside the box, round the words
 MIN_BOX_W_MM = 24.0        # a box narrower than this reads as a connector
 MIN_GAP_MM = 12.0          # the room an arrow and its label need between
 MAX_GAP_MM = 45.0          # beyond this the arrows read as stray lines
+BOX_MARGIN_MM = 4.0        # clear room between the outermost boxes and the
+                           # drawing area's edge: a box ON the sheet's own
+                           # border line has no side of its own (issue #68)
 PANEL_TEXT_MM = 2.5        # a text panel's own words
 PANEL_HEAD_MM = 3.0
 PANEL_FRAC = 0.30          # of the drawing area, per panel band
@@ -117,12 +120,59 @@ def box_size(blocks: list[dict], u, text_mm=BOX_TEXT_MM):
             max(n_lines * pitch + 2 * pad, 2 * pitch))
 
 
-def lay_grid(blocks, area, u, text_mm=BOX_TEXT_MM):
+def group_reserve(blocks, groups, u, caption_mm=CONN_LABEL_MM):
+    """The room the grid has to leave OUTSIDE the outermost boxes, per
+    edge, for the group frames drawn round them (issue #68).
+
+    A frame stands GROUP_PAD_MM clear of the boxes it frames, and its
+    caption goes above it or below it, so a group framing a block in the
+    first or last column — or the top or bottom row — needs that room on
+    that side of the grid. Asked for before the grid is laid out, the
+    gaps pay for it; asked for afterwards, as it used to be, the frame
+    has nowhere to go and a diagram with plenty of room dies."""
+    out = {k: 0.0 for k in ("left", "right", "top", "bottom")}
+    if not blocks:
+        return out
+    places = grid_places(blocks)
+    rows = max(r for r, _c in places.values()) + 1
+    cols = max(c for _r, c in places.values()) + 1
+    pad = u(GROUP_PAD_MM)
+    # the caption band above or below a frame: its own gap and its ink
+    cap = u(1.6) + u(caption_mm) * 1.4
+    for g in groups or []:
+        ids = [b for b in (g.get("blocks") or []) if b in places]
+        if not ids:
+            continue
+        rs = [places[i][0] for i in ids]
+        cs = [places[i][1] for i in ids]
+        capped = pad + (cap if str(g.get("caption") or "") else 0.0)
+        if min(cs) == 0:
+            out["left"] = max(out["left"], pad)
+        if max(cs) == cols - 1:
+            out["right"] = max(out["right"], pad)
+        if min(rs) == 0:                       # row 0 is the TOP row
+            out["top"] = max(out["top"], capped)
+        if max(rs) == rows - 1:
+            out["bottom"] = max(out["bottom"], capped)
+    return out
+
+
+def lay_grid(blocks, area, u, text_mm=BOX_TEXT_MM, reserve=None):
     """Box rects for every block, centred in `area`, or (None, problem).
 
     The gaps take whatever room the boxes leave, clamped to the range an
     arrow reads in; a grid that still will not fit says so, naming the
-    paper it would need."""
+    paper it would need.
+
+    THE GRID KEEPS OFF THE EDGE (issue #68). The gaps used to take
+    everything the boxes left, so whenever the gap came out under
+    MAX_GAP_MM the grid filled the area exactly and the outermost boxes
+    sat ON its edge — which is the sheet's own border line, so the box
+    merged with the frame and lost the side it is drawn with, and a
+    group frame round such a box could not be placed at all. The room
+    the sheet needs out there — BOX_MARGIN_MM, plus whatever `reserve`
+    states per edge (group_reserve) — comes off the area FIRST, and the
+    gaps shrink to pay for it."""
     if not blocks:
         return {}, None
     places = grid_places(blocks)
@@ -130,6 +180,12 @@ def lay_grid(blocks, area, u, text_mm=BOX_TEXT_MM):
     cols = max(c for _r, c in places.values()) + 1
     bw, bh = box_size(blocks, u, text_mm)
     ax0, ay0, ax1, ay1 = area
+    res = dict(reserve or {})
+    m = u(BOX_MARGIN_MM)
+    ax0 += m + res.get("left", 0.0)
+    ax1 -= m + res.get("right", 0.0)
+    ay0 += m + res.get("bottom", 0.0)
+    ay1 -= m + res.get("top", 0.0)
     aw, ah = ax1 - ax0, ay1 - ay0
 
     def gap(span, n, box):
@@ -143,11 +199,15 @@ def lay_grid(blocks, area, u, text_mm=BOX_TEXT_MM):
     w = cols * bw + (cols - 1) * gx
     h = rows * bh + (rows - 1) * gy
     if w > aw + 1e-6 or h > ah + 1e-6:
+        kept = ("the margin the boxes keep from the border"
+                + (" and the group frames round them"
+                   if any(res.values()) else ""))
         return None, (
             f"the diagram does not fit: {cols} x {rows} boxes of "
             f"{bw / u(1.0):.0f} x {bh / u(1.0):.0f} mm with the arrows "
             f"between them need {w / u(1.0):.0f} x {h / u(1.0):.0f} mm and "
-            f"the drawing area is {aw / u(1.0):.0f} x {ah / u(1.0):.0f} mm "
+            f"the room left for them is {max(aw, 0.0) / u(1.0):.0f} x "
+            f"{max(ah, 0.0) / u(1.0):.0f} mm, after {kept} "
             "— use a bigger paper, shorter labels, or fewer blocks a row")
     x0 = ax0 + (aw - w) / 2.0
     y1 = ay1 - (ah - h) / 2.0

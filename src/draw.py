@@ -9825,7 +9825,12 @@ def build_diagram_sheet(m: dict, spec: dict):
         meta["panels"] += 1
 
     blocks = list(spec.get("blocks") or [])
-    rects, problem = diagram.lay_grid(blocks, free, ctx.mm)
+    # the grid keeps room for what is drawn OUTSIDE the outermost boxes
+    # (issue #68): the margin every box keeps from the border, and the
+    # frame and caption of a group that frames an edge block
+    rects, problem = diagram.lay_grid(
+        blocks, free, ctx.mm,
+        reserve=diagram.group_reserve(blocks, spec.get("groups"), ctx.mm))
     if problem:
         die(f"{who}: {problem}")
     for b in blocks:
@@ -9861,6 +9866,11 @@ def build_diagram_sheet(m: dict, spec: dict):
         ctx.entities += place_notes(ctx, layout, notes, 0.0)
     ctx._own_labels = list(layout.labels)
     ctx.furniture = list(getattr(ctx, "furniture", []))
+    # what the layout check measures this sheet's own ink against: a
+    # diagram's boxes are laid out in the drawing area, so ink at its
+    # edge merges with the sheet's own border (issue #68). A .musa does
+    # not say where that edge is; the engine does.
+    ctx._ink_area = ctx.draw_area
     return ctx, replaced, layout.report(), meta
 
 
@@ -9876,7 +9886,8 @@ def sheet_layout_check(ctx, path: Path, waivers=None):
         furniture=getattr(ctx, "furniture", ()),
         cells=getattr(ctx, "_table_cells", ()),
         details=getattr(ctx, "_detail_circles", ()),
-        labels=getattr(ctx, "_own_labels", ()))
+        labels=getattr(ctx, "_own_labels", ()),
+        ink_area=getattr(ctx, "_ink_area", None))
     live, waived_ = verify.waived(layout_check.faults(found), waivers)
     return live, waived_, layout_check.warnings(found)
 

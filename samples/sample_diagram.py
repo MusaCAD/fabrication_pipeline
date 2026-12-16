@@ -41,11 +41,13 @@ SPEC = {
     "description": "FILTRATION SKID\nSCHEMATIC",
     "paper": "A3L",
     "blocks": [
-        {"id": "supply", "at": [0, 0], "label": ["RAW WATER", "SUPPLY"]},
-        {"id": "filter", "at": [0, 1], "label": ["BAG FILTER", "50 MICRON"]},
-        {"id": "pump", "at": [0, 2], "label": ["FEED PUMP", "1.5 kW"]},
-        {"id": "vessel", "at": [0, 3], "label": ["PRESSURE", "VESSEL"]},
-        {"id": "panel", "at": [1, 2], "label": ["CONTROL", "PANEL"]},
+        {"id": "supply", "at": [0, 0],
+         "label": ["RAW WATER", "SUPPLY TANK T-101"]},
+        {"id": "filter", "at": [0, 1],
+         "label": ["BAG FILTER F-201", "50 MICRON"]},
+        {"id": "pump", "at": [0, 2], "label": ["FEED PUMP P-301", "1.5 kW"]},
+        {"id": "vessel", "at": [0, 3], "label": ["PRESSURE VESSEL", "V-401"]},
+        {"id": "panel", "at": [1, 2], "label": ["CONTROL PANEL", "CP-01"]},
     ],
     "connectors": [
         {"from": "supply", "to": "filter", "label": "DN50"},
@@ -55,7 +57,10 @@ SPEC = {
         {"from": "panel", "to": "vessel", "label": "PT SIGNAL"},
     ],
     "groups": [
-        {"blocks": ["pump", "vessel"], "caption": "SKID FRAME"},
+        # the first two blocks of the row: a group round an EDGE block,
+        # which the grid has to keep room for before it lays itself out
+        # (issue #68)
+        {"blocks": ["supply", "filter"], "caption": "INLET SKID"},
     ],
     "panels": [
         {"at": "right", "heading": "COMMISSIONING SEQUENCE", "items": [
@@ -108,6 +113,8 @@ def build(outdir: Path) -> dict:
     return {"musa": musa, "window": ctx.window, "paper": ctx.paper,
             "orientation": ctx.orientation, "sheet_area": ctx.sheet_area,
             "blocks": list(ctx.blocks), "furniture": list(ctx.furniture),
+            "labels": list(getattr(ctx, "_own_labels", [])),
+            "ink_area": getattr(ctx, "_ink_area", None),
             "layout": lay, "replaced": replaced, "report": meta}
 
 
@@ -119,7 +126,8 @@ def check(info: dict) -> tuple[list, list]:
     values = verify.check_diagram(SPEC, text, tpl_texts)
     found = layout_check.check_sheet(
         text, info["sheet_area"], 1.0, blocks=info["blocks"],
-        furniture=info["furniture"])
+        furniture=info["furniture"], labels=info["labels"],
+        ink_area=info["ink_area"])
     return values, layout_check.faults(found)
 
 

@@ -220,6 +220,13 @@ detail that the band cannot hold goes there instead of failing the sheet.
   layout check reading how it came out. It has no scale, so SCALE reads
   NTS. A diagram that does not fit fails naming what did not fit, in
   millimetres, rather than drawing over the title block.
+- The grid keeps a clear margin from the drawing area's edge, which is
+  the sheet's own border: a box drawn flush with it merges with the
+  frame and loses the side it is drawn with. Where a group frames a
+  block in the first or last column (or the top or bottom row), the room
+  for its frame and caption comes off the area before the grid is laid
+  out and the gaps pay for it. The layout check reads it back off the
+  finished sheet as `ink-on-border`.
 
 ### A half section
 
