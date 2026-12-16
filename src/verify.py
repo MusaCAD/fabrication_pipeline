@@ -49,7 +49,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import musa_writer as mw  # noqa: E402  (needs the path above)
+import diagram  # noqa: E402  (needs the path above)
+import musa_writer as mw  # noqa: E402
 
 TEXT_RECORDS = ("MTEXT", "TEXT", "LEADER")
 
@@ -307,6 +308,39 @@ def _blobs(printed: list[str]) -> tuple[str, str]:
     top-down — so a claim that survived wrapping matches exactly, without
     giving up on word ORDER the way a bag of words would."""
     return " ".join(printed), " ".join(reversed(printed))
+
+
+def stated_diagram_values(spec: dict) -> list[dict]:
+    """Every value a DIAGRAM sheet states (issue #63): each box's label,
+    each connector's, each text panel's heading and items, each group
+    frame's caption, its own notes and its own title block.
+
+    There is no model behind such a sheet, so the manifest IS the drawing:
+    a label dropped on the way to the paper could be found nowhere else,
+    and the sheet itself cannot tell anybody what it was meant to say."""
+    out = []
+
+    def add(kind, text, where=""):
+        t = shown(text)
+        if t and t != "None":
+            out.append({"kind": kind, "text": t, "where": where})
+
+    for text in diagram.claims(spec):
+        add("diagram label", text)
+    for note in spec.get("fab_notes") or []:
+        add("note", note)
+    add("title block", spec.get("description"), "description")
+    add("title block", spec.get("drg_no"), "drg_no")
+    add("title block", "SCALE : NTS", "scale")
+    return out
+
+
+def check_diagram(spec: dict, musa_text: str,
+                  template_texts=()) -> list[dict]:
+    """Compare a diagram sheet with what the manifest states. It carries
+    no dimensions and no part, so there is nothing to read but its text."""
+    return check_sheet({}, {}, musa_text, (), None, template_texts,
+                       claims=stated_diagram_values(spec))
 
 
 def check_assembly(m: dict, asm: dict, musa_text: str, dims=(), bbox=None,

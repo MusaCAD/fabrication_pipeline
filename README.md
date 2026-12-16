@@ -210,6 +210,52 @@ detail that the band cannot hold goes there instead of failing the sheet.
   and so were read by nothing — and it measures every table cell's
   printed ink against its own column. A cell wraps harder before it gives up, then refuses; /export
   will not plot a sheet drawn with something the engine could not place.
+- A DIAGRAM sheet explains a system rather than a part, and has no model
+  behind it: labelled boxes on a simple grid or a left-to-right flow,
+  arrows between them, numbered or bulleted text panels in a named region
+  of the sheet, and an optional group frame with a caption. It takes the
+  project's own title block and the paper it asks for, goes through the
+  same layout engine and the same zero-overlap rule, and is read by both
+  checks — the value check confirming every stated label prints, the
+  layout check reading how it came out. It has no scale, so SCALE reads
+  NTS. A diagram that does not fit fails naming what did not fit, in
+  millimetres, rather than drawing over the title block.
+
+### A diagram sheet
+
+A manifest states them in `diagram_sheets`, and a manifest of nothing but
+diagrams needs no analysis and no model at all:
+
+```json
+"diagram_sheets": [{
+  "kind": "diagram",
+  "drg_no": "RES-XX-SCH-01",
+  "description": "FILTRATION SKID\nSCHEMATIC",
+  "paper": "A3L",
+  "blocks": [
+    {"id": "supply", "at": [0, 0], "label": ["RAW WATER", "SUPPLY"]},
+    {"id": "pump",   "flow": 2,    "label": ["FEED PUMP", "1.5 kW"]}
+  ],
+  "connectors": [
+    {"from": "supply", "to": "pump", "label": "DN50", "arrow": "one"}
+  ],
+  "groups": [{"blocks": ["pump"], "caption": "SKID FRAME"}],
+  "panels": [{"at": "right", "heading": "COMMISSIONING SEQUENCE",
+              "ordered": true, "items": ["CLOSE ALL DRAIN VALVES."]}],
+  "fab_notes": ["ALL PIPEWORK SCH 40 UNLESS NOTED."]
+}]
+```
+
+A block states `at` ([row, col]) or `flow` (a place in a left-to-right
+row) or neither, and then takes the next free cell. Every box is one
+size, so the grid states no hierarchy nobody asked for. A connector's
+`arrow` is `one`, `two` or `none` and its `route` is `auto`, `hv` or
+`vh`; boxes in one row or column are joined straight, anything else takes
+one elbow, so every leg is horizontal or vertical and two arrows crossing
+is visible as a crossing. A panel's `at` is `right`, `left`, `top` or
+`bottom`; its words wrap to the band and step down in size before the
+sheet gives up, never below the legibility floor. `samples/sample_diagram.py`
+draws and plots a complete one.
 
 ## Requirements
 
@@ -229,7 +275,8 @@ Build the plot harness once: `tools/build.sh` → `tools/bin/musa_plot`.
 src/          pipeline modules (one per stage + FreeCAD-side scripts)
 tests/        unittest suite (stdlib only; builds throwaway FreeCAD
               fixtures for the assembly checks)
-samples/      sample_sheet.py: a sample sheet through the real composer
+samples/      sample_sheet.py: a sample part sheet through the real
+              composer; sample_diagram.py: a sample diagram sheet (#63)
               (no model, no FreeCAD) + the PDF it produces
 tools/        musa_plot: headless .musa -> PDF harness (paper, scale,
               window, raster stamps) derived from MusaCAD's plot_check;

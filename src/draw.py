@@ -26,6 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import (MANIFESTS_DIR, MUSA_PLOT, OUTPUT_MUSA_DIR,
                     SCRATCH_DIR, analysis_for, die, dump_dims, paper_key,
                     png_size, read_json, run_freecad, today, write_json)
+import diagram
 import fc_tree
 import layout_check
 import musa_writer as mw
@@ -9100,6 +9101,256 @@ def build_assembly_sheet(m, proj, asm=None, tag="assembly"):
     return sheets
 
 
+# ------------------------------------------- the diagram sheet (issue #63)
+# A sheet that explains a SYSTEM and has no model behind it: labelled
+# boxes, arrows between them, numbered steps and a few words. Everything
+# else about it is an ordinary sheet — the project's own title block, the
+# paper it asks for, the same Layout engine and zero-overlap rule, both
+# checks — and the one thing it has not got is a scale, so SCALE reads
+# NTS. The geometry lives in src/diagram.py; what follows turns a plan
+# into ink and places the labels that need free space through the same
+# collision ladder as any other annotation.
+
+# where a connector's own label may sit: perpendicular offsets from its
+# line, nearest first, then a step along the line in either direction
+DIAGRAM_LABEL_OFFSETS_MM = (2.5, 4.5, 7.0, 11.0)
+DIAGRAM_LABEL_SLIDES = (0.0, 0.22, -0.22, 0.38, -0.38)
+
+
+def diagram_box(ctx, layout, block, rect):
+    """One labelled box: its outline in the drawing's own ink, its label
+    centred in it, and the whole box claimed so nothing else lands on it."""
+    h = ctx.mm(diagram.BOX_TEXT_MM)
+    lines = diagram.box_lines(block)
+    cx, cy = (rect[0] + rect[2]) / 2.0, (rect[1] + rect[3]) / 2.0
+    recs = [mw.polyline([(rect[0], rect[1]), (rect[2], rect[1]),
+                         (rect[2], rect[3]), (rect[0], rect[3])],
+                        closed=True, props=mw.P),
+            mw.mtext((cx, cy), "\n".join(lines), h, attach=4,
+                     props=mw.P_ANNO)]
+    layout.claim(rect, f"block-{block['id']}", "anno")
+    layout.labels.append((mw.mtext_ink((cx, cy), lines, h, attach=4),
+                          f"block {block['id']}"))
+    return recs
+
+
+def diagram_arrows(ctx, pts, arrow):
+    """The arrowheads a connector carries: at the `to` end for "one", at
+    both for "two", none for "none"."""
+    if arrow == "none":
+        return []
+    size = ctx.mm(diagram.ARROW_MM)
+    out = []
+    a, b = pts[-2], pts[-1]
+    out += [arrowhead(b, (b[0] - a[0], b[1] - a[1]), size)]
+    if arrow == "two":
+        a, b = pts[1], pts[0]
+        out += [arrowhead(b, (b[0] - a[0], b[1] - a[1]), size)]
+    return out
+
+
+def diagram_connector_ink(ctx, layout, conn, rects):
+    """A connector's line and arrowheads, with every leg claimed as ink: a
+    label put down later has to stand CLEAR of the lines, not on them."""
+    a, b = rects[conn["from"]], rects[conn["to"]]
+    pts = diagram.route(a, b, conn.get("route", "auto"))
+    recs = [mw.polyline(pts, props=mw.P)]
+    recs += diagram_arrows(ctx, pts, conn.get("arrow", "one"))
+    hair = ctx.mm(0.4)
+    for p, q in zip(pts, pts[1:]):
+        layout.claim((min(p[0], q[0]) - hair, min(p[1], q[1]) - hair,
+                      max(p[0], q[0]) + hair, max(p[1], q[1]) + hair),
+                     f"conn-{conn['from']}-{conn['to']}", "anno")
+    return recs, pts
+
+
+def diagram_connector_label(ctx, layout, conn, pts):
+    """A connector's short label, beside its longest leg.
+
+    Tried nearest the line first and then further out, both sides, and
+    then stepped along the leg: a label ON the line reads as part of it,
+    and one over a box reads as that box's."""
+    text = str(conn.get("label") or "")
+    if not text:
+        return [], None
+    h = ctx.mm(diagram.CONN_LABEL_MM)
+    w = mw.text_w(text, h)
+    (p, q) = diagram.longest_leg(pts)
+    vx, vy = q[0] - p[0], q[1] - p[1]
+    ln = math.hypot(vx, vy) or 1.0
+    ux, uy = vx / ln, vy / ln
+    px, py = -uy, ux
+    for slide in DIAGRAM_LABEL_SLIDES:
+        base = (p[0] + vx * (0.5 + slide), p[1] + vy * (0.5 + slide))
+        for off_mm in DIAGRAM_LABEL_OFFSETS_MM:
+            for sign in (1.0, -1.0):
+                d = ctx.mm(off_mm) * sign
+                cx = base[0] + px * d + ux * 0.0
+                cy = base[1] + py * d
+                r = (cx - w / 2.0, cy - h * 0.7, cx + w / 2.0, cy + h * 0.7)
+                if layout.inside(r) and not layout.collides(r):
+                    layout.claim(r, f"conn-label-{text}", "anno")
+                    layout.labels.append(
+                        (mw.mtext_ink((cx, cy), [text], h, attach=4), text))
+                    return [mw.mtext((cx, cy), text, h, attach=4,
+                                     props=mw.P_ANNO)], None
+    return [], (f"the connector label {text!r} has nowhere clear to sit "
+                f"between {conn['from']} and {conn['to']} — shorten it, or "
+                "give the diagram a bigger paper")
+
+
+def diagram_group(ctx, layout, group, rects):
+    """A group frame round several boxes, with its caption.
+
+    The frame is a Center-linetype rectangle (ISO 128-24's convention for
+    a zone that is not an object) and only its EDGES are claimed, so the
+    boxes it frames and the arrows between them keep the room they have.
+    The caption goes above the frame, or below it, or inside its top
+    band — and a group whose caption has nowhere to go says so."""
+    mine = [rects[b] for b in group["blocks"] if b in rects]
+    if not mine:
+        return [], None
+    pad = ctx.mm(diagram.GROUP_PAD_MM)
+    x0 = min(r[0] for r in mine) - pad
+    y0 = min(r[1] for r in mine) - pad
+    x1 = max(r[2] for r in mine) + pad
+    y1 = max(r[3] for r in mine) + pad
+    if not layout.inside((x0, y0, x1, y1)):
+        return [], (f"the group frame round "
+                    f"{', '.join(group['blocks'])} reaches off the drawing "
+                    "area — use a bigger paper or fewer blocks in the group")
+    recs = [mw.polyline([(x0, y0), (x1, y0), (x1, y1), (x0, y1)],
+                        closed=True, props=P_CUTLINE)]
+    hair = ctx.mm(0.4)
+    for edge in ((x0 - hair, y0 - hair, x1 + hair, y0 + hair),
+                 (x0 - hair, y1 - hair, x1 + hair, y1 + hair),
+                 (x0 - hair, y0 - hair, x0 + hair, y1 + hair),
+                 (x1 - hair, y0 - hair, x1 + hair, y1 + hair)):
+        layout.claim(edge, "group-frame", "anno")
+    cap = str(group.get("caption") or "")
+    if not cap:
+        return recs, None
+    h = ctx.mm(diagram.CONN_LABEL_MM)
+    w = mw.text_w(cap, h)
+    gap = ctx.mm(1.6)
+    for cy in (y1 + gap + h * 0.7, y0 - gap - h * 0.7, y1 - gap - h * 0.7):
+        r = (x0, cy - h * 0.7, x0 + w, cy + h * 0.7)
+        if layout.inside(r) and not layout.collides(r):
+            layout.claim(r, f"group-caption-{cap}", "anno")
+            layout.labels.append((mw.mtext_ink((x0, cy), [cap], h, attach=3),
+                                  cap))
+            return recs + [mw.mtext((x0, cy), cap, h, attach=3,
+                                    props=mw.P_ANNO)], None
+    return recs, (f"the group caption {cap!r} has nowhere clear to sit by "
+                  "its own frame — shorten it or use a bigger paper")
+
+
+def diagram_panel(ctx, layout, panel, band):
+    """A text panel — a heading and a numbered or bulleted list — in the
+    band its region gives it.
+
+    The words wrap to the band and the text steps down to the legibility
+    floor before the panel gives up; a panel that still does not fit fails
+    the sheet naming itself, because a step nobody can read is a step
+    nobody follows."""
+    pad = ctx.mm(diagram.PANEL_PAD_MM)
+    width = (band[2] - band[0]) - 2 * pad
+    lines, height, h = diagram.panel_block(panel, width, ctx.mm)
+    who = str(panel.get("heading") or (panel.get("items") or ["panel"])[0])
+    if lines is None:
+        return [], (f"the text panel {who!r} does not fit the "
+                    f"{panel.get('at', 'right')} band "
+                    f"({width / ctx.mm(1.0):.0f} mm wide) even at the "
+                    f"{diagram.TEXT_FLOOR_MM} mm text floor — shorten the "
+                    "items or use a bigger paper")
+    if height > (band[3] - band[1]) - 2 * pad:
+        return [], (f"the text panel {who!r} is "
+                    f"{height / ctx.mm(1.0):.0f} mm tall and its "
+                    f"{panel.get('at', 'right')} band holds "
+                    f"{((band[3] - band[1]) - 2 * pad) / ctx.mm(1.0):.0f} mm "
+                    "— fewer items, another region, or a bigger paper")
+    x = band[0] + pad
+    y = band[3] - pad
+    rect = (x, y - height, x + max(mw.text_w(ln, h) for ln in lines), y)
+    if not layout.inside(rect) or layout.collides(rect):
+        return [], (f"the text panel {who!r} cannot be placed in the "
+                    f"{panel.get('at', 'right')} band without overlapping "
+                    "what is already on the sheet")
+    layout.claim(rect, f"panel-{who}", "anno")
+    layout.labels.append((rect, who))
+    return [mw.mtext((x, y), "\n".join(lines), h, attach=0,
+                     props=mw.P_ANNO)], None
+
+
+def build_diagram_sheet(m: dict, spec: dict):
+    """One diagram sheet (issue #63): (ctx, replaced fields, layout
+    report, meta).
+
+    Order matters and is standard practice: the text panels claim their
+    named bands first, the boxes are laid out in what is left, the arrows
+    are drawn and claimed as ink, and only then are the labels that need
+    free space placed — a connector's own label and a group's caption —
+    so each is tested against every line already on the sheet."""
+    sheet = dict(spec, scale="1:1", scale_label="NTS")
+    ctx = sheet_context(m, sheet, 1, 1)
+    ctx.dimstyles = sheet_dimstyles(ctx)
+    layout = Layout(ctx)
+    replaced = ctx.add_template(titleblock_replacements(m, sheet),
+                                positional=rev_row_positional(m, spec, ctx))
+    ctx.entities += mw.date_records(ctx, today())
+    who = str(spec.get("drg_no") or "diagram")
+    meta = {"blocks": 0, "connectors": 0, "panels": 0, "groups": 0,
+            "labels": 0}
+
+    panels = list(spec.get("panels") or [])
+    bands, free = diagram.panel_regions(panels, ctx.draw_area, ctx.mm)
+    for panel, band in bands:
+        recs, problem = diagram_panel(ctx, layout, panel, band)
+        if problem:
+            die(f"{who}: {problem}")
+        ctx.entities += recs
+        meta["panels"] += 1
+
+    blocks = list(spec.get("blocks") or [])
+    rects, problem = diagram.lay_grid(blocks, free, ctx.mm)
+    if problem:
+        die(f"{who}: {problem}")
+    for b in blocks:
+        r = rects[b["id"]]
+        if not layout.inside(r):
+            die(f"{who}: the box {b['id']!r} lands off the drawing area — "
+                "use a bigger paper or fewer blocks")
+        ctx.entities += diagram_box(ctx, layout, b, r)
+        meta["blocks"] += 1
+
+    conns = list(spec.get("connectors") or [])
+    routes = []
+    for c in conns:
+        recs, pts = diagram_connector_ink(ctx, layout, c, rects)
+        ctx.entities += recs
+        routes.append((c, pts))
+        meta["connectors"] += 1
+    for group in spec.get("groups") or []:
+        recs, problem = diagram_group(ctx, layout, group, rects)
+        if problem:
+            die(f"{who}: {problem}")
+        ctx.entities += recs
+        meta["groups"] += 1
+    for c, pts in routes:
+        recs, problem = diagram_connector_label(ctx, layout, c, pts)
+        if problem:
+            die(f"{who}: {problem}")
+        ctx.entities += recs
+        meta["labels"] += len(recs)
+
+    notes = spec.get("fab_notes") or []
+    if notes:
+        ctx.entities += place_notes(ctx, layout, notes, 0.0)
+    ctx._own_labels = list(layout.labels)
+    ctx.furniture = list(getattr(ctx, "furniture", []))
+    return ctx, replaced, layout.report(), meta
+
+
 def sheet_layout_check(ctx, path: Path, waivers=None):
     """Read a finished sheet back and report what it LOOKS like (issue
     #22). Returns (live faults, waived, warnings)."""
@@ -9130,14 +9381,27 @@ def main() -> None:
         # per-project title block: same sheet geometry, different company
         mw.use_template(mw.resolve_template(m["template"]))
         print(f"template: {m['template']}")
-    # the analysis this manifest was made from: a drawing set has one per
-    # assembly, and reports/analysis.json is only the latest (issue #45)
-    analysis_path = analysis_for(m)
-    if not analysis_path.exists():
-        die(f"no {analysis_path} — the manifest names an analysis this "
-            "project does not have; /analyse that assembly again")
-    m["_analysis_path"] = str(analysis_path)
-    analysis = read_json(analysis_path)
+    # A SHEET WITH NO MODEL BEHIND IT (issue #63): a diagram sheet explains
+    # a system rather than a part, so a manifest that states nothing but
+    # diagrams has no analysis to read and nothing to project. One that
+    # states parts or an assembly is read exactly as before.
+    m.setdefault("parts", [])
+    diagrams = diagram.sheets(m)
+    has_model = bool(m["parts"] or m.get("assembly_sheet")
+                     or m.get("sub_assembly_sheets"))
+    if not (has_model or diagrams):
+        die("the manifest draws nothing: no parts, no assembly sheet and no "
+            "diagram sheets")
+    analysis = {"assembly": {}, "parts": []}
+    if has_model:
+        # the analysis this manifest was made from: a drawing set has one
+        # per assembly, and reports/analysis.json is only the latest (#45)
+        analysis_path = analysis_for(m)
+        if not analysis_path.exists():
+            die(f"no {analysis_path} — the manifest names an analysis this "
+                "project does not have; /analyse that assembly again")
+        m["_analysis_path"] = str(analysis_path)
+        analysis = read_json(analysis_path)
 
     # WHAT A LOCATION DIM MUST STATE (issue #58): the lock asks for it, but
     # /draw may be pointed at any manifest file, and a dim without a `side`
@@ -9151,7 +9415,7 @@ def main() -> None:
     if bad:
         die("cannot draw:\n  - " + "\n  - ".join(bad))
 
-    proj = run_projections(m, analysis)
+    proj = run_projections(m, analysis) if has_model else {}
     OUTPUT_MUSA_DIR.mkdir(parents=True, exist_ok=True)
 
     # how many assembly DRAWINGS this manifest carries: the general
@@ -9179,7 +9443,7 @@ def main() -> None:
     # leader with no clean knee left (issues #30, #32)
     engine_faults: list = []
     expanded = [(pv, sfx) for part in drawn for pv, sfx in part_sheets(part)]
-    total = len(expanded) + n_asm
+    total = len(expanded) + n_asm + len(diagrams)
     for idx, (part, sfx) in enumerate(expanded, start=1):
         ctx, replaced, lay = build_part_sheet(m, part, proj)
         stamp_rects[part["drg_no"] + sfx] = ctx._stamp_rect
@@ -9314,6 +9578,43 @@ def main() -> None:
             # the table did not fit as asked: say which fallback was used
             print(f"  parts table ({tbl['rows']} rows): "
                   + "; ".join(tbl["fallbacks"]))
+    # the DIAGRAM sheets (issue #63): boxes, arrows and words with no model
+    # behind them. Plotted, value-checked and layout-checked like any other
+    # sheet; the one thing they have not got is a scale, so SCALE reads NTS
+    # while the sheet itself is plotted 1:1.
+    for spec in diagrams:
+        ctx, replaced, lay, meta = build_diagram_sheet(m, spec)
+        drg = spec["drg_no"]
+        out = OUTPUT_MUSA_DIR / f"{drg}.musa"
+        out.write_text(ctx.render())
+        lay_live, lay_waived, lay_warn = sheet_layout_check(
+            ctx, out, spec.get("layout_waivers") or m.get("layout_waivers"))
+        layout_findings += [f"{drg}: {ln}"
+                            for ln in layout_check.report(lay_live)]
+        layout_warnings += [f"{drg}: {ln}"
+                            for ln in layout_check.report(lay_warn)]
+        values = verify.check_diagram(spec, out.read_text(), tpl_texts)
+        live, done = verify.waived(
+            values, spec.get("value_waivers") or m.get("value_waivers"))
+        value_findings += [f"{drg}: {ln}" for ln in verify.report(live)]
+        sheets.append({
+            "file": str(out), "drg_no": drg, "kind": "diagram",
+            "description": spec["description"],
+            "scale": "1:1", "scale_label": "NTS",
+            "window": ctx.window, "paper": ctx.paper,
+            "orientation": ctx.orientation,
+            "layout_faults": lay_live, "layout_waived": lay_waived,
+            "layout_warnings": lay_warn,
+            "template_problems": list(getattr(ctx, "field_overflow", [])),
+            "replaced_fields": replaced, "layout": lay,
+            "values": live, "values_waived": done,
+            "diagram_report": meta, "logo": ctx.logo_stamp()})
+        if lay["unresolved"]:
+            problems.append(f"{drg}: {lay['unresolved']}")
+        engine_faults += [f"{drg}: {f}" for f in lay.get("faults") or []]
+        print(f"diagram: {out.name}  {ctx.paper} {ctx.orientation}  "
+              f"({meta['blocks']} blocks, {meta['connectors']} connectors, "
+              f"{meta['panels']} panels, {meta['groups']} groups)")
     # the value check, per assembly DRAWING: each sheet of the set states
     # its own values and is read against them (issue #46), its own
     # continuation sheets read together with it

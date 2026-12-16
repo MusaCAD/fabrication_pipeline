@@ -18,6 +18,7 @@ from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import diagram
 import judge
 from common import (MANIFESTS_DIR, REPORTS_DIR, STANDARD_SCALES,
                     analysis_for, die, read_json, write_json)
@@ -1058,6 +1059,13 @@ def paper_problems(m: dict) -> list[str]:
     asm = m.get("assembly_sheet") or {}
     if asm and asm.get("enabled", True):
         sheets.append(("assembly_sheet", asm))
+    for i, spec in enumerate(m.get("sub_assembly_sheets") or []):
+        sheets.append((f"sub_assembly_sheets[{i}] "
+                       f"({spec.get('drg_no', '?')})", spec))
+    # a DIAGRAM sheet asks for its paper the same way (issue #63) — it is a
+    # sheet of the set and prints on the set's own title block
+    for spec in diagram.sheets(m):
+        sheets.append((f"diagram sheet {spec.get('drg_no', '?')}", spec))
     for who, spec in sheets:
         want = draw.sheet_paper(spec)
         if want is None:
@@ -1196,6 +1204,7 @@ def lock(draft_path: Path) -> None:
     problems += paper_problems(m)
     problems += assembly_sheet_problems(m)
     problems += set_problems(m)
+    problems += diagram.problems(m)
     if m.get("template"):
         problems += mw.template_problems(m["template"])
     asm = m.get("assembly_sheet") or {}
@@ -1208,9 +1217,19 @@ def lock(draft_path: Path) -> None:
     m["locked_at"] = datetime.now().isoformat(timespec="seconds")
     out = MANIFESTS_DIR / "manifest.json"
     write_json(out, m)
-    drawn = [p for p in m["parts"] if p.get("sheet", True)]
-    bought = len(m["parts"]) - len(drawn)
-    print(f"LOCKED -> {out}  ({len(drawn)} part sheets + 1 assembly sheet"
+    parts = m.get("parts") or []
+    drawn = [p for p in parts if p.get("sheet", True)]
+    bought = len(parts) - len(drawn)
+    kinds = []
+    if drawn:
+        kinds.append(f"{len(drawn)} part sheets")
+    if asm and asm.get("enabled", True):
+        kinds.append("1 assembly sheet")
+    if m.get("sub_assembly_sheets"):
+        kinds.append(f"{len(m['sub_assembly_sheets'])} sub-assembly sheets")
+    if diagram.sheets(m):
+        kinds.append(f"{len(diagram.sheets(m))} diagram sheets")
+    print(f"LOCKED -> {out}  ({' + '.join(kinds) or 'nothing'}"
           + (f"; {bought} bought-out, parts-table only)" if bought else ")"))
 
 

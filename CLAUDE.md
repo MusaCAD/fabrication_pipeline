@@ -667,6 +667,56 @@ co-author line to git commits.
   the sheet of one of its sub-assemblies, and the only lever was
   `"pictorial": false` on every entry. A missing render fails at
   /export, as a part sheet's does.
+- A SHEET WITH NO MODEL BEHIND IT (issue #63): a set sometimes has to
+  explain a SYSTEM rather than a part — a block diagram for review, a flow
+  overview at the front of a set, a wiring scheme. Every sheet this
+  pipeline drew was built from an analysed FreeCAD model, so such a sheet
+  could not be made through it at all, and one drawn elsewhere loses the
+  title block, the paper handling and both checks with it. Top-level
+  `diagram_sheets` is a LIST of them, each `{kind: "diagram", drg_no,
+  description, paper, blocks, connectors, panels, groups, fab_notes}`:
+  - BLOCKS carry an id and a label of one to four lines, and state `at`
+    ([row, col]) or `flow` (a place in a left-to-right row) or neither,
+    and then take the next free cell — the shortest diagram anybody can
+    state is a list of labels. Every box is ONE size (diagram.box_size):
+    boxes of different sizes read as a hierarchy the manifest never
+    stated, and a uniform grid is also what makes the arrows meet the
+    edges square.
+  - CONNECTORS state from, to, `arrow` (one | two | none) and `route`
+    (auto | hv | vh), with an optional short label. Boxes in one row or
+    one column are joined straight edge to edge; anything else takes ONE
+    elbow (diagram.route), so every leg is horizontal or vertical and two
+    arrows crossing is visible as a crossing. The label goes beside the
+    LONGEST leg — a short one cannot hold it clear of the boxes at its
+    ends — tried nearest the line first, both sides, then stepped along
+    it, through the same collision ladder as any other annotation.
+  - PANELS are a heading and a numbered or bulleted list in a named
+    region (right | left | top | bottom); panels sharing one stack along
+    it, the boxes get what the bands leave, and the words wrap to the
+    band and step DOWN in size before the panel gives up — never below
+    diagram.TEXT_FLOOR_MM, because a step nobody can read is a step
+    nobody follows.
+  - A GROUP frames several blocks in the Center linetype with a caption;
+    only its EDGES are claimed, so the boxes it frames keep their room.
+  The order is standard practice and it matters: the panels claim their
+  bands, the boxes are laid out in what is left, the arrows are drawn and
+  CLAIMED AS INK, and only then are the labels that need free space
+  placed — so each is tested against every line already on the sheet.
+  There is no scale (there is no model), so the sheet is plotted 1:1 and
+  the title block's SCALE reads NTS (`sheet["scale_label"]`). The lock
+  checks the whole list (diagram.problems: every sheet's own number and
+  description, no two sharing a number, no two blocks sharing an id, a
+  connector naming a block the sheet does not have, an unknown arrow,
+  route or region, a group framing a stranger) and paper_problems checks
+  its paper and template like any other sheet's. The value check reads
+  every stated label, caption, item and note back off the plotted file
+  (verify.check_diagram — the manifest IS the drawing, so a dropped label
+  could be found nowhere else) and the layout check reads how it came
+  out. A diagram that does not fit DIES naming what did not fit, in
+  millimetres, rather than drawing over the title block.
+  /draw asks for no analysis and runs no projection when the manifest
+  states nothing but diagrams; one that draws nothing at all says so.
+  samples/sample_diagram.py draws and plots a complete one.
 - THREADS: model the REAL helix in the .FCStd (PartDesign::SubtractiveHelix,
   ISO 60%%d V truncated to d3 = d - 1.2269*P) so the model and the shaded
   pictorial are a true twin — but NEVER project it: a 20+ turn helix
@@ -1190,7 +1240,7 @@ co-author line to git commits.
 | 1 analyse | /analyse <dir> | src/analyse.py (+fc_analyse.py in FreeCAD) | reports/analysis.json+.md |
 | 2 judge | /judge | src/judge.py | reports/judgement.json+.md |
 | 3 finalise | /finalise | src/manifest.py propose/lock (interactive) | manifests/manifest.json (locked) |
-| 4 draw | /draw | src/draw.py (+fc_project.py in FreeCAD) | output/musa/*.musa + sheets.json |
+| 4 draw | /draw | src/draw.py (+fc_project.py in FreeCAD, src/diagram.py for diagram sheets) | output/musa/*.musa + sheets.json |
 | 4b values | (inside /draw) | src/verify.py | sheets.json "values" per sheet |
 | 4c layout | (inside /draw) | src/layout_check.py | sheets.json "layout_faults" per sheet |
 | 5 export | /export | src/export.py → tools/bin/musa_plot, pdfunite | output/pdf/*.pdf + print_set.pdf |

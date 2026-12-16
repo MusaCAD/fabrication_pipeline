@@ -182,7 +182,11 @@ def main() -> None:
         exported.append({**sheet, "pdf": str(pdf), "paper": paper,
                          "orientation": orient,
                          "mm_per_unit": eff, "plot": info["raw"]})
-        print(f"exported {pdf.name}  ({sheet['scale']}, {paper} {orient})")
+        # a DIAGRAM sheet has no scale and is plotted 1:1 (issue #63):
+        # what the title block prints is what this says it printed
+        print(f"exported {pdf.name}  "
+              f"({sheet.get('scale_label') or sheet['scale']}, "
+              f"{paper} {orient})")
 
     # the print set: every sheet once, in the order they were drawn
     merged = OUTPUT_PDF_DIR / "print_set.pdf"
