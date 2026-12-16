@@ -766,6 +766,19 @@ co-author line to git commits.
     landing_kind all ask the right question without knowing it
     happened. An entry may state its own MATERIAL, SIZE, WEIGHT and
     REMARKS cells; unstated, REMARKS reads "SEE DRG".
+    AND A BALLOON NAMES WHAT THE SHEET LISTS (issue #75): on such a
+    sheet `balloon_in`, a detail's or a local section's `balloons`,
+    `balloon_sides` and `not_shown` all name ITEM numbers, because that
+    is what the sheet balloons. draw.balloon_plan always read them that
+    way; the lock checked every one of them against the PART ids alone,
+    so `"balloon_in": {"01": "section"}` on a general arrangement was
+    refused although item 01 is on the sheet — and `balloon_in` is the
+    lever the layout check's own messages point to when a leader reads
+    badly where the engine put it. manifest.balloon_ids answers the one
+    question for the lot ("what does this sheet balloon, and what is
+    one of them called"), so the two halves cannot disagree, and the
+    message says "no such item". `not_sectioned` is NOT one of these: a
+    cutting plane cuts PARTS however the sheet is listed.
   - Defaults are the old sheet exactly: no section, no details, an
     ungrouped table, no `items`, so an existing assembly sheet redraws
     unchanged.

@@ -791,6 +791,25 @@ def half_problems(sec: dict, who: str) -> list:
     return out
 
 
+def balloon_ids(m: dict, asm: dict) -> tuple:
+    """(what this sheet balloons, the word for one of them) — issue #75.
+
+    A balloon names an ITEM of the sheet, and what an item IS depends
+    on what the sheet is a list of (issue #46): on an ordinary assembly
+    sheet it is a part, and on a general arrangement listed by
+    sub-assembly it is one sub-assembly, carrying its own item number.
+    `draw.balloon_plan` has always read it that way; the lock checked
+    every balloon key against the part ids alone, so `"balloon_in":
+    {"1": "section"}` on a GA was refused although item 1 is on the
+    sheet and the engine knows where to put it — and `balloon_in` is
+    the lever the layout check's own messages point to."""
+    import draw                  # as elsewhere: draw imports this module
+    if draw.item_mode(asm) == "sub_assembly":
+        return ({str(sp.get("item") or sp.get("drg_no") or "")
+                 for sp in draw.sub_sheets(m)}, "item")
+    return ({str(p["part_id"]) for p in m.get("parts", [])}, "part")
+
+
 def assembly_sheet_problems(m: dict, asm=None, who=None) -> list[str]:
     """The assembly sheet's own decisions (issue #5): its section, its
     detail views, where each balloon goes and how the table is grouped —
@@ -813,6 +832,10 @@ def assembly_sheet_problems(m: dict, asm=None, who=None) -> list[str]:
     if not iso and asm.get("front_view") not in VIEW_DIRS:
         out.append(f"{who}: bad front_view {asm.get('front_view')!r}")
     ids = {str(p["part_id"]) for p in m.get("parts", [])}
+    # what this sheet BALLOONS — its parts, or its items when it is a
+    # list of sub-assemblies (issue #75). `not_sectioned` is not one of
+    # these: a plane cuts PARTS however the sheet is listed.
+    shown, noun = balloon_ids(m, asm)
     have = {"front"}
     sec = asm.get("section") or {}
     if sec.get("enabled"):
@@ -836,10 +859,11 @@ def assembly_sheet_problems(m: dict, asm=None, who=None) -> list[str]:
         out += one_detail_problems(spec, who, scale, have, taken)
         label = str(spec.get("label", "B"))
         labels.append(f"detail:{label}")
-        unknown = [i for i in spec.get("balloons") or [] if str(i) not in ids]
+        unknown = [i for i in spec.get("balloons") or []
+                   if str(i) not in shown]
         if unknown:
-            out.append(f"{who}: detail {label} balloons name no such part: "
-                       f"{', '.join(map(str, unknown))}")
+            out.append(f"{who}: detail {label} balloons name no such "
+                       f"{noun}: {', '.join(map(str, unknown))}")
     seen_local = set()
     for spec in asm.get("local_sections") or []:
         label = str(spec.get("label", "S"))
@@ -879,9 +903,9 @@ def assembly_sheet_problems(m: dict, asm=None, who=None) -> list[str]:
                        "cutting plane goes through the article, so its "
                        "depth is a fraction between 0 and 1")
         unknown = [str(i) for i in spec.get("balloons") or []
-                   if str(i) not in ids]
+                   if str(i) not in shown]
         if unknown:
-            out.append(f"{wh}: balloons name no such part: "
+            out.append(f"{wh}: balloons name no such {noun}: "
                        f"{', '.join(unknown)}")
         unknown = [str(i) for i in spec.get("not_sectioned") or []
                    if str(i) not in ids]
@@ -889,8 +913,8 @@ def assembly_sheet_problems(m: dict, asm=None, who=None) -> list[str]:
             out.append(f"{wh}: not_sectioned names no such part: "
                        f"{', '.join(unknown)}")
     for pid, view in (asm.get("balloon_in") or {}).items():
-        if str(pid) not in ids:
-            out.append(f"{who}: balloon_in names no such part: {pid}")
+        if str(pid) not in shown:
+            out.append(f"{who}: balloon_in names no such {noun}: {pid}")
         if view not in set(have) | set(labels):
             out.append(f"{who}: balloon_in[{pid}] = {view!r} is not a view "
                        f"on this sheet ({', '.join(sorted(set(have) | set(labels)))})")
@@ -922,9 +946,9 @@ def assembly_sheet_problems(m: dict, asm=None, who=None) -> list[str]:
     out += reference_problems(asm, who)
     listed = [str(pid) for pid in (asm.get("not_shown") or [])]
     if listed:
-        unknown = [i for i in listed if i not in ids]
+        unknown = [i for i in listed if i not in shown]
         if unknown:
-            out.append(f"{who}: not_shown names no such part: "
+            out.append(f"{who}: not_shown names no such {noun}: "
                        f"{', '.join(unknown)}")
         clash = [i for i in listed if i in {str(k) for k
                                             in (asm.get("balloon_in") or {})}]
@@ -957,18 +981,18 @@ def assembly_sheet_problems(m: dict, asm=None, who=None) -> list[str]:
             # a P.NO. is written here as the parts list writes it, "07",
             # and the balloon on the sheet reads "7": both spellings name
             # that part, on this side and in the fan (issue #50)
-            by_shown = {draw.disp_no(i): i for i in ids}
+            by_shown = {draw.disp_no(i): i for i in shown}
             seen = set()
             for side in ("left", "right"):
                 for pid in sides.get(side) or []:
-                    shown = draw.disp_no(pid)
-                    if shown not in by_shown:
+                    drawn = draw.disp_no(pid)
+                    if drawn not in by_shown:
                         out.append(f"{who}: balloon_sides.{side} names no "
-                                   f"such part: {pid}")
-                    elif shown in seen:
-                        out.append(f"{who}: balloon_sides puts part "
-                                   f"{by_shown[shown]} on both columns")
-                    seen.add(shown)
+                                   f"such {noun}: {pid}")
+                    elif drawn in seen:
+                        out.append(f"{who}: balloon_sides puts {noun} "
+                                   f"{by_shown[drawn]} on both columns")
+                    seen.add(drawn)
         else:
             out.append(f"{who}: balloon_sides {sides!r} (want "
                        + ", ".join(draw.BALLOON_SIDE_MODES)

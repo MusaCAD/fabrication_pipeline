@@ -333,6 +333,123 @@ class OneBalloonPerSubAssemblyTest(unittest.TestCase):
         self.assertNotIn("04", plan)
 
 
+class WhatTheSheetBalloonsTest(unittest.TestCase):
+    """A balloon names an ITEM of the sheet, and what an item is depends
+    on what the sheet is a list of (issue #75).
+
+    `draw.balloon_plan` has always read a general arrangement's
+    `balloon_in` against its ITEM numbers; the lock checked every
+    balloon key against the part ids alone, so a GA could not be told
+    where to put an item's balloon — and `balloon_in` is the lever the
+    layout check's own messages point to."""
+
+    def ga(self, **over):
+        m = manifest()
+        m["assembly_sheet"].update(over)
+        return m
+
+    def problems(self, **over):
+        return mf.assembly_sheet_problems(self.ga(**over))
+
+    def parts_sheet(self, **over):
+        m = manifest()
+        m["assembly_sheet"].pop("items", None)
+        m["sub_assembly_sheets"] = []
+        m["assembly_sheet"].update(over)
+        return mf.assembly_sheet_problems(m)
+
+    # ---- what the sheet is a list of
+
+    def test_a_general_arrangement_balloons_its_items(self):
+        ids, noun = mf.balloon_ids(manifest(), manifest()["assembly_sheet"])
+        self.assertEqual(ids, {"01", "02"})
+        self.assertEqual(noun, "item")
+
+    def test_and_an_ordinary_sheet_balloons_its_parts(self):
+        m = manifest()
+        m["assembly_sheet"].pop("items", None)
+        ids, noun = mf.balloon_ids(m, m["assembly_sheet"])
+        self.assertEqual(ids, {"01", "02", "03", "04"})
+        self.assertEqual(noun, "part")
+
+    def test_an_entry_with_no_item_is_known_by_its_drawing_number(self):
+        """Which is what draw.item_groups keys it by."""
+        m = manifest()
+        m["sub_assembly_sheets"][0].pop("item")
+        ids, _noun = mf.balloon_ids(m, m["assembly_sheet"])
+        self.assertIn("FX-10", ids)
+
+    # ---- balloon_in
+
+    def test_balloon_in_may_name_an_item(self):
+        self.assertEqual(self.problems(balloon_in={"01": "front"}), [])
+
+    def test_a_part_id_on_a_general_arrangement_is_refused(self):
+        """Part 03 is on a sub-assembly's sheet, not on this one."""
+        said = self.problems(balloon_in={"03": "front"})
+        self.assertTrue(any("no such item: 03" in p for p in said), said)
+
+    def test_and_the_message_says_item_not_part(self):
+        said = self.problems(balloon_in={"99": "front"})
+        self.assertTrue(any("no such item" in p for p in said), said)
+        self.assertFalse(any("no such part" in p for p in said), said)
+
+    def test_an_ordinary_sheet_still_names_its_parts(self):
+        self.assertEqual(self.parts_sheet(balloon_in={"03": "front"}), [])
+        said = self.parts_sheet(balloon_in={"99": "front"})
+        self.assertTrue(any("no such part: 99" in p for p in said), said)
+
+    # ---- the other things a sheet balloons
+
+    def test_a_detail_balloons_the_items_too(self):
+        detail = {"label": "B", "scale": "2:1", "of": "front",
+                  "center": [0.0, 0.0], "radius": 10.0}
+        self.assertEqual(
+            self.problems(detail_views=[dict(detail, balloons=["01"])]), [])
+        said = self.problems(detail_views=[dict(detail, balloons=["03"])])
+        self.assertTrue(any("no such item" in p for p in said), said)
+
+    def test_and_so_does_a_local_section(self):
+        local = {"label": "S", "center": [0.0, 0.0], "radius": 10.0,
+                 "depth_frac": 0.5}
+        self.assertEqual(
+            self.problems(local_sections=[dict(local, balloons=["02"])]), [])
+        said = self.problems(local_sections=[dict(local, balloons=["04"])])
+        self.assertTrue(any("no such item" in p for p in said), said)
+
+    def test_not_shown_names_an_item(self):
+        m = self.ga(not_shown=["01"])
+        m["assembly_sheet"]["fab_notes"] = ["ITEM 01 IS SUPPLIED LOOSE."]
+        self.assertEqual([p for p in mf.assembly_sheet_problems(m)
+                          if "no such" in p], [])
+        said = self.problems(not_shown=["03"])
+        self.assertTrue(any("no such item" in p for p in said), said)
+
+    def test_and_a_pinned_column_names_one_as_the_sheet_draws_it(self):
+        """Keyed by the number the drawing prints (issue #50)."""
+        self.assertEqual(
+            self.problems(balloon_sides={"left": ["1"], "right": ["02"]}),
+            [])
+        said = self.problems(balloon_sides={"left": ["03"]})
+        self.assertTrue(any("no such item: 03" in p for p in said), said)
+
+    # ---- and the engine does what the lock now allows
+
+    def test_the_engine_honours_an_item_pinned_to_a_view(self):
+        job = {"instances": [
+            {"name": "SUB_A/LPLATE", "label": "LPLATE",
+             "bbox": [0.0, 0.0, 20.0, 10.0], "edges": ["a"]},
+            {"name": "SUB_B/RBLOCK", "label": "RBLOCK",
+             "bbox": [40.0, 0.0, 60.0, 10.0], "edges": ["c"]}]}
+        groups = draw.item_groups(manifest(), analysis())
+        views = {"front": draw.collapse_instances(job, groups),
+                 "section": draw.collapse_instances(job, groups)}
+        m = self.ga(balloon_in={"01": "section"})
+        plan = draw.balloon_plan(m, views, {"01": "01", "02": "02"},
+                                 items=["01", "02"])
+        self.assertEqual(plan["01"][0], "section")
+
+
 class EachSheetDrawsItsOwnTest(unittest.TestCase):
     """What the builder is handed for each sheet of the set."""
 
