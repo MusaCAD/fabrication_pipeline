@@ -41,6 +41,25 @@ def loaded_props(idx: int, lineweight: int = 25) -> str:
     return f"0 5 255 255 255 {int(idx)} {int(lineweight)}"
 
 
+def line_props(linetype=None, lineweight=None) -> str:
+    """A props tail stating the LINETYPE and/or the LINEWEIGHT of its own
+    and leaving everything else ByLayer (issue #71).
+
+    The flags are properties.hpp's: bit 0 colour, bit 1 linetype, bit 2
+    lineweight, set where that property is the layer's. `lineweight` is
+    in hundredths of a millimetre, which is what the record carries and
+    what musa_plot strokes with (its --min-lw floor only catches a line
+    with no weight of its own, so a weight stated here is the weight
+    that prints)."""
+    flags = 7
+    if linetype is not None:
+        flags &= ~2
+    if lineweight is not None:
+        flags &= ~4
+    lw = 25 if lineweight is None else int(round(lineweight))
+    return f"0 {flags} 255 255 255 {int(linetype or 0)} {lw}"
+
+
 def n(v: float) -> str:
     """Format a double the way std::from_chars accepts (locale-free)."""
     s = repr(float(v))

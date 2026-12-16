@@ -9844,11 +9844,12 @@ def diagram_ports(ctx, layout, block, rect):
     return recs, points
 
 
-def diagram_wire_ink(ctx, layout, wire, pts):
+def diagram_wire_ink(ctx, layout, wire, pts, spec=None):
     """One pin-to-pin wire: its line, its arrowheads if it states any, and
     every leg claimed as ink, so a label put down later stands clear of
     it."""
-    recs = [mw.polyline(pts, props=mw.P)]
+    recs = [mw.polyline(pts, props=diagram_signal_props(ctx, spec or {},
+                                                        wire))]
     recs += diagram_arrows(ctx, pts, wire.get("arrow", "none"))
     hair = ctx.mm(0.4)
     for p, q in zip(pts, pts[1:]):
@@ -9886,7 +9887,47 @@ def diagram_arrows(ctx, pts, arrow):
     return out
 
 
-def diagram_connector_ink(ctx, layout, conn, rects):
+def diagram_crossed(item, pts, rects) -> list[str]:
+    """The ids of the blocks this line runs ACROSS, its own two ends
+    left out (issue #70, and #71 for the connectors too).
+
+    A line drawn over a box reads as a connection to it, and names a
+    signal that box has not got. An end may name the box itself, one of
+    its terminals, or a symbol standing beside it, so a name that
+    STARTS with a block's id and a dot is that block's too."""
+    mine = [str(item.get("from") or ""), str(item.get("to") or "")]
+    return diagram.wire_crosses(
+        pts, {k: r for k, r in rects.items()
+              if k not in mine
+              and not any(e.startswith(k + ".") for e in mine)})
+
+
+def diagram_signal_props(ctx, spec, item) -> str:
+    """The props tail a connector or a wire of this signal type is drawn
+    with (issue #71): its own LINETYPE and its own printed WEIGHT.
+
+    MusaCAD's Linetype enum holds four patterns and the rest are LOADED
+    linetypes, defined by an LTYPEDEF and authored in printed
+    millimetres over LTSCALE_BASE — LTSCALE already carries den/num — so
+    a style reads the same at every sheet scale. An item that names no
+    signal type gets the tail it always had, to the byte."""
+    sig = diagram.signal_of(spec, item)
+    if sig is None:
+        return mw.P
+    style = sig["style"]
+    if style in diagram.LOADED_STYLES:
+        name, desc, pattern = diagram.LOADED_STYLES[style]
+        lt = ctx.use_linetype(name, desc,
+                              [v / mw.LTSCALE_BASE for v in pattern])
+    else:
+        lt = diagram.BUILTIN_STYLES.get(style, 0)
+    lw = round(sig["weight"] * 100.0)
+    if lt == 0 and lw == round(diagram.DEFAULT_WEIGHT_MM * 100.0):
+        return mw.P          # a plain line at the sheet's own weight
+    return mw.line_props(linetype=lt, lineweight=lw)
+
+
+def diagram_connector_ink(ctx, layout, conn, rects, spec=None):
     """A connector's line and arrowheads, with every leg claimed as ink: a
     label put down later has to stand CLEAR of the lines, not on them."""
     # an end may name a block, a symbol, or one of a symbol's own
@@ -9894,7 +9935,8 @@ def diagram_connector_ink(ctx, layout, conn, rects):
     # which routes as a rect of no size
     a, b = rects[conn["from"]], rects[conn["to"]]
     pts = diagram.route(a, b, conn.get("route", "auto"))
-    recs = [mw.polyline(pts, props=mw.P)]
+    recs = [mw.polyline(pts, props=diagram_signal_props(ctx, spec or {},
+                                                        conn))]
     recs += diagram_arrows(ctx, pts, conn.get("arrow", "one"))
     hair = ctx.mm(0.4)
     for p, q in zip(pts, pts[1:]):
@@ -10176,6 +10218,63 @@ def diagram_panel(ctx, layout, panel, band):
                      props=mw.P_ANNO)], None
 
 
+def diagram_legend(ctx, layout, spec, legend, band):
+    """THE LEGEND (issue #71): what each line style on this sheet means.
+
+    A row is a short SAMPLE of the line, drawn in its own style and its
+    own weight — which is the only thing on the sheet that shows the
+    reader what a style looks like — beside the name it stands for. It
+    takes a band like any other panel, steps its text down to the
+    legibility floor before it gives up, and fails the sheet rather than
+    printing over what is already there."""
+    sigs = diagram.signal_types(spec)
+    pad = ctx.mm(diagram.PANEL_PAD_MM)
+    width = (band[2] - band[0]) - 2 * pad
+    heading = legend["heading"]
+    names, height, h = diagram.legend_block(
+        [s["name"] for s in sigs], heading, width, ctx.mm)
+    if names is None:
+        return [], (f"the legend does not fit the {legend['at']} band "
+                    f"({width / ctx.mm(1.0):.0f} mm wide) even at the "
+                    f"{diagram.TEXT_FLOOR_MM} mm text floor — shorter "
+                    "signal names, another region, or a bigger paper")
+    if height > (band[3] - band[1]) - 2 * pad:
+        return [], (f"the legend is {height / ctx.mm(1.0):.0f} mm tall "
+                    f"and its {legend['at']} band holds "
+                    f"{((band[3] - band[1]) - 2 * pad) / ctx.mm(1.0):.0f} "
+                    "mm — fewer signal types, another region, or a "
+                    "bigger paper")
+    sample = ctx.mm(diagram.LEGEND_SAMPLE_MM)
+    gap = ctx.mm(diagram.LEGEND_GAP_MM)
+    pitch = h * mw.MTEXT_LINE_SPACING
+    x = band[0] + pad
+    y = band[3] - pad
+    widest = max([mw.text_w(nm, h) for nm in names]
+                 + [mw.text_w(heading, h) if heading else 0.0])
+    rect = (x, y - height, x + max(sample + gap + widest, widest), y)
+    if not layout.inside(rect) or layout.collides(rect):
+        return [], (f"the legend cannot be placed in the {legend['at']} "
+                    "band without overlapping what is already on the "
+                    "sheet")
+    layout.claim(rect, "legend", "anno")
+    layout.labels.append((rect, "the legend"))
+    recs = []
+    row = y
+    if heading:
+        recs.append(mw.mtext((x, row), heading, h, attach=0,
+                             props=mw.P_ANNO))
+        row -= pitch
+    for sig, name in zip(sigs, names):
+        mid = row - h / 2.0
+        recs.append(mw.line((x, mid), (x + sample, mid),
+                            props=diagram_signal_props(
+                                ctx, spec, {"signal": sig["id"]})))
+        recs.append(mw.mtext((x + sample + gap, row), name, h, attach=0,
+                             props=mw.P_ANNO))
+        row -= pitch
+    return recs, None
+
+
 def build_diagram_sheet(m: dict, spec: dict):
     """One diagram sheet (issue #63): (ctx, replaced fields, layout
     report, meta).
@@ -10195,16 +10294,26 @@ def build_diagram_sheet(m: dict, spec: dict):
     who = str(spec.get("drg_no") or "diagram")
     meta = {"blocks": 0, "connectors": 0, "panels": 0, "groups": 0,
             "labels": 0, "symbols": 0, "ports": 0, "terminals": 0,
-            "wires": 0}
+            "wires": 0, "signals": len(diagram.signals_drawn(spec)),
+            "legend": False}
 
     panels = list(spec.get("panels") or [])
+    # the LEGEND takes a band of its own and stacks with the panels that
+    # share its region (issue #71)
+    legend = diagram.legend_spec(spec)
+    if legend:
+        panels.append(legend)
     bands, free = diagram.panel_regions(panels, ctx.draw_area, ctx.mm)
     for panel, band in bands:
-        recs, problem = diagram_panel(ctx, layout, panel, band)
+        if panel.get("_legend"):
+            recs, problem = diagram_legend(ctx, layout, spec, panel, band)
+            meta["legend"] = True
+        else:
+            recs, problem = diagram_panel(ctx, layout, panel, band)
+            meta["panels"] += 1
         if problem:
             die(f"{who}: {problem}")
         ctx.entities += recs
-        meta["panels"] += 1
 
     blocks = list(spec.get("blocks") or [])
     syms = list(spec.get("symbols") or [])
@@ -10259,10 +10368,18 @@ def build_diagram_sheet(m: dict, spec: dict):
     conns = list(spec.get("connectors") or [])
     routes = []
     for c in conns:
-        recs, pts = diagram_connector_ink(ctx, layout, c, targets)
+        recs, pts = diagram_connector_ink(ctx, layout, c, targets, spec)
         ctx.entities += recs
         routes.append((c, pts))
         meta["connectors"] += 1
+        # the same rule as a wire's (issue #71): an arrow drawn over a
+        # box reads as a connection to that box, whatever it says
+        for bid in diagram_crossed(c, pts, rects):
+            layout.faults.append(
+                f"the connector {c.get('from')} -> {c.get('to')} runs "
+                f"across the box {bid!r}, where it reads as a connection "
+                'to it — put the boxes in another order, state "route": '
+                '"hv" or "vh", or use a bigger paper')
 
     # PIN TO PIN (issue #70): a wire runs from a named terminal to a
     # named terminal, leaving each one square to its own unit. An end may
@@ -10292,18 +10409,13 @@ def build_diagram_sheet(m: dict, spec: dict):
     lanes = diagram.lane_plan(runs, stub)
     for i, w in enumerate(spec.get("wires") or []):
         pts = diagram.wire_route(*runs[i], stub, lane=lanes.get(i))
-        ctx.entities += diagram_wire_ink(ctx, layout, w, pts)
+        ctx.entities += diagram_wire_ink(ctx, layout, w, pts, spec)
         wire_pts.append(pts)
         routes.append((w, pts))
         meta["wires"] += 1
         # a wire ACROSS a unit reads as a connection to it, and names a
         # signal that unit has not got
-        through = diagram.wire_crosses(
-            pts, {k: r for k, r in rects.items()
-                  if not str(w.get("from", "")).startswith(k + ".")
-                  and not str(w.get("to", "")).startswith(k + ".")
-                  and k not in (w.get("from"), w.get("to"))})
-        for bid in through:
+        for bid in diagram_crossed(w, pts, rects):
             layout.faults.append(
                 f"wire {w.get('from')} -> {w.get('to')} runs across the "
                 f"unit {bid!r}, where it reads as a connection to it — "

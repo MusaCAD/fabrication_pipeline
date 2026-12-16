@@ -240,6 +240,12 @@ detail that the band cannot hold goes there instead of failing the sheet.
   takes a lane of its own, since two wires drawn over each other cannot
   be followed at all; a dot marks where wires JOIN and nowhere else, and
   a wire run across a unit fails the sheet naming it.
+- Every line carries the SIGNAL TYPE it is: a line style and a printed
+  weight per signal, explained by a legend on the sheet. A style nobody
+  can decode says nothing, so a sheet that draws two or more of them and
+  states no legend is refused at the lock — unless it says so outright.
+  A line drawn across a box, wire or connector, is a fault naming it: it
+  reads as a connection to that box.
 - A diagram is drawn with the STANDARD GRAPHICAL SYMBOLS, each to the
   figure of IS 12032 — the Indian adoption of IEC 617, where the symbol
   number is the same in both — and each cited by that number in the
@@ -429,6 +435,40 @@ connectors need, while every box without them keeps the uniform size.
 `samples/sample_interconnect.py` draws three units, five connectors,
 thirty terminals and twelve wires on A3 landscape.
 
+### Signal types and the legend
+
+```json
+"signal_types": [
+  {"id": "hv",   "name": "HV MEASUREMENT, 1 kV", "style": "continuous",
+   "weight": 0.6},
+  {"id": "ctrl", "name": "CONTROL", "style": "dashed", "weight": 0.35},
+  {"id": "pe",   "name": "PROTECTIVE EARTH", "style": "dotted",
+   "weight": 0.5}
+],
+"diagram_sheets": [{
+  "legend": {"at": "right", "heading": "SIGNAL TYPES"},
+  "connectors": [{"from": "stack", "to": "divider", "signal": "hv"}],
+  "wires": [{"from": "box.-X4.3", "to": "logger.-X1.14", "signal": "pe"}]
+}]
+```
+
+`signal_types` is stated once at the top of the manifest and inherited by
+every diagram sheet, or on a sheet that differs. `style` is
+`continuous`, `dashed`, `dash_dot`, `short_dashed`, `dotted` or
+`dash_dot_dot`; `weight` is the printed width in millimetres (0.25 by
+default). The first four are MusaCAD's own line types, the rest are
+loaded into the sheet and authored in printed millimetres, so a style
+reads the same at any sheet scale. A connector or a wire that names no
+signal is drawn exactly as it was before.
+
+The `legend` is a panel like the others, showing a short sample of each
+line in its own style and weight beside its name. A sheet that draws two
+or more signal types and states no legend is refused at the lock —
+`"legend": false` is how a set whose conventions live on another sheet
+says so. The value check reads the heading and every signal name back
+off the plotted file. `samples/sample_signals.py` draws and plots a
+complete one.
+
 ### Graphical symbols on a diagram sheet
 
 ```json
@@ -492,7 +532,9 @@ samples/      sample_sheet.py: a sample part sheet through the real
               from a real model (#65); sample_symbols.py: the IS 12032 /
               IEC 617 symbol library and a switching matrix (#73);
               sample_interconnect.py: units with connectors, terminal
-              names and pin-to-pin wires (#70). Each
+              names and pin-to-pin wires (#70); sample_signals.py:
+              signal types and the legend that explains them (#71).
+              Each
               writes the PDF it produces
 tools/        musa_plot: headless .musa -> PDF harness (paper, scale,
               window, raster stamps) derived from MusaCAD's plot_check;

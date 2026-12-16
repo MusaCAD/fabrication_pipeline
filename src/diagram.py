@@ -60,6 +60,30 @@ GROUP_PAD_MM = 5.0
 TEXT_FLOOR_MM = 2.0        # below this nothing on a fabrication sheet reads
 ARROW_MM = 3.0             # arrowhead length
 
+# SIGNAL TYPES AND THE LEGEND THAT EXPLAINS THEM (issue #71,
+# IEC 61082-1). The reader has to tell a high-voltage measurement line
+# from a low-level one, a control line from a data link, at a glance —
+# which is a LINE TYPE and a line WEIGHT, and is worth nothing without a
+# legend saying what each one means.
+# MusaCAD's own Linetype enum holds four patterns; everything else is a
+# loaded LTYPEDEF, the machinery a zone's phantom outline already uses
+# (issue #66), authored in PRINTED millimetres so a style reads the same
+# at every sheet scale.
+BUILTIN_STYLES = {"continuous": 0, "dashed": 1, "dash_dot": 2,
+                  "short_dashed": 3}
+LOADED_STYLES = {
+    "dotted": ("DOTTED", "Dotted . . . . . . . .", (0.0, -1.2)),
+    "dash_dot_dot": ("PHANTOM", "Phantom ____ __ __ ____ __ __",
+                     (8.0, -1.5, 1.5, -1.5, 1.5, -1.5)),
+}
+LINE_STYLES = tuple(BUILTIN_STYLES) + tuple(LOADED_STYLES)
+DEFAULT_WEIGHT_MM = 0.25   # MusaCAD's own default, and the sheet's
+MIN_WEIGHT_MM = 0.05
+MAX_WEIGHT_MM = 2.55       # the record carries hundredths in one byte
+LEGEND_SAMPLE_MM = 14.0    # the piece of line a legend row shows
+LEGEND_GAP_MM = 3.0        # between that sample and the name it explains
+LEGEND_HEADING = "SIGNAL TYPES"
+
 # A UNIT'S CONNECTORS, AND THE WIRES BETWEEN THEIR TERMINALS (issue #70,
 # IEC 61082-1). An interconnection diagram shows each unit with its
 # connectors — a reference designation, a number of ways, the name of
@@ -78,10 +102,26 @@ JUNCTION_R_MM = 0.7        # the dot where wires join (IEC 617 03-02-01)
 
 
 def sheets(m: dict) -> list[dict]:
-    """The manifest's diagram sheets, in order. An entry may be switched
-    off with `"enabled": false`, as an assembly sheet may."""
-    return [d for d in (m.get("diagram_sheets") or [])
+    """The manifest's diagram sheets, in order, each RESOLVED against the
+    manifest it came from. An entry may be switched off with
+    `"enabled": false`, as an assembly sheet may."""
+    return [resolve(m, d) for d in (m.get("diagram_sheets") or [])
             if d.get("enabled", True)]
+
+
+def resolve(m: dict, spec: dict) -> dict:
+    """A sheet with what the MANIFEST states for it filled in: the
+    `signal_types` a set shares (issue #71), which a sheet may restate
+    for itself where one sheet differs.
+
+    They are resolved here, once, so that everything downstream — the
+    lock, the builder, the claims the value check reads — sees one
+    self-contained sheet and no two of them can disagree about what a
+    signal means. A sheet that states its own, and a manifest that
+    states none, are untouched."""
+    if spec.get("signal_types") is not None or not m.get("signal_types"):
+        return spec
+    return dict(spec, signal_types=m["signal_types"])
 
 
 # ------------------------------------------------------------ the grid
@@ -852,6 +892,156 @@ def panel_regions(panels, area, u):
     return bands, tuple(rest)
 
 
+# ------------------------------------------- signal types and the legend
+
+def signal_types(spec: dict) -> list[dict]:
+    """This sheet's signal types, normalised (issue #71).
+
+    Each states an id, the name the legend prints for it, the line style
+    it is drawn in and its weight in PRINTED millimetres. Unstated, a
+    type is a continuous line at the sheet's own default weight — which
+    is what every connector was before, so a sheet that names no style
+    is drawn exactly as it always was."""
+    out = []
+    for sig in spec.get("signal_types") or []:
+        try:
+            weight = float(sig.get("weight", DEFAULT_WEIGHT_MM))
+        except (TypeError, ValueError):
+            weight = DEFAULT_WEIGHT_MM
+        out.append({"id": str(sig.get("id") or ""),
+                    "name": str(sig.get("name") or ""),
+                    "style": str(sig.get("style") or "continuous"),
+                    "weight": weight})
+    return out
+
+
+def signal_map(spec: dict) -> dict:
+    """{id: the signal type} for this sheet."""
+    return {s["id"]: s for s in signal_types(spec) if s["id"]}
+
+
+def signal_of(spec: dict, item: dict):
+    """The signal type a connector or a wire states, or None — in which
+    case it is drawn as it always was."""
+    return signal_map(spec).get(str(item.get("signal") or ""))
+
+
+def signals_drawn(spec: dict) -> list[str]:
+    """The ids this sheet actually draws something in, in the order the
+    types are stated — which is the order the legend reads."""
+    used = {str(x.get("signal") or "")
+            for x in list(spec.get("connectors") or [])
+            + list(spec.get("wires") or [])}
+    return [s["id"] for s in signal_types(spec) if s["id"] in used]
+
+
+def legend_spec(spec: dict):
+    """The legend this sheet asks for, as a panel of its own, or None.
+
+    `"legend": false` says outright that the styles are explained
+    somewhere else — on a set's own conventions sheet — and is the one
+    way a sheet with several signal types may carry none."""
+    legend = spec.get("legend")
+    if legend is False or not signal_types(spec):
+        return None
+    if legend is None:
+        return None
+    opts = legend if isinstance(legend, dict) else {}
+    return {"at": str(opts.get("at", "right")),
+            "heading": str(opts.get("heading", LEGEND_HEADING)),
+            "_legend": True,
+            "items": [s["name"] for s in signal_types(spec)]}
+
+
+def legend_block(entries, heading, width, u, text_mm=PANEL_TEXT_MM):
+    """(rows, height, text height) for a legend wrapped to `width`, or
+    (None, 0, 0) when nothing down to the legibility floor fits.
+
+    A row is a short SAMPLE of the line beside the name it explains, so
+    the room a row needs is the sample, the gap and the name. The
+    heading is measured with them, as a panel's is."""
+    mm = text_mm
+    while mm >= TEXT_FLOOR_MM - 1e-9:
+        h = u(mm)
+        room = width - u(LEGEND_SAMPLE_MM) - u(LEGEND_GAP_MM)
+        widest = max((mw.text_w(str(e), h) for e in entries), default=0.0)
+        if room > 0 and widest <= room + 1e-6 \
+                and mw.text_w(str(heading or ""), h) <= width + 1e-6:
+            pitch = h * mw.MTEXT_LINE_SPACING
+            rows = (1 if heading else 0) + len(entries)
+            return list(entries), rows * pitch, h
+        mm -= 0.25
+    return None, 0.0, 0.0
+
+
+def signal_problems(spec: dict, who: str) -> list[str]:
+    """What is wrong with a sheet's signal types and its legend (issue
+    #71), in the words the lock prints."""
+    out = []
+    seen = set()
+    for i, raw in enumerate(spec.get("signal_types") or []):
+        at = f"{who}: signal type {i + 1}"
+        if not isinstance(raw, dict):
+            out.append(f"{at} must be an object")
+            continue
+        sid = str(raw.get("id") or "")
+        if not sid:
+            out.append(f'{at} states no "id" — a connector names its '
+                       "signal type by it")
+        else:
+            at = f'{who}: signal type "{sid}"'
+            if sid in seen:
+                out.append(f"{at} is stated twice")
+            seen.add(sid)
+        if not str(raw.get("name") or "").strip():
+            out.append(f'{at} states no "name" — the legend has nothing '
+                       "to print, and a line style nobody can read is a "
+                       "line style nobody follows")
+        style = str(raw.get("style") or "continuous")
+        if style not in LINE_STYLES:
+            out.append(f'{at} states "style": "{style}" — one of '
+                       f'{", ".join(LINE_STYLES)}')
+        if "weight" in raw:
+            try:
+                w = float(raw["weight"])
+            except (TypeError, ValueError):
+                out.append(f'{at} states "weight": {raw["weight"]!r} — the '
+                           "printed width of the line, in millimetres")
+            else:
+                if not (MIN_WEIGHT_MM <= w <= MAX_WEIGHT_MM):
+                    out.append(f'{at} states "weight": {w} mm — between '
+                               f"{MIN_WEIGHT_MM} and {MAX_WEIGHT_MM} mm, "
+                               "which is what the record carries")
+    known = set(signal_map(spec))
+    for kind, items in (("connector", spec.get("connectors") or []),
+                        ("wire", spec.get("wires") or [])):
+        for it in items:
+            sig = str(it.get("signal") or "")
+            if sig and sig not in known:
+                out.append(f'{who}: a {kind} states "signal": "{sig}", '
+                           "which is no signal type of this sheet")
+    drawn = signals_drawn(spec)
+    if len(drawn) > 1 and spec.get("legend") is None:
+        out.append(f"{who}: draws {len(drawn)} signal types "
+                   f"({', '.join(drawn)}) and states no legend — a line "
+                   "style nobody can decode says nothing. State "
+                   '"legend": {"at": "right"}, or "legend": false if the '
+                   "set explains them on a sheet of its own")
+    legend = spec.get("legend")
+    if legend is not None and not isinstance(legend, (dict, bool)):
+        out.append(f'{who}: states "legend": {legend!r} — an object, or '
+                   "false for a sheet whose styles are explained "
+                   "elsewhere")
+    if isinstance(legend, dict) and str(legend.get("at", "right")) \
+            not in REGIONS:
+        out.append(f'{who}: the legend states "at": '
+                   f'"{legend.get("at")}" — one of {", ".join(REGIONS)}')
+    if legend not in (None, False) and not signal_types(spec):
+        out.append(f"{who}: asks for a legend and states no signal types "
+                   "— there would be nothing in it")
+    return out
+
+
 # ------------------------------------------------------------ the claims
 
 def claims(spec: dict) -> list[str]:
@@ -880,6 +1070,13 @@ def claims(spec: dict) -> list[str]:
         if p.get("heading"):
             out.append(str(p["heading"]))
         out += [str(i) for i in (p.get("items") or [])]
+    # the LEGEND (issue #71): a line style says nothing without the words
+    # beside it, and nothing else on the sheet carries them
+    legend = legend_spec(spec)
+    if legend:
+        if legend["heading"]:
+            out.append(legend["heading"])
+        out += [str(i) for i in legend["items"]]
     for g in spec.get("groups") or []:
         if g.get("caption"):
             out.append(str(g["caption"]))
@@ -965,11 +1162,15 @@ def problems(m: dict) -> list[str]:
     number cannot be caught anywhere else."""
     out = []
     seen = {}
-    for i, spec in enumerate(m.get("diagram_sheets") or []):
-        who = f'diagram sheet {i + 1} ({spec.get("drg_no", "no drg_no")})'
-        if not isinstance(spec, dict):
+    for i, raw in enumerate(m.get("diagram_sheets") or []):
+        who = f'diagram sheet {i + 1} ({raw.get("drg_no", "no drg_no")})' \
+            if isinstance(raw, dict) else f"diagram sheet {i + 1}"
+        if not isinstance(raw, dict):
             out.append(f"{who}: must be an object")
             continue
+        # read as the sheet is DRAWN: the signal types a set states once
+        # are this sheet's too (issue #71)
+        spec = resolve(m, raw)
         kind = spec.get("kind", "diagram")
         if kind != "diagram":
             out.append(f'{who}: "kind" is "{kind}" — a diagram sheet\'s kind '
@@ -1087,6 +1288,7 @@ def problems(m: dict) -> list[str]:
             if not (p.get("items") or p.get("heading")):
                 out.append(f"{who}: a panel states neither a heading nor "
                            "any items")
+        out += signal_problems(spec, who)
         for g in spec.get("groups") or []:
             members = [str(x) for x in (g.get("blocks") or [])]
             if not members:

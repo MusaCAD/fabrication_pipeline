@@ -969,6 +969,42 @@ co-author line to git commits.
   ports and no wires is the sheet it always was.
   samples/sample_interconnect.py draws three units, five connectors,
   thirty terminals and twelve wires on A3 landscape.
+  AND EACH SIGNAL IN ITS OWN LINE (issue #71): the reader has to tell a
+  high-voltage measurement line from a low-level one, a control line
+  from a data link, AT A GLANCE — which is a line TYPE and a line
+  WEIGHT (IEC 61082-1). `signal_types` is a list, stated once at the
+  top of the manifest and inherited by every diagram sheet (resolved in
+  diagram.resolve, so the lock, the builder and the claims cannot
+  disagree about what a style means), or on a sheet that differs.
+  Each is `{id, name, style, weight}`: `style` is one of continuous,
+  dashed, dash_dot, short_dashed, dotted or dash_dot_dot, `weight` the
+  PRINTED width in millimetres (0.25 by default, 2.55 at most, which is
+  what the record carries). A connector or a wire states
+  `"signal": "<id>"` and is drawn in it. The first four styles are
+  MusaCAD's own Linetype enum; the rest are LOADED LTYPEDEFs, the
+  machinery a zone's phantom outline uses, authored in printed
+  millimetres over LTSCALE_BASE so a style reads the same at every
+  sheet scale (draw.diagram_signal_props). An item that names no signal
+  gets the props tail it always had, to the byte — mw.line_props with
+  nothing stated IS mw.P — so a sheet that names no style is the sheet
+  it always was.
+  THE LEGEND IS WHAT MAKES A STYLE MEAN ANYTHING: `legend` is a panel
+  of its own, `{at, heading}`, stacking with the panels that share its
+  region, showing a short SAMPLE of each line in its own style and
+  weight beside the name it stands for, stepping its text down to the
+  legibility floor and failing the sheet rather than printing over what
+  is there (draw.diagram_legend). The value check claims the heading
+  and every signal name — the manifest IS the drawing — and the lock
+  REFUSES a sheet that draws two or more signal types and states no
+  legend: a line style nobody can decode says nothing. `"legend":
+  false` says outright that the set explains them on a sheet of its
+  own, which is the one way such a sheet may carry none.
+  AND A CONNECTOR ACROSS A BOX IS A FAULT TOO (issue #71): the rule a
+  wire has had since #70 — a line drawn over a box reads as a
+  connection to it — covers the connectors now (draw.diagram_crossed,
+  one rule for both), naming the connector, the box and the levers.
+  samples/sample_signals.py draws seven boxes, eight connectors, five
+  signal types and a legend on A3 landscape.
   /draw asks for no analysis and runs no projection when the manifest
   states nothing but diagrams; one that draws nothing at all says so.
   samples/sample_diagram.py draws and plots a complete one.
