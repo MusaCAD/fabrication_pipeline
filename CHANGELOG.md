@@ -5,6 +5,34 @@ All notable changes to this project. Versions follow
 when the drawing output or the manifest format gains something, the patch
 number for fixes.
 
+## v0.35.0 — 2026-12-16
+
+A general arrangement can be told where to put an item's balloon.
+
+### Fixed
+
+- **`balloon_in` on a sheet listed by sub-assembly**
+  ([#75](https://github.com/MusaCAD/fabrication_pipeline/issues/75)).
+  On an assembly sheet with `"items": "sub_assembly"` (#46) each item is
+  one sub-assembly, ballooned once and listed by its item number, and
+  `draw.balloon_plan` has always read `balloon_in` keyed by those item
+  numbers. The lock checked every balloon key against the PART ids
+  alone, so `"balloon_in": {"01": "section"}` on a general arrangement
+  failed with `balloon_in names no such part: 01` although item 01 is on
+  the sheet and the engine knows where to put it — and `balloon_in` is
+  the lever the layout check's own messages point to when a leader reads
+  badly where the engine put it.
+  `manifest.balloon_ids` answers the one question for the lot — what
+  does this sheet balloon, and what is one of them called — so the lock
+  and the engine cannot disagree about it. On a sheet listed by
+  sub-assembly `balloon_in`, a detail's or a local section's `balloons`,
+  `balloon_sides` and `not_shown` all name ITEM numbers (an entry with
+  no `item` by its drawing number, as `draw.item_groups` keys it), and
+  the message says "no such item". `section.not_sectioned` is
+  deliberately not one of these: a cutting plane cuts parts however the
+  sheet is listed. An ordinary assembly sheet names its parts exactly as
+  before.
+
 ## v0.34.0 — 2026-12-16
 
 A procedure is drawn with the shapes it is read by.
