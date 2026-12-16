@@ -1167,14 +1167,20 @@ MTEXT_LINE_SPACING = 5.0 / 3.0
 
 def mtext_ink(pos, lines, h: float, *, attach: int = 0,
               line_spacing: float = 1.0, width_factor: float = 1.0,
-              width: float = 0.0):
+              width: float = 0.0, rotation: float = 0.0):
     """AABB of the glyph ink mtext(pos, ..., attach=attach) will render.
 
     Mirrors core/text/mtext.cpp layout_mtext: line pitch 5/3 h, box height
     n*pitch, the attachment point maps to (ax, ay) in a box spanning
     x 0..box_w and y -total_h..0, and line i's BASELINE is at
     -i*pitch - h. Model the ink, never the anchor — a claim built from the
-    anchor alone is off by up to 1.67 h."""
+    anchor alone is off by up to 1.67 h.
+
+    A TURNED LABEL IS TURNED ABOUT ITS OWN ANCHOR, which is what
+    layout_mtext's to_world does: the local point is taken from the
+    attachment offset and rotated about `pos`. A terminal name reading
+    up the sheet claimed a box lying across it otherwise, so nothing
+    the engine placed afterwards knew where the words really were."""
     lines = list(lines) or [""]
     pitch = h * MTEXT_LINE_SPACING * (line_spacing if line_spacing > 0 else 1.0)
     total_h = len(lines) * pitch
@@ -1183,6 +1189,12 @@ def mtext_ink(pos, lines, h: float, *, attach: int = 0,
     col, row = attach % 3, attach // 3
     ax = box_w * 0.5 if col == 1 else (box_w if col == 2 else 0.0)
     ay = -total_h * 0.5 if row == 1 else (-total_h if row == 2 else 0.0)
+    cs, sn = math.cos(rotation), math.sin(rotation)
+
+    def world(lx, ly):
+        x, y = lx - ax, ly - ay
+        return (pos[0] + x * cs - y * sn, pos[1] + x * sn + y * cs)
+
     x0 = y0 = float("inf")
     x1 = y1 = float("-inf")
     for i, s in enumerate(lines):
@@ -1190,9 +1202,11 @@ def mtext_ink(pos, lines, h: float, *, attach: int = 0,
         lx = (box_w - w) * 0.5 if col == 1 else (box_w - w if col == 2 else 0.0)
         base = -i * pitch - h
         ink = max(0.0, w - 0.1 * h * width_factor)
-        x0, x1 = min(x0, pos[0] + lx - ax), max(x1, pos[0] + lx + ink - ax)
-        y0 = min(y0, pos[1] + base - ay - glyph_descent(s, h))
-        y1 = max(y1, pos[1] + base + h - ay)
+        for corner in ((lx, base - glyph_descent(s, h)), (lx + ink, base + h),
+                       (lx + ink, base - glyph_descent(s, h)), (lx, base + h)):
+            wx, wy = world(*corner)
+            x0, x1 = min(x0, wx), max(x1, wx)
+            y0, y1 = min(y0, wy), max(y1, wy)
     return (x0, y0, x1, y1)
 
 

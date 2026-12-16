@@ -232,6 +232,14 @@ detail that the band cannot hold goes there instead of failing the sheet.
   for its frame and caption comes off the area before the grid is laid
   out and the gaps pay for it. The layout check reads it back off the
   finished sheet as `ink-on-border`.
+- An INTERCONNECTION diagram says which TERMINAL talks to which. A box
+  carries its own connectors — a reference designation, a side, its ways
+  and the name of every way used — drawn on its outline with the names
+  reading inside the unit, and a wire runs from one named terminal to
+  another. Each leaves square to its own unit and each that has to jog
+  takes a lane of its own, since two wires drawn over each other cannot
+  be followed at all; a dot marks where wires JOIN and nowhere else, and
+  a wire run across a unit fails the sheet naming it.
 - A diagram is drawn with the STANDARD GRAPHICAL SYMBOLS, each to the
   figure of IS 12032 — the Indian adoption of IEC 617, where the symbol
   number is the same in both — and each cited by that number in the
@@ -386,6 +394,41 @@ is visible as a crossing. A panel's `at` is `right`, `left`, `top` or
 sheet gives up, never below the legibility floor. `samples/sample_diagram.py`
 draws and plots a complete one.
 
+### Units, terminals and pin-to-pin wires
+
+```json
+"blocks": [
+  {"id": "logger", "at": [0, 2], "label": ["DATA LOGGER", "-A1"],
+   "ports": [{"ref": "-X1", "side": "left", "ways": 14,
+              "terminals": ["1", "2", "3", "4", "5", "6", "7",
+                            "8", "9", "10", "11", "12", "13", "14"]}]}
+],
+"wires": [
+  {"from": "box.-X3.1", "to": "logger.-X1.1", "label": "CH1+"},
+  {"from": "box.-X4.3", "to": "logger.-X1.14", "label": "SCN"}
+]
+```
+
+A connector's `side` is `left`, `right`, `top` or `bottom`; one that
+states only `terminals` has that many ways, and one with more `ways` than
+names still draws them all. A wire's end is
+`"<block>.<connector>.<terminal>"`, or anything a connector may name — a
+block, a symbol, a symbol's own connection point — so an earth or a
+screen is reached the same way.
+
+The connector is drawn on the unit's outline, its designation beside it
+and each way's name inside the unit. A terminal is a POINT on that
+outline and the wire leaves it square to its own unit, so every leg is
+horizontal or vertical and a crossing reads as a crossing. Facing
+terminals are joined through a lane between them, and each wire that has
+to jog gets a lane of its own — one lane for a bundle draws their legs on
+top of each other, which cannot be followed at all. A dot marks where
+wires JOIN (IS 12032 / IEC 617 03-02-01); wires that merely cross carry
+none, which is what makes a crossing readable. A unit is as big as its
+connectors need, while every box without them keeps the uniform size.
+`samples/sample_interconnect.py` draws three units, five connectors,
+thirty terminals and twelve wires on A3 landscape.
+
 ### Graphical symbols on a diagram sheet
 
 ```json
@@ -447,7 +490,9 @@ samples/      sample_sheet.py: a sample part sheet through the real
               assembly sheet (#66); sample_half_section.py +
               make_half_model.py: a half section, built and projected
               from a real model (#65); sample_symbols.py: the IS 12032 /
-              IEC 617 symbol library and a switching matrix (#73). Each
+              IEC 617 symbol library and a switching matrix (#73);
+              sample_interconnect.py: units with connectors, terminal
+              names and pin-to-pin wires (#70). Each
               writes the PDF it produces
 tools/        musa_plot: headless .musa -> PDF harness (paper, scale,
               window, raster stamps) derived from MusaCAD's plot_check;

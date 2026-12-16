@@ -818,7 +818,8 @@ co-author line to git commits.
     state is a list of labels. Every box is ONE size (diagram.box_size):
     boxes of different sizes read as a hierarchy the manifest never
     stated, and a uniform grid is also what makes the arrows meet the
-    edges square.
+    edges square. A unit with CONNECTORS is the one thing that breaks
+    that rule, and only because it must (issue #70, below).
   - CONNECTORS state from, to, `arrow` (one | two | none) and `route`
     (auto | hv | vh), with an optional short label. Boxes in one row or
     one column are joined straight edge to edge; anything else takes ONE
@@ -911,6 +912,63 @@ co-author line to git commits.
   sheet it always was, byte for byte, and a sheet of symbols alone
   needs no blocks. samples/sample_symbols.py draws all 26 and an
   11 x 3 matrix.
+  AND WHICH TERMINAL TALKS TO WHICH (issue #70): a block diagram says
+  which unit talks to which. An INTERCONNECTION diagram (IEC 61082-1)
+  says which TERMINAL talks to which terminal, which is what somebody
+  with a crimp tool in their hand needs. A block takes `ports`: a list
+  of its own connectors, each `{ref, side, ways, terminals}` — a
+  reference designation (IEC 81346-2), the side of the unit it stands
+  on, how many ways it has and the name of every way used; a connector
+  that states only its terminals has that many ways, and one with more
+  ways than names still draws them all, because it really has them.
+  `wires` then runs from a named terminal to a named terminal,
+  `"<block>.<connector>.<terminal>"` — or to anything a connector may
+  name, a block, a symbol or a symbol's own connection point, so an
+  earth or a screen is reached the same way.
+  The connector is drawn ON the unit's outline with its designation
+  beside it and each way's name reading INSIDE the unit, where there is
+  room and where nothing else is drawn — outside, the names would stand
+  in the very lane the wires leave by. A TERMINAL IS A POINT on that
+  outline (diagram.terminal_points) and the wire leaves it SQUARE to
+  its own unit (diagram.wire_route), so every leg is horizontal or
+  vertical and a crossing is visible as a crossing. The single corner
+  is taken only where it lies AHEAD of that first stub: behind it the
+  wire turned at the outline among the neighbouring terminals, and
+  where the far terminal stood behind the near one a right-hand
+  connector's wire left GOING LEFT.
+  EACH JOGGING WIRE TAKES A LANE OF ITS OWN (diagram.lane_plan): two
+  terminals facing each other are joined through a lane between them,
+  and ONE lane for a whole bundle drew their legs ON TOP of each other
+  — two wires drawn over each other cannot be followed at all, which is
+  worse than a crossing, since a crossing at least reads as one. The
+  lanes are spread evenly between the two stubs, and WHICH ORDER is
+  asked as the balloon fans ask it: both are routed and the one that
+  crosses less often is kept (diagram.crossings; a tie keeps the plain
+  one), so a bundle running pin to pin comes out clean whichever way it
+  climbs. A dot goes where wires JOIN and nowhere else (IS 12032 /
+  IEC 617 03-02-01, diagram.junctions): a point two wires end on, or
+  one wire's end standing on another's run. A wire ACROSS a unit is a
+  FAULT naming it, since it reads as a connection to that unit and
+  names a signal it has not got.
+  A unit with connectors is as big as its own connectors and names need
+  (diagram.block_size) — a 14-way connector cannot be fitted into the
+  box a two-line label needs — while every block WITHOUT them keeps the
+  one uniform size (diagram.plain_size), so a diagram that states no
+  ports is the diagram it always was, byte for byte. Its own label is
+  centred in what its connectors leave of the box (diagram.label_rect),
+  not on the outline, where it ran into the terminal names. A label
+  turned on its side claims turned INK (mw.mtext_ink's `rotation`,
+  mirroring core/text/mtext.cpp's to_world), so what the engine keeps
+  off is where the words are.
+  The value check claims every designation and every terminal name —
+  the manifest IS the drawing — and the lock asks for a designation and
+  a side it knows, refuses a name used twice on one connector, refuses
+  a dot in a block id, a designation or a terminal name (a wire's end
+  is read back by those dots), and refuses a wire whose end names
+  nothing of this sheet (diagram.port_problems). A sheet that states no
+  ports and no wires is the sheet it always was.
+  samples/sample_interconnect.py draws three units, five connectors,
+  thirty terminals and twelve wires on A3 landscape.
   /draw asks for no analysis and runs no projection when the manifest
   states nothing but diagrams; one that draws nothing at all says so.
   samples/sample_diagram.py draws and plots a complete one.

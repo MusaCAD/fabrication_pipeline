@@ -9789,7 +9789,9 @@ def diagram_box(ctx, layout, block, rect):
     centred in it, and the whole box claimed so nothing else lands on it."""
     h = ctx.mm(diagram.BOX_TEXT_MM)
     lines = diagram.box_lines(block)
-    cx, cy = (rect[0] + rect[2]) / 2.0, (rect[1] + rect[3]) / 2.0
+    # centred in what the unit's own connectors leave of it (issue #70)
+    inner = diagram.label_rect(block, rect, ctx.mm)
+    cx, cy = (inner[0] + inner[2]) / 2.0, (inner[1] + inner[3]) / 2.0
     recs = [mw.polyline([(rect[0], rect[1]), (rect[2], rect[1]),
                          (rect[2], rect[3]), (rect[0], rect[3])],
                         closed=True, props=mw.P),
@@ -9799,6 +9801,74 @@ def diagram_box(ctx, layout, block, rect):
     layout.labels.append((mw.mtext_ink((cx, cy), lines, h, attach=4),
                           f"block {block['id']}"))
     return recs
+
+
+def diagram_ports(ctx, layout, block, rect):
+    """A unit's CONNECTORS (issue #70, IEC 61082-1): each one's box drawn
+    on the unit's own outline, its designation beside it, and every way's
+    terminal name printed inside the unit at its own connection point.
+
+    Returns (records, {"<port>.<terminal>": (point, outward direction)}):
+    the names a wire's end can reach. The names go INSIDE the unit, where
+    there is room for them and where nothing else is drawn — outside they
+    would stand in the very lane the wires leave by."""
+    recs, points = [], {}
+    rh = ctx.mm(diagram.PORT_REF_MM)
+    th = ctx.mm(diagram.PORT_TEXT_MM)
+    for g in diagram.port_geom(block, rect, ctx.mm):
+        box, port = g["box"], g["port"]
+        recs.append(mw.polyline([(box[0], box[1]), (box[2], box[1]),
+                                 (box[2], box[3]), (box[0], box[3])],
+                                closed=True, props=mw.P))
+        layout.claim(box, f"port-{block['id']}-{port['ref']}", "anno")
+        if port["ref"]:
+            (rx, ry), att = g["ref_at"]
+            recs.append(mw.mtext((rx, ry), port["ref"], rh, attach=att,
+                                 props=mw.P_ANNO))
+            layout.labels.append(
+                (mw.mtext_ink((rx, ry), [port["ref"]], rh, attach=att),
+                 f"connector {port['ref']}"))
+        for name, pt, (at, att, rot) in zip(port["terminals"], g["points"],
+                                            g["names"]):
+            if not name:
+                continue
+            recs.append(mw.mtext(at, name, th, attach=att, rotation=rot,
+                                 props=mw.P_ANNO))
+            # a name on a top or bottom connector reads UP the sheet, and
+            # its ink is turned with it
+            ink = mw.mtext_ink(at, [name], th, attach=att, rotation=rot)
+            layout.claim(ink, f"term-{block['id']}-{port['ref']}-{name}",
+                         "anno")
+            layout.labels.append((ink, f"terminal {port['ref']}.{name}"))
+            points[f"{port['ref']}.{name}"] = (pt, g["dir"])
+    return recs, points
+
+
+def diagram_wire_ink(ctx, layout, wire, pts):
+    """One pin-to-pin wire: its line, its arrowheads if it states any, and
+    every leg claimed as ink, so a label put down later stands clear of
+    it."""
+    recs = [mw.polyline(pts, props=mw.P)]
+    recs += diagram_arrows(ctx, pts, wire.get("arrow", "none"))
+    hair = ctx.mm(0.4)
+    for p, q in zip(pts, pts[1:]):
+        layout.claim((min(p[0], q[0]) - hair, min(p[1], q[1]) - hair,
+                      max(p[0], q[0]) + hair, max(p[1], q[1]) + hair),
+                     f"wire-{wire.get('from')}-{wire.get('to')}", "anno")
+    return recs
+
+
+def diagram_junctions(ctx, routes):
+    """A filled dot where wires JOIN (IEC 617 / IS 12032 03-02-01, the
+    connection of conductors). Wires that merely cross carry none — which
+    is what makes a crossing readable as a crossing."""
+    r = ctx.mm(diagram.JUNCTION_R_MM)
+    out = []
+    for x, y in diagram.junctions(routes):
+        ring = [(x + r * math.cos(a * math.pi / 6.0),
+                 y + r * math.sin(a * math.pi / 6.0)) for a in range(12)]
+        out.append(mw.hatch([ring + [ring[0]]], "SOLID", props=mw.P))
+    return out
 
 
 def diagram_arrows(ctx, pts, arrow):
@@ -10124,7 +10194,8 @@ def build_diagram_sheet(m: dict, spec: dict):
     ctx.entities += mw.date_records(ctx, today())
     who = str(spec.get("drg_no") or "diagram")
     meta = {"blocks": 0, "connectors": 0, "panels": 0, "groups": 0,
-            "labels": 0, "symbols": 0}
+            "labels": 0, "symbols": 0, "ports": 0, "terminals": 0,
+            "wires": 0}
 
     panels = list(spec.get("panels") or [])
     bands, free = diagram.panel_regions(panels, ctx.draw_area, ctx.mm)
@@ -10148,15 +10219,27 @@ def build_diagram_sheet(m: dict, spec: dict):
         cells=symbol_cells(syms))
     if problem:
         die(f"{who}: {problem}")
-    rects = {b["id"]: diagram.cell_rect(geom, *geom["places"][b["id"]])
-             for b in blocks}
+    plain = diagram.plain_size(blocks, ctx.mm)
+    rects = {b["id"]: diagram.block_rect(
+        b, diagram.cell_rect(geom, *geom["places"][b["id"]]), ctx.mm,
+        plain=plain)
+        for b in blocks}
+    terminals = {}
     for b in blocks:
         r = rects[b["id"]]
         if not layout.inside(r):
             die(f"{who}: the box {b['id']!r} lands off the drawing area — "
                 "use a bigger paper or fewer blocks")
         ctx.entities += diagram_box(ctx, layout, b, r)
+        # the unit's own connectors, drawn with it: a wire reaches a
+        # TERMINAL, which is a point on this outline (issue #70)
+        recs, pts = diagram_ports(ctx, layout, b, r)
+        ctx.entities += recs
+        for name, where in pts.items():
+            terminals[f"{b['id']}.{name}"] = where
         meta["blocks"] += 1
+        meta["ports"] += len(diagram.ports(b))
+        meta["terminals"] += len(pts)
 
     # GRAPHICAL SYMBOLS (issue #73): drawn with the boxes and before the
     # wires, because a wire may end on a symbol's own connection point.
@@ -10180,6 +10263,53 @@ def build_diagram_sheet(m: dict, spec: dict):
         ctx.entities += recs
         routes.append((c, pts))
         meta["connectors"] += 1
+
+    # PIN TO PIN (issue #70): a wire runs from a named terminal to a
+    # named terminal, leaving each one square to its own unit. An end may
+    # also name anything a connector may — a block, a symbol, one of a
+    # symbol's connection points — so an earth or a screen is reached the
+    # same way.
+    wire_pts = []
+    stub = ctx.mm(diagram.WIRE_STUB_MM)
+    runs = []
+    for w in spec.get("wires") or []:
+        ends = []
+        for key in ("from", "to"):
+            ref = str(w.get(key) or "")
+            if ref in terminals:
+                ends.append(terminals[ref])
+            else:
+                r = targets.get(ref)
+                if r is None:
+                    die(f"{who}: a wire's {key!r} is {ref!r}, which is no "
+                        "terminal, block or symbol of this sheet")
+                ends.append((diagram._centre(r), (0.0, 0.0)))
+        (a, adir), (b, bdir) = ends
+        runs.append((a, adir, b, bdir))
+    # EACH JOGGING WIRE ITS OWN LANE (issue #70): one lane for a whole
+    # bundle draws their legs on top of each other, and two wires drawn
+    # over each other cannot be followed at all
+    lanes = diagram.lane_plan(runs, stub)
+    for i, w in enumerate(spec.get("wires") or []):
+        pts = diagram.wire_route(*runs[i], stub, lane=lanes.get(i))
+        ctx.entities += diagram_wire_ink(ctx, layout, w, pts)
+        wire_pts.append(pts)
+        routes.append((w, pts))
+        meta["wires"] += 1
+        # a wire ACROSS a unit reads as a connection to it, and names a
+        # signal that unit has not got
+        through = diagram.wire_crosses(
+            pts, {k: r for k, r in rects.items()
+                  if not str(w.get("from", "")).startswith(k + ".")
+                  and not str(w.get("to", "")).startswith(k + ".")
+                  and k not in (w.get("from"), w.get("to"))})
+        for bid in through:
+            layout.faults.append(
+                f"wire {w.get('from')} -> {w.get('to')} runs across the "
+                f"unit {bid!r}, where it reads as a connection to it — "
+                "put the units in another order, or on a bigger paper")
+    if wire_pts:
+        ctx.entities += diagram_junctions(ctx, wire_pts)
     for group in spec.get("groups") or []:
         recs, problem = diagram_group(ctx, layout, group, rects)
         if problem:

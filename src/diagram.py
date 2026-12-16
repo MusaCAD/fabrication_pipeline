@@ -31,6 +31,8 @@ paper.
 
 from __future__ import annotations
 
+import math
+
 import musa_writer as mw
 import symbols as sym
 from symbols import WAYS as WAYS_SYMBOLS
@@ -57,6 +59,22 @@ CONN_LABEL_MM = 2.5
 GROUP_PAD_MM = 5.0
 TEXT_FLOOR_MM = 2.0        # below this nothing on a fabrication sheet reads
 ARROW_MM = 3.0             # arrowhead length
+
+# A UNIT'S CONNECTORS, AND THE WIRES BETWEEN THEIR TERMINALS (issue #70,
+# IEC 61082-1). An interconnection diagram shows each unit with its
+# connectors — a reference designation, a number of ways, the name of
+# every terminal used — and runs each wire from a named terminal to a
+# named terminal, so the reader follows one signal pin to pin.
+PORT_SIDES = ("left", "right", "top", "bottom")
+PORT_DEPTH_MM = 3.0        # the connector box drawn inside the unit's outline
+PORT_TEXT_MM = 2.2         # a terminal name
+PORT_REF_MM = 2.5          # the connector's own designation
+PORT_PITCH_MM = 4.0        # from one way to the next
+PORT_END_MM = 2.0          # from the connector's end to its first way
+PORT_GAP_MM = 4.0          # between two connectors on one side
+PORT_NAME_GAP_MM = 1.0     # between the connector box and its names
+WIRE_STUB_MM = 5.0         # how far a wire leaves its terminal before it turns
+JUNCTION_R_MM = 0.7        # the dot where wires join (IEC 617 03-02-01)
 
 
 def sheets(m: dict) -> list[dict]:
@@ -107,19 +125,435 @@ def box_lines(block: dict) -> list[str]:
 
 
 def box_size(blocks: list[dict], u, text_mm=BOX_TEXT_MM):
-    """ONE size for every box: the widest label and the tallest.
+    """ONE CELL for every box: the biggest any of them needs.
 
     Boxes of different sizes in one diagram read as a hierarchy that the
     manifest never stated, so the grid is uniform — which is also what
-    makes the arrows meet the edges square."""
+    makes the arrows meet the edges square. A unit with CONNECTORS has to
+    break that rule, because a 14-way connector cannot be drawn in the
+    box a two-line label needs (issue #70): the CELL grows to the biggest
+    block, and a block with no ports is drawn at the uniform size inside
+    its own cell, so a diagram with no ports is the diagram it always
+    was, byte for byte."""
+    w, ht = plain_size(blocks, u, text_mm)
+    for b in blocks:
+        if ports(b):
+            bw, bh = block_size(b, u, text_mm)
+            w, ht = max(w, bw), max(ht, bh)
+    return w, ht
+
+
+def plain_size(blocks: list[dict], u, text_mm=BOX_TEXT_MM):
+    """The ONE size every box with no connectors is drawn at: the
+    biggest any of them needs. Where no block has connectors this is the
+    cell itself, so such a diagram is the diagram it always was, byte
+    for byte."""
     h = u(text_mm)
     pad = u(BOX_PAD_MM)
     pitch = h * mw.MTEXT_LINE_SPACING
-    w_text = max((mw.text_w(ln, h) for b in blocks for ln in box_lines(b)),
+    plain = [b for b in blocks if not ports(b)]
+    w_text = max((mw.text_w(ln, h) for b in plain for ln in box_lines(b)),
                  default=0.0)
-    n_lines = max((len(box_lines(b)) for b in blocks), default=1)
+    n_lines = max((len(box_lines(b)) for b in plain), default=1)
     return (max(w_text + 2 * pad, u(MIN_BOX_W_MM)),
             max(n_lines * pitch + 2 * pad, 2 * pitch))
+
+
+# -------------------------------------------------- connectors on a unit
+
+def ports(block: dict) -> list[dict]:
+    """A block's connectors, normalised (issue #70).
+
+    Each states a designation (`ref`), the side of the unit it sits on,
+    how many ways it has and the name of each terminal in order. A port
+    with more names than ways has as many ways as names — the names are
+    the terminals actually used, and a drawing shows the ones it names."""
+    out = []
+    for p in block.get("ports") or []:
+        terms = [str(x) for x in (p.get("terminals") or [])]
+        ways = max(int(p.get("ways") or 0), len(terms))
+        out.append({"ref": str(p.get("ref") or ""), "ways": ways,
+                    "side": str(p.get("side") or "right"),
+                    "terminals": terms + [""] * (ways - len(terms))})
+    return out
+
+
+def port_len(port: dict, u) -> float:
+    """The connector box itself: a way every PORT_PITCH, with an end at
+    each end."""
+    return 2 * u(PORT_END_MM) + max(port["ways"] - 1, 0) * u(PORT_PITCH_MM)
+
+
+def port_band(port: dict, u) -> float:
+    """The room the connector's own designation asks for, along the side
+    it stands on.
+
+    Down a side it prints ABOVE the box, so one line of text is all the
+    room it needs. ALONG THE TOP or the bottom it prints beside the box,
+    where the room it needs is its own WIDTH — given a line's height
+    there, "-X4" overran its band and printed on the unit's corner,
+    against the designation of the connector down that side."""
+    if not port["ref"]:
+        return 0.0
+    if port["side"] in ("top", "bottom"):
+        return mw.text_w(port["ref"], u(PORT_REF_MM)) + 2 * u(PORT_NAME_GAP_MM)
+    return u(PORT_REF_MM) * 1.8
+
+
+def port_span(port: dict, u) -> float:
+    """How much of its side the connector takes, the band its own
+    designation prints in included."""
+    return port_len(port, u) + port_band(port, u)
+
+
+def port_depth(port: dict, u) -> float:
+    """How far into the unit the connector reaches: its own box, and the
+    column its terminal names read into."""
+    h = u(PORT_TEXT_MM)
+    names = max((mw.text_w(t, h) for t in port["terminals"] if t),
+                default=0.0)
+    return u(PORT_DEPTH_MM) + (u(PORT_NAME_GAP_MM) + names if names else 0.0)
+
+
+def _side_needs(ps, u) -> tuple[dict, dict]:
+    """(how deep each side's connectors reach, how much of each side they
+    take) — two connectors on one side stack along it."""
+    deep = {s: 0.0 for s in PORT_SIDES}
+    run = {s: 0.0 for s in PORT_SIDES}
+    for p in ps:
+        s = p["side"] if p["side"] in PORT_SIDES else "right"
+        deep[s] = max(deep[s], port_depth(p, u))
+        run[s] += port_span(p, u) + (u(PORT_GAP_MM) if run[s] else 0.0)
+    return deep, run
+
+
+def block_size(block: dict, u, text_mm=BOX_TEXT_MM) -> tuple:
+    """What THIS block needs: its label, and room for its own connectors
+    and their terminal names (issue #70).
+
+    A block with no ports is the uniform box it has always been — boxes
+    of different sizes read as a hierarchy the manifest never stated, so
+    that rule stands for every block that does not have to break it."""
+    h = u(text_mm)
+    pad = u(BOX_PAD_MM)
+    pitch = h * mw.MTEXT_LINE_SPACING
+    lines = box_lines(block)
+    w = max((mw.text_w(ln, h) for ln in lines), default=0.0) + 2 * pad
+    ht = max(len(lines), 1) * pitch + 2 * pad
+    ps = ports(block)
+    if not ps:
+        return max(w, u(MIN_BOX_W_MM)), max(ht, 2 * pitch)
+    deep, run = _side_needs(ps, u)
+    # a connector keeps clear of the unit's own corners: its designation
+    # prints at the end of its band, and on the outline itself the two
+    # would read as one mark
+    edge = 2 * u(PORT_NAME_GAP_MM)
+    w = max(w + deep["left"] + deep["right"], run["top"] + edge,
+            run["bottom"] + edge, u(MIN_BOX_W_MM))
+    ht = max(ht + deep["top"] + deep["bottom"], run["left"] + edge,
+             run["right"] + edge, 2 * pitch)
+    return w, ht
+
+
+def label_rect(block: dict, rect, u):
+    """Where the unit's own label is centred: what its connectors leave
+    of the box (issue #70). A unit with a connector down one side has
+    less room than its outline suggests, and a label centred on the
+    outline runs into the terminal names. With no ports this is the box
+    itself, to the byte."""
+    deep, _run = _side_needs(ports(block), u)
+    return (rect[0] + deep["left"], rect[1] + deep["bottom"],
+            rect[2] - deep["right"], rect[3] - deep["top"])
+
+
+def port_geom(block: dict, rect, u) -> list[dict]:
+    """Every connector of this block as it is drawn: its own box, where
+    its designation goes, and the connection POINT of each way — on the
+    unit's outline, where a wire can reach it — with the direction a wire
+    leaves in and where that way's name is printed.
+
+    Connectors on one side are stacked along it and the stack is centred,
+    so a unit with one connector has it in the middle of its side and one
+    with two has them evenly placed."""
+    out = []
+    x0, y0, x1, y1 = rect
+    ps = ports(block)
+    _deep, run = _side_needs(ps, u)
+    at = {}
+    for s in PORT_SIDES:
+        mid = (y0 + y1) / 2.0 if s in ("left", "right") else (x0 + x1) / 2.0
+        at[s] = mid + run[s] / 2.0      # the near end of the first one
+    depth = u(PORT_DEPTH_MM)
+    gap = u(PORT_NAME_GAP_MM)
+    pitch = u(PORT_PITCH_MM)
+    end = u(PORT_END_MM)
+    for p in ps:
+        s = p["side"] if p["side"] in PORT_SIDES else "right"
+        span = port_span(p, u)
+        ref_band = port_band(p, u)
+        pts, names = [], []
+        if s in ("left", "right"):
+            # stacked DOWN the side, the designation above the box
+            top = at[s]
+            at[s] -= span + u(PORT_GAP_MM)
+            bx = (x0, top - span, x0 + depth, top - ref_band) if s == "left" \
+                else (x1 - depth, top - span, x1, top - ref_band)
+            edge = x0 if s == "left" else x1
+            direction = (-1.0, 0.0) if s == "left" else (1.0, 0.0)
+            ref_at = ((bx[0], top), 0) if s == "left" else ((bx[2], top), 2)
+            for i in range(p["ways"]):
+                y = bx[3] - end - i * pitch
+                pts.append((edge, y))
+                nx = bx[2] + gap if s == "left" else bx[0] - gap
+                names.append(((nx, y), 3 if s == "left" else 5, 0.0))
+        else:
+            # along the top or the bottom, the names reading upwards
+            left = at[s] - run[s]
+            at[s] = left + span + u(PORT_GAP_MM) + run[s]
+            x_ref = left
+            bx = (x_ref + ref_band, y1 - depth, x_ref + span, y1) \
+                if s == "top" else (x_ref + ref_band, y0,
+                                    x_ref + span, y0 + depth)
+            edge = y1 if s == "top" else y0
+            direction = (0.0, 1.0) if s == "top" else (0.0, -1.0)
+            # the designation stands in its own band, beside the box and
+            # INSIDE the unit, at the box's own height
+            ref_at = (((bx[0] - gap, y1 - depth / 2.0), 5) if s == "top"
+                      else ((bx[0] - gap, y0 + depth / 2.0), 5))
+            for i in range(p["ways"]):
+                x = bx[0] + end + i * pitch
+                pts.append((x, edge))
+                ny = bx[1] - gap if s == "top" else bx[3] + gap
+                names.append(((x, ny), 5 if s == "top" else 3, math.pi / 2))
+        out.append({"port": p, "side": s, "box": bx, "ref_at": ref_at,
+                    "points": pts, "names": names, "dir": direction})
+    return out
+
+
+def terminal_points(block: dict, rect, u) -> dict:
+    """{"<port ref>.<terminal name>": (point, outward direction)} for every
+    named terminal of this block — what a wire's end names (issue #70)."""
+    out = {}
+    for g in port_geom(block, rect, u):
+        ref = g["port"]["ref"]
+        for name, pt in zip(g["port"]["terminals"], g["points"]):
+            if name:
+                out[f"{ref}.{name}"] = (pt, g["dir"])
+    return out
+
+
+# ------------------------------------------------------------- the wires
+
+def _tidy(pts, tol=1e-9):
+    """A polyline with its repeated and collinear points dropped, so a
+    straight wire is one segment and a corner is one corner."""
+    out = []
+    for p in pts:
+        if out and abs(p[0] - out[-1][0]) < tol and abs(p[1] - out[-1][1]) < tol:
+            continue
+        out.append(p)
+    i = 1
+    while i < len(out) - 1:
+        a, b, c = out[i - 1], out[i], out[i + 1]
+        if (abs(a[0] - b[0]) < tol and abs(b[0] - c[0]) < tol) or \
+                (abs(a[1] - b[1]) < tol and abs(b[1] - c[1]) < tol):
+            del out[i]
+        else:
+            i += 1
+    return out
+
+
+def wire_route(a, a_dir, b, b_dir, stub, lane=None):
+    """The orthogonal polyline from one terminal to another (issue #70).
+
+    A wire leaves its connection point along the connector's OWN outward
+    direction — square to the unit, as a wire on an interconnection
+    diagram is drawn — goes as far as the stub, and then turns: through
+    the lane half way between the two, when both leave the same axis, and
+    through one corner when they leave different ones. Every leg is
+    horizontal or vertical, so two wires crossing is visible as a
+    crossing.
+
+    THE STUB IS NOT NEGOTIABLE: the single corner is taken only where it
+    lies AHEAD of the first stub. Behind it the wire turned before it had
+    cleared the unit at all — and where the far terminal stood behind the
+    near one, a right-hand connector's wire left GOING LEFT, which reads
+    as a wire leaving the wrong way. There the route takes the far end's
+    own stub lane instead: one corner more, and square at both ends."""
+    p1 = (a[0] + a_dir[0] * stub, a[1] + a_dir[1] * stub)
+    p2 = (b[0] + b_dir[0] * stub, b[1] + b_dir[1] * stub)
+    horiz_a = abs(a_dir[0]) > abs(a_dir[1])
+    horiz_b = abs(b_dir[0]) > abs(b_dir[1])
+    if horiz_a and horiz_b:
+        x = (p1[0] + p2[0]) / 2.0 if lane is None else lane
+        mid = [(x, p1[1]), (x, p2[1])]
+    elif not horiz_a and not horiz_b:
+        y = (p1[1] + p2[1]) / 2.0 if lane is None else lane
+        mid = [(p1[0], y), (p2[0], y)]
+    elif horiz_a:
+        mid = ([(p2[0], p1[1])] if (p2[0] - p1[0]) * a_dir[0] >= 0.0
+               else [(p1[0], p2[1])])
+    else:
+        mid = ([(p1[0], p2[1])] if (p2[1] - p1[1]) * a_dir[1] >= 0.0
+               else [(p2[0], p1[1])])
+    return _tidy([a, p1] + mid + [p2, b])
+
+
+def _axis(d) -> str:
+    """Which way a wire leaves its terminal: along x ("h") or along y."""
+    return "h" if abs(d[0]) > abs(d[1]) else "v"
+
+
+def _legs_cross(p, q, r, t, tol=1e-9) -> bool:
+    """Whether two axis-aligned legs meet anywhere but at a shared end —
+    a crossing, or a run one of them lies along."""
+    ph, rh = abs(p[1] - q[1]) < tol, abs(r[1] - t[1]) < tol
+    if ph != rh:
+        h, v = ((p, q), (r, t)) if ph else ((r, t), (p, q))
+        x0, x1 = sorted((h[0][0], h[1][0]))
+        y0, y1 = sorted((v[0][1], v[1][1]))
+        return (x0 + tol < v[0][0] < x1 - tol
+                and y0 + tol < h[0][1] < y1 - tol)
+    if ph:                                   # both horizontal
+        if abs(p[1] - r[1]) > tol:
+            return False
+        a0, a1 = sorted((p[0], q[0]))
+        b0, b1 = sorted((r[0], t[0]))
+    else:                                    # both vertical
+        if abs(p[0] - r[0]) > tol:
+            return False
+        a0, a1 = sorted((p[1], q[1]))
+        b0, b1 = sorted((r[1], t[1]))
+    return min(a1, b1) - max(a0, b0) > tol
+
+
+def crossings(routes) -> int:
+    """How many times these wires cross or lie along one another."""
+    n = 0
+    for i, one in enumerate(routes):
+        for other in routes[i + 1:]:
+            for p, q in zip(one, one[1:]):
+                for r, t in zip(other, other[1:]):
+                    if _legs_cross(p, q, r, t):
+                        n += 1
+    return n
+
+
+def lane_plan(ends, stub, tol=1e-6) -> dict:
+    """A LANE OF ITS OWN for every wire that has to jog (issue #70).
+
+    Two terminals facing each other are joined through a lane between
+    them, and one lane for all of them puts their legs ON TOP of each
+    other. Two wires drawn over each other cannot be followed at all,
+    which is worse than a crossing — a crossing at least reads as one —
+    so each is given its own lane, spread evenly across the room between
+    the two stubs.
+
+    WHICH ORDER is the question the fan asks everywhere else in this
+    pipeline, and it is answered the same way: both orders are routed
+    and the one that crosses less often is kept (a tie keeps the plain
+    one). A bundle running pin to pin then comes out as a clean fan,
+    whichever way it climbs.
+
+    `ends` is [(a, a_dir, b, b_dir)] in the order the wires are drawn;
+    the answer is {index: lane coordinate} and names only the wires that
+    ask for one. A wire that runs straight, or that turns a corner of
+    its own, is not in it and is routed exactly as before."""
+    groups: dict = {}
+    for i, (a, a_dir, b, b_dir) in enumerate(ends):
+        if _axis(a_dir) != _axis(b_dir):
+            continue                       # one corner of its own
+        horiz = _axis(a_dir) == "h"
+        p1 = (a[0] + a_dir[0] * stub, a[1] + a_dir[1] * stub)
+        p2 = (b[0] + b_dir[0] * stub, b[1] + b_dir[1] * stub)
+        k, c = (0, 1) if horiz else (1, 0)
+        if abs(a[c] - b[c]) < tol:
+            continue                       # straight: it needs no lane
+        span = tuple(sorted((round(p1[k], 6), round(p2[k], 6))))
+        groups.setdefault(("h" if horiz else "v",) + span, []).append(i)
+    out = {}
+    for key, members in groups.items():
+        lo, hi = key[1], key[2]
+        k, c = (0, 1) if key[0] == "h" else (1, 0)
+
+        def order_key(i, k=k, c=c):
+            a, _ad, b, _bd = ends[i]
+            low = a if a[k] <= b[k] else b
+            return (low[c], i)
+
+        best = None
+        for down in (True, False):
+            ordered = sorted(members, key=order_key, reverse=down)
+            lanes = {i: lo + (j + 1) * (hi - lo) / (len(ordered) + 1.0)
+                     for j, i in enumerate(ordered)}
+            routes = [wire_route(*ends[i], stub, lane=lanes[i])
+                      for i in members]
+            n = crossings(routes)
+            if best is None or n < best[0]:
+                best = (n, lanes)
+        out.update(best[1])
+    return out
+
+
+def _seg_hits_rect(p, q, r, tol=1e-9):
+    """Whether an axis-aligned segment passes through a rect's inside."""
+    x0, y0, x1, y1 = r
+    if abs(p[1] - q[1]) < tol:                      # horizontal
+        if not (y0 + tol < p[1] < y1 - tol):
+            return False
+        lo, hi = min(p[0], q[0]), max(p[0], q[0])
+        return lo < x1 - tol and hi > x0 + tol
+    if abs(p[0] - q[0]) < tol:                      # vertical
+        if not (x0 + tol < p[0] < x1 - tol):
+            return False
+        lo, hi = min(p[1], q[1]), max(p[1], q[1])
+        return lo < y1 - tol and hi > y0 + tol
+    return False
+
+
+def wire_crosses(pts, rects) -> list[str]:
+    """The ids of the blocks this wire runs THROUGH — a wire over a unit
+    reads as a connection to it, and names a signal the unit has not
+    got."""
+    out = []
+    for bid, r in rects.items():
+        if any(_seg_hits_rect(p, q, r) for p, q in zip(pts, pts[1:])):
+            out.append(bid)
+    return out
+
+
+def junctions(routes, tol=1e-6) -> list[tuple]:
+    """Where wires JOIN, which is where a dot belongs (IEC 617 03-02-01):
+    a point two or more wires end on, or one wire's end standing on
+    another's run. Wires that merely CROSS carry no dot — that is the
+    whole point of the convention."""
+    ends = {}
+    for pts in routes:
+        for p in (pts[0], pts[-1]):
+            ends.setdefault((round(p[0], 6), round(p[1], 6)), 0)
+            ends[(round(p[0], 6), round(p[1], 6))] += 1
+    out = {k for k, v in ends.items() if v > 1}
+    for key in list(ends):
+        pt = (key[0], key[1])
+        for pts in routes:
+            if any(abs(pt[0] - q[0]) < tol and abs(pt[1] - q[1]) < tol
+                   for q in (pts[0], pts[-1])):
+                continue
+            for p, q in zip(pts, pts[1:]):
+                if _on_segment(pt, p, q, tol):
+                    out.add(key)
+                    break
+    return sorted(out)
+
+
+def _on_segment(pt, p, q, tol=1e-6) -> bool:
+    if abs(p[0] - q[0]) < tol:
+        return (abs(pt[0] - p[0]) < tol
+                and min(p[1], q[1]) - tol < pt[1] < max(p[1], q[1]) + tol)
+    if abs(p[1] - q[1]) < tol:
+        return (abs(pt[1] - p[1]) < tol
+                and min(p[0], q[0]) - tol < pt[0] < max(p[0], q[0]) + tol)
+    return False
 
 
 def group_reserve(blocks, groups, u, caption_mm=CONN_LABEL_MM):
@@ -215,6 +649,28 @@ def cell_rect(geom, row, col):
     return (bx, by - geom["bh"], bx + geom["bw"], by)
 
 
+def block_rect(block, cell, u, text_mm=BOX_TEXT_MM, plain=None):
+    """The rect this block is DRAWN in, centred in the cell the grid
+    gives it (issue #70).
+
+    A unit with CONNECTORS is drawn at its own size — a 14-way connector
+    cannot be fitted into the box a two-line label needs — and every
+    block WITHOUT them at the one `plain` size, which is what keeps
+    boxes of different sizes from reading as a hierarchy nobody stated.
+    Where no block on the sheet has connectors that size is the cell
+    itself, so the diagram is the one it always was, byte for byte."""
+    bw, bh = block_size(block, u, text_mm) if ports(block) else (
+        plain if plain is not None else (cell[2] - cell[0],
+                                         cell[3] - cell[1]))
+    bw = min(bw, cell[2] - cell[0])
+    bh = min(bh, cell[3] - cell[1])
+    if (abs(bw - (cell[2] - cell[0])) < 1e-9
+            and abs(bh - (cell[3] - cell[1])) < 1e-9):
+        return cell                 # the cell itself, to the last digit
+    cx, cy = (cell[0] + cell[2]) / 2.0, (cell[1] + cell[3]) / 2.0
+    return (cx - bw / 2.0, cy - bh / 2.0, cx + bw / 2.0, cy + bh / 2.0)
+
+
 def grid_geom(blocks, area, u, text_mm=BOX_TEXT_MM, reserve=None, cells=()):
     """The grid itself, for whoever needs a cell rather than a box."""
     return _grid(blocks, area, u, text_mm, reserve, cells)
@@ -241,7 +697,9 @@ def lay_grid(blocks, area, u, text_mm=BOX_TEXT_MM, reserve=None, cells=()):
     geom, problem = _grid(blocks, area, u, text_mm, reserve, cells)
     if problem:
         return None, problem
-    return ({b["id"]: cell_rect(geom, *geom["places"][b["id"]])
+    plain = plain_size(blocks, u, text_mm)
+    return ({b["id"]: block_rect(b, cell_rect(geom, *geom["places"][b["id"]]),
+                                 u, text_mm, plain)
              for b in blocks}, None)
 
 
@@ -407,6 +865,17 @@ def claims(spec: dict) -> list[str]:
     for c in spec.get("connectors") or []:
         if c.get("label"):
             out.append(str(c["label"]))
+    # a unit's connectors and the terminals a wire reaches (issue #70):
+    # the designation and every name printed beside a connection point —
+    # on an interconnection diagram they are what the reader follows
+    for b in spec.get("blocks") or []:
+        for pt in ports(b):
+            if pt["ref"]:
+                out.append(pt["ref"])
+            out += [t for t in pt["terminals"] if t]
+    for w in spec.get("wires") or []:
+        if w.get("label"):
+            out.append(str(w["label"]))
     for p in spec.get("panels") or []:
         if p.get("heading"):
             out.append(str(p["heading"]))
@@ -425,6 +894,65 @@ def claims(spec: dict) -> list[str]:
         out += [str(c) for c in (sp.get("cols") or [])]
         if sp.get("type") in WAYS_SYMBOLS and sp.get("ways") is not None:
             out.append(str(int(sp["ways"])))
+    return out
+
+
+def port_problems(block: dict, who: str) -> list[str]:
+    """What is wrong with a block's connectors (issue #70), in the words
+    the lock prints."""
+    out = []
+    bid = str(block.get("id") or "")
+    seen = set()
+    for i, raw in enumerate(block.get("ports") or []):
+        at = f'{who}: block "{bid}" connector {i + 1}'
+        if not isinstance(raw, dict):
+            out.append(f"{at} must be an object")
+            continue
+        ref = str(raw.get("ref") or "")
+        if not ref:
+            out.append(f'{at} states no "ref" — a connector is named by '
+                       "its reference designation (IEC 81346-2), and the "
+                       "wires reach its terminals by that name")
+        else:
+            at = f'{who}: block "{bid}" connector {ref}'
+            if ref in seen:
+                out.append(f"{at} is named twice on this unit")
+            seen.add(ref)
+            if "." in ref:
+                out.append(f"{at} has a dot in its name — a wire names a "
+                           'terminal "<block>.<connector>.<terminal>", so '
+                           "a dot there cannot be read back")
+        side = str(raw.get("side") or "right")
+        if side not in PORT_SIDES:
+            out.append(f'{at} states "side": "{side}" — one of '
+                       f'{", ".join(PORT_SIDES)}')
+        ways = raw.get("ways")
+        terms = raw.get("terminals") or []
+        if not isinstance(terms, (list, tuple)):
+            out.append(f'{at} states "terminals": {terms!r} — a list of '
+                       "names, in the order the ways are drawn")
+            terms = []
+        if ways is not None:
+            try:
+                ways = int(ways)
+            except (TypeError, ValueError):
+                out.append(f'{at} states "ways": {raw.get("ways")!r} — how '
+                           "many ways the connector has, a whole number")
+                ways = 0
+            if ways < 1 and not terms:
+                out.append(f"{at} has no ways and names no terminals — a "
+                           "connector with nothing on it is not drawn")
+        elif not terms:
+            out.append(f'{at} states neither "ways" nor any terminals')
+        names = [str(x) for x in terms]
+        if len(set(names)) != len(names):
+            out.append(f"{at} names one terminal twice — a wire reaches a "
+                       "terminal by name, so each is its own")
+        for nm in names:
+            if "." in nm:
+                out.append(f'{at} has a terminal "{nm}" with a dot in its '
+                           "name, which a wire's end cannot be read back "
+                           "from")
     return out
 
 
@@ -479,6 +1007,12 @@ def problems(m: dict) -> list[str]:
                                    or len(at) != 2):
                 out.append(f'{who}: block "{bid}" states "at": {at!r} — a '
                            "grid place is [row, col]")
+            if "." in bid and b.get("ports"):
+                out.append(f'{who}: block "{bid}" has connectors and a dot '
+                           "in its id — a wire names a terminal "
+                           '"<block>.<connector>.<terminal>", so a dot '
+                           "there cannot be read back")
+            out += port_problems(b, who)
         # GRAPHICAL SYMBOLS (issue #73): a symbol is an item of the
         # diagram like a block, and a wire may end on one, or on one of
         # its own named connection points
@@ -508,6 +1042,28 @@ def problems(m: dict) -> list[str]:
             if not probs:
                 for port in sym.build(sp, 1.0)["ports"]:
                     ends.add(f"{ref}.{port}")
+        # PIN TO PIN (issue #70): a wire's end names a terminal of a
+        # unit's own connector, or anything a connector may name
+        for b in blocks:
+            for pt in ports(b):
+                for name in pt["terminals"]:
+                    if name:
+                        ends.add(f'{b.get("id")}.{pt["ref"]}.{name}')
+        for w in spec.get("wires") or []:
+            for end in ("from", "to"):
+                ref = str(w.get(end) or "")
+                if ref not in ends:
+                    out.append(f'{who}: a wire\'s "{end}" is "{ref}", '
+                               "which is no terminal, block, symbol or "
+                               "connection point of this sheet")
+            if (str(w.get("from") or "") == str(w.get("to") or "")
+                    and w.get("from")):
+                out.append(f'{who}: a wire runs from "{w.get("from")}" to '
+                           "itself")
+            arrow = w.get("arrow", "none")
+            if arrow not in ARROWS:
+                out.append(f'{who}: a wire states "arrow": "{arrow}" — one '
+                           f'of {", ".join(ARROWS)}')
         for c in spec.get("connectors") or []:
             for end in ("from", "to"):
                 ref = str(c.get(end) or "")
