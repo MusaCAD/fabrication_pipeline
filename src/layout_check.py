@@ -764,14 +764,20 @@ def check_sheet(musa_text: str, draw_area, unit_mm=1.0, table_band=None,
         if ink is None:
             continue
         mid = ((ink[0] + ink[2]) / 2.0, (ink[1] + ink[3]) / 2.0)
-        for key, cell in cells:
+        for entry in cells:
+            # a DIAGRAM's table reports under a kind of its own
+            # (issue #72): the fault is the same one, but a sheet that
+            # carries no parts table must not be told it has one
+            key, cell = entry[0], entry[1]
+            kind = (entry[2] if len(entry) > 2
+                    else "parts-cell-overflows-column")
             if not (cell[0] <= mid[0] <= cell[2]
                     and cell[1] <= mid[1] <= cell[3]):
                 continue
             room = cell[2] - cell[0]
             over = (ink[2] - ink[0]) - room
             if over > u(CELL_SLOP_MM):
-                add("parts-cell-overflows-column",
+                add(kind,
                     f"the {key.upper()} cell prints "
                     f"{(ink[2] - ink[0]) * unit_mm:.1f} mm of text in a "
                     f"{room * unit_mm:.1f} mm column — "

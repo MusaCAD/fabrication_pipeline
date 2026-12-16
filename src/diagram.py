@@ -80,6 +80,14 @@ LINE_STYLES = tuple(BUILTIN_STYLES) + tuple(LOADED_STYLES)
 DEFAULT_WEIGHT_MM = 0.25   # MusaCAD's own default, and the sheet's
 MIN_WEIGHT_MM = 0.05
 MAX_WEIGHT_MM = 2.55       # the record carries hundredths in one byte
+# A TABLE ON A DIAGRAM SHEET (issue #72): a connector pin-out, a state
+# table, a schedule of terminal assignments. A table is clearer than a
+# list for anything with the same few fields over and over, and a panel
+# (#63) could only carry a list.
+TABLE_PAD_MM = 1.2         # inside a cell, each side of its text
+TABLE_ROW_PAD_FRAC = 0.25  # of the text height, over and under a row's ink
+TABLE_HEAD_GAP_MM = 1.0    # between the table's own heading and its grid
+
 LEGEND_SAMPLE_MM = 14.0    # the piece of line a legend row shows
 LEGEND_GAP_MM = 3.0        # between that sample and the name it explains
 LEGEND_HEADING = "SIGNAL TYPES"
@@ -974,6 +982,149 @@ def legend_block(entries, heading, width, u, text_mm=PANEL_TEXT_MM):
     return None, 0.0, 0.0
 
 
+def tables(spec: dict) -> list[dict]:
+    """This sheet's tables, normalised (issue #72).
+
+    Each states the region it stands in, its own heading, a header row
+    and the data rows. A column may be a plain name, or
+    `{name, max}` — the widest it may be in PRINTED millimetres, past
+    which its cells WRAP, which is how a description column is kept from
+    stretching the whole table."""
+    out = []
+    for i, t in enumerate(spec.get("tables") or []):
+        cols = []
+        for c in t.get("columns") or []:
+            if isinstance(c, dict):
+                try:
+                    cap = float(c["max"]) if c.get("max") is not None \
+                        else None
+                except (TypeError, ValueError):
+                    cap = None
+                cols.append({"name": str(c.get("name") or ""), "max": cap})
+            else:
+                cols.append({"name": str(c), "max": None})
+        rows = [[str(v) for v in (r or [])] for r in (t.get("rows") or [])]
+        out.append({"at": str(t.get("at", "right")),
+                    "heading": str(t.get("heading") or ""),
+                    "columns": cols, "rows": rows,
+                    "name": str(t.get("heading") or f"table {i + 1}"),
+                    "_table": True})
+    return out
+
+
+def table_cells(table: dict, h: float, limit=None) -> list[list[list[str]]]:
+    """Every row of the table — the header first — as the LINES each of
+    its cells prints, wrapped to that column's own limit."""
+    head = [c["name"] for c in table["columns"]]
+    out = []
+    for row in [head] + table["rows"]:
+        cells = []
+        for j, _c in enumerate(table["columns"]):
+            text = row[j] if j < len(row) else ""
+            lim = (limit or [None] * len(table["columns"]))[j]
+            cells.append(wrap(text, lim) if lim else [text])
+        out.append(cells)
+    return out
+
+
+def table_block(table: dict, width: float, u, text_mm=PANEL_TEXT_MM,
+                height=None):
+    """(rows of cell lines, column widths, row heights, size, text
+    height) for a table laid out to `width` x `height`, or (None, ...)
+    with the size it would need when nothing down to the legibility
+    floor fits.
+
+    A column is as wide as its own content needs, up to the maximum it
+    states — past which its cells wrap. The text steps DOWN for the
+    height as well as the width, because a pin-out is long before it is
+    wide; nothing is shrunk below the legibility floor, so a table that
+    still does not fit says what it would have needed instead."""
+    pad = u(TABLE_PAD_MM)
+    mm = text_mm
+    need = (0.0, 0.0)
+    while mm >= TEXT_FLOOR_MM - 1e-9:
+        h = u(mm)
+        pitch = h * mw.MTEXT_LINE_SPACING
+        limit = []
+        for c in table["columns"]:
+            room = (u(c["max"]) - 2 * pad) if c["max"] else None
+            limit.append(max(3, int(room / (0.62 * h))) if room and room > 0
+                         else None)
+        grid = table_cells(table, h, limit)
+        cols = []
+        for j in range(len(table["columns"])):
+            widest = max((mw.text_w(ln, h)
+                          for row in grid for ln in row[j]), default=0.0)
+            cols.append(widest + 2 * pad)
+        # a row is its tallest cell PLUS the clearance that cell's own
+        # text needs above and below it, which scales with the letters:
+        # text drawn hard against the rule over it reads as crossed out,
+        # and the rule cuts the tops off its capitals
+        vpad = h * TABLE_ROW_PAD_FRAC
+        heights = [max(len(c) for c in row) * pitch + 2 * vpad
+                   for row in grid]
+        head_h = (pitch + u(TABLE_HEAD_GAP_MM)) if table["heading"] else 0.0
+        need = (max(sum(cols), mw.text_w(table["heading"], h)),
+                sum(heights) + head_h)
+        if need[0] <= width + 1e-6 and (height is None
+                                        or need[1] <= height + 1e-6):
+            return grid, cols, heights, need, h
+        mm -= 0.25
+    return None, [], [], need, 0.0
+
+
+def table_problems(spec: dict, who: str) -> list[str]:
+    """What is wrong with a sheet's tables (issue #72), in the words the
+    lock prints."""
+    out = []
+    for i, raw in enumerate(spec.get("tables") or []):
+        at = f"{who}: table {i + 1}"
+        if not isinstance(raw, dict):
+            out.append(f"{at} must be an object")
+            continue
+        head = str(raw.get("heading") or "")
+        if head:
+            at = f'{who}: the table "{head}"'
+        where = str(raw.get("at", "right"))
+        if where not in REGIONS:
+            out.append(f'{at} states "at": "{where}" — one of '
+                       f'{", ".join(REGIONS)}')
+        cols = raw.get("columns")
+        if not isinstance(cols, (list, tuple)) or not cols:
+            out.append(f'{at} states no "columns" — a table is its header '
+                       "row and the rows under it")
+            continue
+        for j, c in enumerate(cols):
+            if isinstance(c, dict):
+                if not str(c.get("name") or "").strip():
+                    out.append(f"{at}: column {j + 1} states no name")
+                if c.get("max") is not None:
+                    try:
+                        if float(c["max"]) <= 0:
+                            raise ValueError
+                    except (TypeError, ValueError):
+                        out.append(f'{at}: column "{c.get("name")}" states '
+                                   f'"max": {c.get("max")!r} — the widest '
+                                   "that column may print, in millimetres")
+            elif not str(c).strip():
+                out.append(f"{at}: column {j + 1} states no name")
+        rows = raw.get("rows")
+        if not isinstance(rows, (list, tuple)) or not rows:
+            out.append(f'{at} states no "rows" — a header row with nothing '
+                       "under it says nothing")
+            continue
+        for k, row in enumerate(rows):
+            if not isinstance(row, (list, tuple)):
+                out.append(f"{at}: row {k + 1} is {row!r} — a list of "
+                           "cells, one for each column")
+            elif len(row) != len(cols):
+                out.append(f"{at}: row {k + 1} has {len(row)} cells and "
+                           f"the table has {len(cols)} columns — a row "
+                           "that does not line up with its header reads "
+                           "as the wrong values under the wrong names")
+    return out
+
+
 def signal_problems(spec: dict, who: str) -> list[str]:
     """What is wrong with a sheet's signal types and its legend (issue
     #71), in the words the lock prints."""
@@ -1072,6 +1223,13 @@ def claims(spec: dict) -> list[str]:
         out += [str(i) for i in (p.get("items") or [])]
     # the LEGEND (issue #71): a line style says nothing without the words
     # beside it, and nothing else on the sheet carries them
+    # a TABLE's every cell (issue #72): the manifest IS the drawing, so
+    # a dropped pin or a state nobody printed could be found nowhere else
+    for t in tables(spec):
+        if t["heading"]:
+            out.append(t["heading"])
+        out += [c["name"] for c in t["columns"] if c["name"]]
+        out += [v for row in t["rows"] for v in row if str(v).strip()]
     legend = legend_spec(spec)
     if legend:
         if legend["heading"]:
@@ -1289,6 +1447,7 @@ def problems(m: dict) -> list[str]:
                 out.append(f"{who}: a panel states neither a heading nor "
                            "any items")
         out += signal_problems(spec, who)
+        out += table_problems(spec, who)
         for g in spec.get("groups") or []:
             members = [str(x) for x in (g.get("blocks") or [])]
             if not members:

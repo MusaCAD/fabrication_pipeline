@@ -469,6 +469,42 @@ says so. The value check reads the heading and every signal name back
 off the plotted file. `samples/sample_signals.py` draws and plots a
 complete one.
 
+### Tables on a diagram sheet
+
+```json
+"diagram_sheets": [{
+  "tables": [
+    {"at": "right", "heading": "-X1 PIN-OUT (14 WAY)",
+     "columns": ["WAY", "SIGNAL", {"name": "DESCRIPTION", "max": 44.0}],
+     "rows": [["1", "CH1+", "CELL 1 HIGH SIDE, SCREENED PAIR"],
+              ["2", "CH1-", "CELL 1 RETURN"]]},
+    {"at": "bottom", "heading": "SEQUENCE OF OPERATION",
+     "columns": ["STEP", "PHASE", "-K1", "-K2", "INDICATION"],
+     "rows": [["1", "IDLE", "0", "0", "WHITE"]]}
+  ]
+}]
+```
+
+A connector pin-out, a sequence of operation or a schedule of terminal
+assignments is the same few fields over and over, and reads far better
+as a table than as a panel's list. A table claims a band in the region
+it names (`right`, `left`, `top`, `bottom`) and stacks with whatever
+shares it, like a panel or the legend. Each column is as wide as its own
+content needs; a column stated as `{name, max}` is capped at that
+printed width and its cells wrap inside it, which keeps a description
+column from stretching the whole table. The text steps down to the
+legibility floor for the height as well as the width, and a table that
+still does not fit fails the sheet naming the room it needed in
+millimetres.
+
+The value check claims the heading, every column name and every cell;
+the layout check reads each cell's printed ink back against its own
+column and reports `table-cell-overflows-column`. The lock asks for a
+region it knows, a named column with a sane `max`, rows under the
+header, and every row the same length as the columns.
+`samples/sample_tables.py` draws a 14-way pin-out and an 8-step state
+table on A3 landscape.
+
 ### Graphical symbols on a diagram sheet
 
 ```json
@@ -533,7 +569,9 @@ samples/      sample_sheet.py: a sample part sheet through the real
               IEC 617 symbol library and a switching matrix (#73);
               sample_interconnect.py: units with connectors, terminal
               names and pin-to-pin wires (#70); sample_signals.py:
-              signal types and the legend that explains them (#71).
+              signal types and the legend that explains them (#71);
+              sample_tables.py: a pin-out and a state table on a diagram
+              sheet (#72).
               Each
               writes the PDF it produces
 tools/        musa_plot: headless .musa -> PDF harness (paper, scale,

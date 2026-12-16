@@ -10275,6 +10275,81 @@ def diagram_legend(ctx, layout, spec, legend, band):
     return recs, None
 
 
+def diagram_table(ctx, layout, table, band):
+    """A TABLE on a diagram sheet (issue #72): a connector pin-out, a
+    state table, a schedule of terminal assignments.
+
+    Each column is as wide as its own content needs, up to the maximum
+    it states, past which its cells wrap; the text steps down to the
+    legibility floor before the table gives up. A table that still will
+    not fit DIES naming itself and the room it needed, in millimetres —
+    a table printed over the words beside it is worse than no table.
+
+    Returns (records, cells, problem), the cells being every cell's own
+    text box, which the layout check reads the printed text back
+    against exactly as it reads the parts table's (issue #48)."""
+    pad = ctx.mm(diagram.PANEL_PAD_MM)
+    room = ((band[2] - band[0]) - 2 * pad, (band[3] - band[1]) - 2 * pad)
+    grid, cols, heights, need, h = diagram.table_block(
+        table, room[0], ctx.mm, height=room[1])
+    mm = ctx.mm(1.0)
+    if grid is None:
+        over = (f"{(need[0] - room[0]) / mm:.0f} mm too wide"
+                if need[0] > room[0] else
+                f"{(need[1] - room[1]) / mm:.0f} mm too tall")
+        return [], [], (
+            f"the table {table['name']!r} needs {need[0] / mm:.0f} x "
+            f"{need[1] / mm:.0f} mm and its {table['at']} band holds "
+            f"{room[0] / mm:.0f} x {room[1] / mm:.0f} mm, even at the "
+            f"{diagram.TEXT_FLOOR_MM} mm text floor — {over}. Fewer "
+            'rows or columns, a "max" on the widest of them, another '
+            "region, or a bigger paper")
+    pitch = h * mw.MTEXT_LINE_SPACING
+    cell_pad = ctx.mm(diagram.TABLE_PAD_MM)
+    x0 = band[0] + pad
+    top = band[3] - pad
+    rect = (x0, top - need[1], x0 + max(sum(cols), mw.text_w(
+        table["heading"], h)), top)
+    if not layout.inside(rect) or layout.collides(rect):
+        return [], [], (f"the table {table['name']!r} cannot be placed in "
+                        f"the {table['at']} band without overlapping what "
+                        "is already on the sheet")
+    layout.claim(rect, f"table-{table['name']}", "anno")
+    layout.labels.append((rect, f"the table {table['name']!r}"))
+    recs = []
+    y = top
+    if table["heading"]:
+        recs.append(mw.mtext((x0, y), table["heading"], h, attach=0,
+                             props=mw.P_ANNO))
+        y -= pitch + ctx.mm(diagram.TABLE_HEAD_GAP_MM)
+    # the grid: every rule border to border, as a table is ruled
+    grid_top, grid_bot = y, y - sum(heights)
+    xs = [x0]
+    for w in cols:
+        xs.append(xs[-1] + w)
+    recs += [mw.line((x, grid_top), (x, grid_bot), props=mw.P) for x in xs]
+    rules = [grid_top]
+    for ht in heights:
+        rules.append(rules[-1] - ht)
+    recs += [mw.line((xs[0], yy), (xs[-1], yy), props=mw.P) for yy in rules]
+    cells = []
+    for i, row in enumerate(grid):
+        for j, lines in enumerate(row):
+            text = "\n".join(lines)
+            # centred in its own row: the ink, not the line boxes, since
+            # MTEXT's leading hangs below the last line
+            ink = (len(lines) - 1) * pitch + h
+            at = (xs[j] + cell_pad, rules[i] - (heights[i] - ink) / 2.0)
+            if text.strip():
+                recs.append(mw.mtext(at, text, h, attach=0,
+                                     props=mw.P_ANNO))
+            cells.append((table["columns"][j]["name"] or f"column {j + 1}",
+                          (xs[j] + cell_pad, rules[i + 1],
+                           xs[j + 1] - cell_pad, rules[i]),
+                          "table-cell-overflows-column"))
+    return recs, cells, None
+
+
 def build_diagram_sheet(m: dict, spec: dict):
     """One diagram sheet (issue #63): (ctx, replaced fields, layout
     report, meta).
@@ -10295,7 +10370,7 @@ def build_diagram_sheet(m: dict, spec: dict):
     meta = {"blocks": 0, "connectors": 0, "panels": 0, "groups": 0,
             "labels": 0, "symbols": 0, "ports": 0, "terminals": 0,
             "wires": 0, "signals": len(diagram.signals_drawn(spec)),
-            "legend": False}
+            "legend": False, "tables": 0}
 
     panels = list(spec.get("panels") or [])
     # the LEGEND takes a band of its own and stacks with the panels that
@@ -10303,17 +10378,28 @@ def build_diagram_sheet(m: dict, spec: dict):
     legend = diagram.legend_spec(spec)
     if legend:
         panels.append(legend)
+    # a TABLE claims a band of its own too (issue #72), and stacks with
+    # whatever shares its region
+    panels += diagram.tables(spec)
     bands, free = diagram.panel_regions(panels, ctx.draw_area, ctx.mm)
+    table_cells: list = []
     for panel, band in bands:
         if panel.get("_legend"):
             recs, problem = diagram_legend(ctx, layout, spec, panel, band)
             meta["legend"] = True
+        elif panel.get("_table"):
+            recs, cells, problem = diagram_table(ctx, layout, panel, band)
+            table_cells += cells
+            meta["tables"] += 1
         else:
             recs, problem = diagram_panel(ctx, layout, panel, band)
             meta["panels"] += 1
         if problem:
             die(f"{who}: {problem}")
         ctx.entities += recs
+    # what the layout check reads the printed cell text back against,
+    # exactly as it reads the parts table's own (issue #48)
+    ctx._table_cells = table_cells
 
     blocks = list(spec.get("blocks") or [])
     syms = list(spec.get("symbols") or [])

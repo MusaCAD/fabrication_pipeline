@@ -1005,6 +1005,40 @@ co-author line to git commits.
   one rule for both), naming the connector, the box and the levers.
   samples/sample_signals.py draws seven boxes, eight connectors, five
   signal types and a legend on A3 landscape.
+  AND THE SAME FEW FIELDS OVER AND OVER ARE A TABLE (issue #72): a
+  connector PIN-OUT, a sequence of operation, a schedule of terminal
+  assignments. A sheet could carry a PANEL — a heading and a numbered
+  or bulleted list — and nothing else in words, and a way number, a
+  signal and what it does read as a list far worse than they read as a
+  table. `tables` on a diagram sheet is a list of them, each
+  `{at, heading, columns, rows}`: it claims a band of its own in the
+  region it names and stacks with whatever shares it, exactly as a
+  panel and the legend do. A column is a plain name, or
+  `{name, max}` — the widest it may PRINT, in millimetres, past which
+  its cells WRAP, which is what keeps a description column from
+  stretching the whole table (diagram.tables / table_cells /
+  table_block, draw.diagram_table). Every column is as wide as its own
+  content needs; a row is its tallest cell plus the clearance that
+  text needs over and under it (TABLE_ROW_PAD_FRAC of the letters,
+  since text drawn hard against the rule over it reads as crossed out
+  and the rule cuts the tops off its capitals), and the ink is centred
+  in its row. The text steps DOWN for the height as well as the width —
+  a pin-out is long before it is wide — never below diagram.
+  TEXT_FLOOR_MM, and a table that still does not fit DIES naming
+  itself and the room it needed, in millimetres.
+  The value check claims the heading, every column name and every cell
+  (the manifest IS the drawing, so a dropped pin could be found nowhere
+  else), and the layout check reads each cell's printed ink back
+  against its own column as it reads the parts table's (issue #48) —
+  under `table-cell-overflows-column`, a kind of its own, since a
+  diagram sheet carries no parts table and must not be told one of its
+  cells overflows one. The lock asks for a region it knows, a column
+  with a name and a sane `max`, rows to put under the header, and every
+  row the same length as the columns — a row that does not line up with
+  its header reads as the wrong values under the wrong names
+  (diagram.table_problems). A sheet that states no tables is the sheet
+  it always was, byte for byte. samples/sample_tables.py draws a 14-way
+  pin-out and an 8-step state table on A3 landscape.
   /draw asks for no analysis and runs no projection when the manifest
   states nothing but diagrams; one that draws nothing at all says so.
   samples/sample_diagram.py draws and plots a complete one.
