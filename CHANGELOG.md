@@ -5,6 +5,65 @@ All notable changes to this project. Versions follow
 when the drawing output or the manifest format gains something, the patch
 number for fixes.
 
+## v0.28.0 — 2026-12-16
+
+A diagram sheet is drawn with the standard graphical symbols.
+
+### Added
+
+- **A library of graphical symbols, and a switching matrix**
+  ([#73](https://github.com/MusaCAD/fabrication_pipeline/issues/73)).
+  A diagram sheet could draw a labelled box and an arrow and nothing
+  else, so an electrical or interconnection diagram had to spell out in
+  prose what its reader reads from a SHAPE — a contact, a link, an
+  earth, a connector. `src/symbols.py` holds 26 of them as geometry,
+  each drawn to the figure of IS 12032 (the Indian adoption of IEC 617,
+  where the symbol number is the same in both: IS 12032 Part 3 symbol
+  03-02-02 is IEC 617-3 symbol 03-02-02) and each cited by that number
+  in the code. Everything is built on the module of IEC 617-1 clause 1.8
+  (M = 2.5 mm), so symbols of different sizes sit on one grid; where a
+  proportion the standard does not fix was measured off its figure, the
+  symbol's own comment says `(interp.)`.
+  A diagram sheet takes `symbols`: `{type, ref, at | of, orientation,
+  value, note, span}`. A symbol is an item of the sheet like a block —
+  it takes a cell of the same grid, which the grid is laid out to
+  reach; it is named by its reference designation (IEC 81346-2); its
+  ink is claimed, so nothing else lands on it; and its CONNECTION
+  POINTS are named, so a connector ends on `-R1.a`, the point itself,
+  rather than near the symbol. The designation prints above it and the
+  value below, and a label with nowhere clear to stand fails the sheet
+  naming it rather than being dropped in silence. Turning is by right
+  angle only: a mirrored standard symbol is a different symbol (a
+  socket mirrored is not a plug).
+  **The matrix is not a standard symbol.** IEC 617 / IS 12032 define no
+  crosspoint and no switching-matrix symbol, so `matrix` draws the
+  nearest one the standard has — the crossbar selector, 09-04-11
+  (general symbol) and 09-04-12 (one connecting unit) — for N `rows` by
+  M `cols`, each line ending in a terminal circle with its own name and
+  its own port (`row:CH1`, `col:HI`). The N x M arrangement is
+  documented as the designer's own, and a crossing carries no dot:
+  a dot is 03-02-01, a connection of conductors, which a matrix does
+  not have until it is operated.
+  The value check claims every designation, value, note, row and column
+  name and pole count — the manifest IS the drawing, so a designation
+  that fell off on the way to the paper could be found nowhere else —
+  and the lock checks the type, the orientation, the place, the span,
+  and that a wire ends on a block, a symbol or one of its own
+  connection points. `samples/sample_symbols.py` draws all 26 and an
+  11 x 3 matrix.
+
+### Changed
+
+- A diagram sheet that states no `symbols` draws byte for byte as
+  before, and a sheet of symbols with no blocks at all is now allowed —
+  it draws something. A connector naming nothing the sheet has is
+  refused as before, in words that now name all three things an end may
+  be: "which is no block, symbol or connection point of this sheet".
+- `draw.prim_records` turns a primitive into ink in one place, for the
+  projector and the symbol library alike, and both read a `fill` (a
+  solid-filled shape: a connection dot, a plug's heavy bar) as the
+  closed loop of ink it is.
+
 ## v0.27.0 — 2026-12-16
 
 A diagram's boxes keep off the sheet's own border.
