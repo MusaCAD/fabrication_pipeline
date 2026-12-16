@@ -23,6 +23,7 @@ import judge
 from common import (MANIFESTS_DIR, REPORTS_DIR, STANDARD_SCALES,
                     analysis_for, die, read_json, write_json)
 import musa_writer as mw
+import stroke_font
 
 VIEW_DIRS = {   # named front-view choices: (view_dir, up) in world coords
     "+X": ([1, 0, 0], [0, 0, 1]), "-X": ([-1, 0, 0], [0, 0, 1]),
@@ -1208,6 +1209,58 @@ def paper_problems(m: dict) -> list[str]:
     return out
 
 
+# Manifest keys whose value is a PATH or a name of something in the
+# model, not words the sheet prints: a file, a template, an analysis, the
+# document a sub-assembly sheet draws, the object a flat pattern comes
+# from. A character the font cannot draw matters only where the font has
+# to draw it, and a folder is nobody's business but the filesystem's.
+NOT_DRAWN_KEYS = frozenset({
+    "file", "files", "template", "templates", "analysis", "model_dir",
+    "assembly_file", "deliver_to", "document", "object", "png", "logo",
+    "project_feature", "value_waivers", "layout_waivers",
+})
+
+
+def glyph_problems(m: dict, who: str = "manifest") -> list[str]:
+    """Every stated string the sheet's own font cannot draw (issue #69).
+
+    A character with no glyph is drawn as NOTHING — the pen advances a
+    full cell and moves on — so "CONCEPT <en dash> NOT FOR MANUFACTURE"
+    printed as "CONCEPT   NOT FOR MANUFACTURE" while every check passed:
+    the text in the file was right and only the paper was wrong. The
+    value check catches it on the drawn sheet; this catches it at the
+    lock, where the words were typed and can still be changed.
+
+    Every string in the manifest is read, whatever states it — a
+    callout, a note, a cell, a diagram's label, a title block — because
+    a sheet prints what the manifest says and a key-by-key list would
+    miss the next one added. What is NOT read is a path or a model
+    name (NOT_DRAWN_KEYS): nothing draws those."""
+    out = []
+
+    def walk(node, where: str) -> None:
+        if isinstance(node, dict):
+            for k, v in node.items():
+                if str(k) in NOT_DRAWN_KEYS:
+                    continue
+                walk(v, f"{where}.{k}" if where else str(k))
+        elif isinstance(node, list):
+            for i, v in enumerate(node):
+                walk(v, f"{where}[{i}]")
+        elif isinstance(node, str):
+            # the text as the SHEET draws it — the manifest spells a
+            # symbol with its control code and MusaCAD draws the glyph
+            # (issue #54), so "%%c40" needs a glyph for the diameter
+            # sign and none for the three characters written
+            line = stroke_font.problem(node, f"{who} {where}",
+                                       mw.substitute_text(node))
+            if line:
+                out.append(line)
+
+    walk(m, "")
+    return out
+
+
 def quantity_problems(m: dict) -> list[str]:
     """Every part's QTY is what the model uses it (issue #9).
 
@@ -1331,6 +1384,7 @@ def lock(draft_path: Path) -> None:
     problems += thin_feature_problems(m)
     problems += quantity_problems(m)
     problems += paper_problems(m)
+    problems += glyph_problems(m)
     problems += assembly_sheet_problems(m)
     problems += set_problems(m)
     problems += diagram.problems(m)
@@ -1362,11 +1416,29 @@ def lock(draft_path: Path) -> None:
           + (f"; {bought} bought-out, parts-table only)" if bought else ")"))
 
 
+def glyphs(path: Path) -> None:
+    """`manifest.py glyphs <manifest.json>` — every stated string the
+    sheet's own font cannot draw, without drawing anything (issue #69).
+    The lock runs the same check; this is for a manifest in the making,
+    or one written by hand."""
+    problems = glyph_problems(read_json(path), str(path))
+    for line in problems:
+        print(line)
+    if problems:
+        die(f"{len(problems)} text(s) the sheet's font cannot draw")
+    print(f"{path}: every stated character is one the sheet can draw")
+
+
 def main() -> None:
-    if len(sys.argv) < 2 or sys.argv[1] not in ("propose", "lock"):
-        die("usage: manifest.py propose | lock <draft.json>")
+    if len(sys.argv) < 2 or sys.argv[1] not in ("propose", "lock", "glyphs"):
+        die("usage: manifest.py propose | lock <draft.json> | "
+            "glyphs <manifest.json>")
     if sys.argv[1] == "propose":
         propose()
+    elif sys.argv[1] == "glyphs":
+        if len(sys.argv) < 3:
+            die("usage: manifest.py glyphs <manifest.json>")
+        glyphs(Path(sys.argv[2]))
     else:
         if len(sys.argv) < 3:
             die("usage: manifest.py lock <draft.json>")

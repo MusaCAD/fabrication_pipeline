@@ -36,7 +36,13 @@ Findings are of five kinds:
               what a model coordinate printed as a dimension looks like;
   unrendered  a control code printed as its own characters in a dimension
               label — "49 %%p0.10" where the vendor should read "49
-              ±0.10" (issue #54). Never waived: a code is not a value.
+              ±0.10" (issue #54). Never waived: a code is not a value;
+  unprintable a character the sheet's own font cannot draw (issue #69).
+              It is drawn as NOTHING, the pen advancing a full cell, so
+              an en dash in "CONCEPT – NOT FOR MANUFACTURE" printed as a
+              gap and both checks passed: the text STORED in the file was
+              right, and only the paper was wrong. Never waived either —
+              what the reader sees is not what the manifest says.
 
 /draw records them; /export refuses to run on any that is not waived.
 """
@@ -51,6 +57,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import diagram  # noqa: E402  (needs the path above)
 import musa_writer as mw  # noqa: E402
+import stroke_font  # noqa: E402
 
 TEXT_RECORDS = ("MTEXT", "TEXT", "LEADER")
 
@@ -555,6 +562,35 @@ def check_sheet(m: dict, part: dict, musa_text: str, dims=(), bbox=None,
                         f"reader sees {lab!r} where "
                         f"{shown(lab)!r} is meant",
                 "found": ""})
+
+    # UNPRINTABLE — a character the sheet's own font has no glyph for
+    # (issue #69). It is drawn as nothing at all, so the words reach the
+    # file intact and the paper is missing a letter: an en dash, a curly
+    # quote, an ellipsis — the typography a word processor inserts on its
+    # own, each with an ASCII spelling a drawing has always used.
+    # Both sides are read: what the manifest STATES, so the fault is
+    # named where it can be fixed, and what the sheet PRINTS, which is
+    # the template's own words and everything the engine composed. A DIM
+    # label is read too — its DIMPOST is the manifest's own text.
+    seen = set()
+    for who, texts in (("the manifest's", [c["text"] for c in claims]),
+                       ("the sheet's", printed + labels)):
+        for text in texts:
+            for ch in stroke_font.undrawable(text):
+                if (text, ch) in seen:
+                    continue
+                seen.add((text, ch))
+                fix = stroke_font.INSTEAD.get(ch)
+                findings.append({
+                    "kind": "unprintable", "waivable": False,
+                    "what": f"{who} {norm(text)!r} uses "
+                            f"{stroke_font.describe(ch)}, which the "
+                            "sheet's font draws as nothing"
+                            + (f" — write {fix!r} instead" if fix is not None
+                               else ""),
+                    # NOT normalised: the gap is the whole point, and
+                    # one space between words would hide it
+                    "found": stroke_font.as_printed(text)})
 
     # EXTRA — a printed VALUE the manifest does not account for. Text with
     # no digits in it cannot be a wrong value, and the pipeline's own

@@ -486,6 +486,32 @@ which is what a style's DIMPOST did — can no longer match the code the
 manifest states, and a `%%` code left in a composed dimension label is a
 finding of its own that no waiver covers.
 
+It also reads the CHARACTERS. A character the sheet's font has no glyph
+for is drawn as nothing at all — the pen advances a full cell and moves
+on — so an en dash in "CONCEPT – NOT FOR MANUFACTURE" printed as a gap
+with both checks green: the text stored in the file was right and only
+the paper was wrong. `src/stroke_font.py` is that font's table (every
+printable ASCII character and 39 drafting symbols, transcribed from
+MusaCAD's own stroke font and checked against its source by the test
+suite). The value check reads both sides of the drawn sheet at the
+glyph — what the manifest states, what the sheet prints, and every
+dimension label — and no waiver covers it, because what the reader sees
+is not what the manifest says. The lock asks first, where the words were
+typed: every string in the manifest except a path or a model name, read
+as the sheet draws it, so `%%c40` needs a glyph for the diameter sign
+and a `\U+2013` escape is caught though the file's own bytes are ASCII.
+Each finding names the character, its code point, what to write instead
+and what the paper would otherwise read:
+
+```
+$ python3 src/manifest.py glyphs manifests/manifest.json
+manifests/manifest.json parts[0].description: 'PLATE – TOP' uses
+  '–' (U+2013, EN DASH) — write '-' instead; the sheet would print 'PLATE   TOP'
+```
+
+`python3 src/stroke_font.py` prints the whole list of characters the
+sheet can draw.
+
 The LAYOUT check reads how the sheet looks: leaders crossing each other,
 a leader running along the outline it points at, reaching its feature
 through another view, or crossing a dimension line, an extension line, a

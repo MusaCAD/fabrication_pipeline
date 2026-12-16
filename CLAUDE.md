@@ -1116,13 +1116,14 @@ co-author line to git commits.
   EXTRA nobody asked for (issue #21); printed =
   every MTEXT/TEXT/LEADER content in the .musa plus every DIM label as
   MusaCAD composes it (dump_dims, so DIMLFAC and precision are applied).
-  Five kinds of finding — missing, changed (it names the words that are
+  Six kinds of finding — missing, changed (it names the words that are
   not there: "the sheet is missing: f7"), extra (a printed VALUE the
   manifest does not account for; the pipeline's own furniture and the
   template's text are known), impossible (a dim bigger than the part,
-  which is what a model coordinate looks like) and unrendered (a %%-code
+  which is what a model coordinate looks like), unrendered (a %%-code
   still standing in a composed DIM label, issue #54 — never waived,
-  because a code is not a value). BOTH SIDES ARE READ AS THE SHEET
+  because a code is not a value) and unprintable (below). BOTH SIDES ARE
+  READ AS THE SHEET
   PRINTS THEM (issue #54): the manifest and the pipeline spell a symbol
   with its control code ("%%c40", "%%p0.05") and MusaCAD draws the
   glyph, so every string compared here — the claims, the printed text,
@@ -1136,6 +1137,33 @@ co-author line to git commits.
   notes block draws bottom-up). /draw prints and records them; /export
   REFUSES to run on any that is not waived by an explicit manifest
   `"value_waivers"` entry.
+  AND THE READER HAS TO SEE THE CHARACTERS (issue #69): a character the
+  sheet's own font has no glyph for is drawn as NOTHING — the pen
+  advances a full cell and moves on — so an EN DASH in "CONCEPT – NOT
+  FOR MANUFACTURE" printed as a gap, in a diagram's notes and in the
+  title block's DESCRIPTION, while every check passed: the text STORED
+  in the file was right and only the paper was wrong. src/stroke_font.py
+  is the font's table — every printable ASCII character and 39 symbols,
+  transcribed from musa_cad's own stroke_font.cpp (whose `has_glyph` is
+  the engine's answer to the same question), with
+  tests/test_stroke_font.py reading that file back so the two cannot
+  drift apart in silence. The value check reads BOTH sides at the glyph
+  (`unprintable`, NEVER waivable: what the reader sees is not what the
+  manifest says) — what the manifest states, so the fault is named where
+  it can be fixed, what the sheet prints, which is the template's own
+  words and everything the engine composed, and every DIM label, whose
+  DIMPOST is the manifest's own text. The LOCK asks first
+  (manifest.glyph_problems), where the words were typed: every string in
+  the manifest, whatever states it, except a path or a model name
+  (NOT_DRAWN_KEYS) — nothing draws those — and read AS THE SHEET DRAWS
+  IT, so `%%c40` needs a glyph for the diameter sign and a `\U+2013`
+  escape is caught though the manifest's own bytes are ASCII. Each
+  finding names the character, its code point, what to write instead
+  (stroke_font.INSTEAD: the typography a word processor inserts has an
+  ASCII spelling a drawing has always used) and what the paper would
+  otherwise read. `python3 src/manifest.py glyphs <manifest.json>` runs
+  the lock's own check on a manifest in the making, and
+  `python3 src/stroke_font.py` prints the list.
 - WHERE A LEADER MAY GO (issue #18): a leader must meet its feature at an
   angle and keep clear of the other leaders. place_callouts (and the
   diameter-leader fallback in dim_circles) tests every rung of its ladder
@@ -1438,7 +1466,7 @@ co-author line to git commits.
 | 2 judge | /judge | src/judge.py | reports/judgement.json+.md |
 | 3 finalise | /finalise | src/manifest.py propose/lock (interactive) | manifests/manifest.json (locked) |
 | 4 draw | /draw | src/draw.py (+fc_project.py in FreeCAD, src/diagram.py + src/symbols.py for diagram sheets) | output/musa/*.musa + sheets.json |
-| 4b values | (inside /draw) | src/verify.py | sheets.json "values" per sheet |
+| 4b values | (inside /draw) | src/verify.py (+ src/stroke_font.py) | sheets.json "values" per sheet |
 | 4c layout | (inside /draw) | src/layout_check.py | sheets.json "layout_faults" per sheet |
 | 5 export | /export | src/export.py → tools/bin/musa_plot, pdfunite | output/pdf/*.pdf + print_set.pdf |
 | all | /pipeline <dir> | stages 1–5 with MANDATORY pause after /judge | — |
