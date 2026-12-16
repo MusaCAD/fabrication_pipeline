@@ -5,6 +5,65 @@ All notable changes to this project. Versions follow
 when the drawing output or the manifest format gains something, the patch
 number for fixes.
 
+## v0.31.0 — 2026-12-16
+
+Diagram sheets draw units with connectors, terminal names and pin-to-pin
+wires.
+
+### Added
+
+- **Units with connectors, terminal names and pin-to-pin wires**
+  ([#70](https://github.com/MusaCAD/fabrication_pipeline/issues/70)).
+  A block diagram says which unit talks to which. An INTERCONNECTION
+  diagram (IEC 61082-1) says which TERMINAL talks to which terminal,
+  which is what somebody with a crimp tool in their hand needs, and the
+  pipeline could not draw one: a wire could only be drawn edge to edge
+  between two boxes, and a terminal could only be spelled out in a
+  label.
+  A block now takes `ports`, a list of its own connectors, each
+  `{ref, side, ways, terminals}` — a reference designation
+  (IEC 81346-2), the side of the unit it stands on, how many ways it has
+  and the name of every way used. A connector that states only its
+  terminals has that many ways; one with more ways than names still
+  draws them all, because it really has them. `wires` then runs from a
+  named terminal to a named terminal,
+  `"<block>.<connector>.<terminal>"` — or to anything a connector may
+  name, a block, a symbol or a symbol's own connection point, so an
+  earth or a screen is reached the same way.
+  The connector is drawn ON the unit's outline, its designation beside
+  it and each way's name reading INSIDE the unit, where there is room
+  and where nothing else is drawn: outside, the names would stand in the
+  very lane the wires leave by. A terminal is a POINT on that outline
+  and a wire leaves it SQUARE to its own unit, so every leg is
+  horizontal or vertical and a crossing is visible as a crossing. Each
+  wire that has to jog takes a LANE OF ITS OWN, spread between the two
+  stubs and ordered by whichever of the two arrangements crosses less
+  often — one lane for a whole bundle drew their legs on top of each
+  other, and two wires drawn over each other cannot be followed at all,
+  which is worse than a crossing, since a crossing at least reads as
+  one. A dot marks where wires JOIN and nowhere else (IS 12032 /
+  IEC 617 03-02-01). A wire run ACROSS a unit is a fault naming it: it
+  reads as a connection to that unit, and names a signal it has not got.
+  A unit is as big as its own connectors and names need — a 14-way
+  connector cannot be fitted into the box a two-line label needs — while
+  every block WITHOUT connectors keeps the one uniform size, so a
+  diagram that states no ports is the diagram it always was, byte for
+  byte. The value check claims every designation and every terminal
+  name, and the lock refuses a connector with no designation, an unknown
+  side, a name used twice, a dot in any name a wire's end is read back
+  from, and a wire whose end names nothing of this sheet.
+  `samples/sample_interconnect.py` draws three units, five connectors,
+  thirty terminals and twelve wires on A3 landscape.
+
+### Fixed
+
+- **A turned label claimed unturned ink.** `musa_writer.mtext_ink` took
+  no rotation, so a label reading up the sheet claimed a box lying
+  across it, and nothing placed afterwards knew where the words really
+  were. It now mirrors `core/text/mtext.cpp`'s own `to_world`: the
+  attachment offset is taken first and the result turned about the
+  anchor. An unturned label is what it always was.
+
 ## v0.30.0 — 2026-12-16
 
 A character the sheet's font cannot draw fails the sheet.
