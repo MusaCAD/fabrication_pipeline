@@ -5,6 +5,54 @@ All notable changes to this project. Versions follow
 when the drawing output or the manifest format gains something, the patch
 number for fixes.
 
+## v0.34.0 — 2026-12-16
+
+A procedure is drawn with the shapes it is read by.
+
+### Added
+
+- **Flow-chart shapes, with decision branches**
+  ([#74](https://github.com/MusaCAD/fabrication_pipeline/issues/74)).
+  A reader of flow charts reads the SHAPE before the words — a rhombus
+  is a question, a rounded end is where the chart starts or stops — and
+  a diagram sheet had uniform rectangles and arrows on a grid, so a
+  decision could not be drawn as a decision, its branches could not be
+  labelled as outcomes, and start and stop could not be shown at all.
+  A block states `"shape"`: `process` (the default, the box every block
+  has always been), `terminator`, `decision` or `io`, drawn to ISO 5807.
+  The standard fixes the shapes and not their proportions: the
+  terminator's semicircular ends and the parallelogram's lean are the
+  usual drawing-office figures, from secondary sources rather than the
+  standard's own text, and the code says so where they are stated
+  (interp.).
+  The symbol is sized from its own LABEL and not the other way round: a
+  rhombus inscribed in a box has half its width and half its height, so
+  a decision asking the same question needs twice the box — and the
+  grid is still ONE cell for every block, which is what keeps the
+  symbols comparable and the flow lines meeting them square. A flow
+  line meets the SYMBOL and not the box round it: a rhombus's four side
+  mid-points are its own vertices, and a parallelogram's sloping sides
+  are met half a lean in, while its top and bottom are met on the
+  column's own centre line — leaning those would draw every vertical
+  arrow on the sheet as a slope.
+  A connector out of a decision states an `"outcome"` (YES, NO, PASS,
+  HOLD), placed at the BRANCH, beside the leg where it leaves the
+  question: out in the middle of a long run it reads as the name of the
+  line, which is what a connector's own `label` is. A block states an
+  optional `"step"`, the number the written procedure refers to it by,
+  standing beside its own symbol and claimed like every other
+  annotation; one with nowhere clear to stand is a fault naming the
+  block. The sheet's own `"flow"` is `right` (every diagram drawn
+  before this) or `down`, which is how a procedure is read.
+  The value check claims every step number and outcome — the manifest
+  IS the drawing — and the lock refuses an unknown shape, a flow-chart
+  symbol with connectors on it, an unknown flow, and an outcome on a
+  line that does not leave a decision.
+  A sheet that states no shapes is the sheet it always was, byte for
+  byte. `samples/sample_flowchart.py` draws an eleven-symbol
+  incoming-inspection procedure with one decision and both branches on
+  A3 portrait, which is the issue's own "done when".
+
 ## v0.33.0 — 2026-12-16
 
 A diagram sheet can carry a table — a connector pin-out, a sequence of
