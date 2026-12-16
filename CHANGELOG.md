@@ -9,6 +9,52 @@ number for fixes.
 
 ### Added
 
+- **Text callouts and feature dimensions on an assembly sheet**
+  ([#64](https://github.com/MusaCAD/fabrication_pipeline/issues/64)). A
+  balloon names a PART. Naming a FEATURE — "TERMINAL 1", "KEEP CLEAR",
+  "GASKET FACE" — or sizing one — a pitch circle, a pin diameter, a
+  height above a face — could not be done on an assembly sheet at all:
+  `callouts` existed only on part sheets, and an assembly dimensioned
+  its overall width and height and nothing else. An assembly sheet, and
+  every `sub_assembly_sheets` entry, now takes `callouts` and
+  `location_dims` keyed to the views its balloons already name —
+  `front`, `section`, `detail:<label>`, `local:<label>`. They are the
+  part sheets' own machinery, so every leader rule applies unchanged;
+  they go down before the balloons, and a callout's leader joins what a
+  knee ROW must keep off, exactly as the cutting plane's sight arrows
+  do. A dim on a detail is authored in the parent's true millimetres and
+  reads true through that detail's DIMLFAC.
+- **A location dim may say what it measures** (`"post"`, also
+  [#64](https://github.com/MusaCAD/fabrication_pipeline/issues/64)): a
+  DIMPOST with `<>` where the measurement goes — `"%%c<>"` for a
+  diameter, `"<> PCD"` for a pitch circle, `"%%c<> PCD"` for both. The
+  value is still the def-point distance, because MusaCAD composes prefix
+  + measurement + suffix and nothing replaces the middle; reference
+  brackets and a tolerance compose INTO it, so a dim with no post is the
+  dim it always was, byte for byte. The engine lays out the composed
+  label (it is what has to fit between the extension lines) and the
+  value check reads the post WITH the value, as it reads a tolerance
+  with one — a pitch circle printed as a bare length is a different
+  statement. `samples/sample_assembly.py` draws and plots a complete
+  sheet: a plan view and a section, three part numbers, four callouts
+  and four feature dimensions, one of them a pitch circle on a 2:1
+  detail.
+
+### Fixed
+
+- **A toleranced dimension was called a reference dimension** by the
+  layout check, which says the vendor need not hold it. Only a BRACKETED
+  value is a reference value (#37); a post may equally carry a tolerance
+  (#41) or say what the dimension measures (#64), and each is now named
+  as the reader sees it.
+- **`leader-near-text` reported gaps wider than its own clearance**: the
+  test inflated the label's rect by `LEADER_TEXT_CLEAR_MM` in x and in
+  y, which reaches 1.41 times it at the corners, so a leader passing one
+  was reported as "1.34 mm — closer than the 1.0 mm two marks need to
+  read apart". What the message says is now what is measured. The five
+  real cases issue #61 was found on are all well inside it and still
+  report.
+
 - **A diagram sheet: boxes, arrows and words with no model behind them**
   ([#63](https://github.com/MusaCAD/fabrication_pipeline/issues/63)). A
   drawing set sometimes has to explain a SYSTEM rather than a part — a

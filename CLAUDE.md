@@ -592,6 +592,46 @@ co-author line to git commits.
     the text); and /export REFUSES any sheet drawn with something the
     engine could not place, since there is no waiver for an annotation
     the sheet does not carry.
+  - CALLOUTS AND FEATURE DIMENSIONS (issue #64): a balloon names a
+    PART — a number in a circle, read against the table — and sometimes
+    what has to be named is a FEATURE ("TERMINAL 1", "KEEP CLEAR",
+    "GASKET FACE") or sized (a pitch circle, a pin diameter, a height
+    above a face). `callouts` existed only on part sheets and an
+    assembly dimensioned its overall width and height and nothing else.
+    An assembly sheet — and every `sub_assembly_sheets` entry — now
+    takes `callouts` and `location_dims` of its own, keyed to the views
+    the balloons already name: "front", "section", "detail:<label>",
+    "local:<label>". They are the part sheets' OWN machinery, so every
+    rule issues #18, #25, #29, #33 and #61 put into a leader applies
+    unchanged, and a dim on a detail is authored in the parent's true
+    millimetres (draw.detail_specs' `view`) and reads true through that
+    detail's DIMLFAC. Both go down BEFORE the balloons — the dims first,
+    as on a part sheet, since standard practice puts the dimension
+    columns nearest the view and the leader notes outboard — so the fan
+    is ordered against their ink, and a callout's leader is added to
+    what a knee ROW must keep off, exactly as a sight arrow is
+    (issue #30's rule): it stands between the view and the column at a
+    height of its own, so stepping one balloon out of its slot only
+    makes the fan cross itself. Nothing is RESERVED for the fan ahead of
+    them — a balloon the fan then cannot place is the fault it has
+    always been, named with its own number.
+    WHAT THE DIMENSION SAYS IT MEASURES (issue #64): a location dim may
+    state its own `"post"` — a DIMPOST with "<>" where the measurement
+    goes, `"%%c<>"` for a diameter, `"<> PCD"` for a pitch circle,
+    `"%%c<> PCD"` for both. The value is still the def-point distance
+    (MusaCAD composes prefix + measurement + suffix and nothing replaces
+    the middle), so it can no more be faked than before; reference
+    brackets and a tolerance compose INTO it (draw.dim_post), so a dim
+    with no post is the dim it always was, byte for byte. The ENGINE
+    lays out the composed label, because that is what has to fit between
+    the extension lines; the value check reads the post WITH the value,
+    as it reads a tolerance with one (`posted dim` — a pitch circle
+    printed as a bare length is a different statement); and the layout
+    check names the dimension by what the reader sees, calling only a
+    BRACKETED value a reference dimension — a toleranced one used to be
+    called one too, which says the vendor need not hold it. The lock
+    checks every callout and dim names a view THIS sheet draws and that
+    a post has somewhere for the measurement to go.
   - `parts_table` {group_by: none|sub_assembly, group_hardware, total}.
     Grouped by sub-assembly it uses the v0.5.0 tree: a heading row per
     sub-assembly carrying its own quantity, then its parts, then a TOTAL

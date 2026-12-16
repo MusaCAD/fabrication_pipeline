@@ -506,7 +506,7 @@ def _extent_tol_problems(src: dict, who: str) -> list[str]:
 LOCDIM_SIDES = {"v": ("left", "right"), "h": ("top", "bottom")}
 
 
-def location_dim_problems(part: dict, who: str) -> list[str]:
+def location_dim_problems(part: dict, who: str, views=None) -> list[str]:
     """What a location dim must STATE for the sheet to draw it (issue #58).
 
     `side` says which edge of the view the dimension stands against, and
@@ -519,6 +519,10 @@ def location_dim_problems(part: dict, who: str) -> list[str]:
     sides of a view are read by the vendor as two different statements
     about where the feature is measured from. So the lock asks for it,
     and names the values it takes."""
+    # an ASSEMBLY sheet names its views as its balloons do — "front",
+    # "section", "detail:<label>", "local:<label>" — so the caller says
+    # which namespace this dim lives in (issue #64)
+    names = tuple(views) if views else VIEW_NAMES
     out = []
     for i, sp in enumerate(part.get("location_dims") or []):
         at = f"{who}: location dim {i + 1}"
@@ -526,9 +530,19 @@ def location_dim_problems(part: dict, who: str) -> list[str]:
             out.append(f"{at} must be an object")
             continue
         view = sp.get("view", "front")
-        if view not in VIEW_NAMES:
+        if view not in names:
             out.append(f"{at} names view {view!r} (want one of "
-                       f"{', '.join(sorted(VIEW_NAMES))})")
+                       f"{', '.join(sorted(names))})")
+        post = sp.get("post")
+        if post is not None:
+            # what the measurement is composed INTO (issue #64): the
+            # value itself always comes from the def points, so the "<>"
+            # mark has to be there for it to go anywhere
+            if not isinstance(post, str) or "<>" not in post:
+                out.append(f'{at} has post {post!r} — a DIMPOST states '
+                           'where the MEASUREMENT goes with "<>", e.g. '
+                           '"%%c<>" for a diameter or "<> PCD" for a '
+                           "pitch circle")
         orient = sp.get("orient")
         if orient not in LOCDIM_SIDES:
             out.append(f"{at} has orient {orient!r} (want \"h\" or \"v\")")
@@ -792,6 +806,31 @@ def assembly_sheet_problems(m: dict, asm=None, who=None) -> list[str]:
         if view not in set(have) | set(labels):
             out.append(f"{who}: balloon_in[{pid}] = {view!r} is not a view "
                        f"on this sheet ({', '.join(sorted(set(have) | set(labels)))})")
+    # CALLOUTS AND FEATURE DIMENSIONS (issue #64): an assembly sheet may
+    # name a FEATURE as well as a part — "TERMINAL 1", a pitch circle, a
+    # pin diameter — and each one has to say which of THIS sheet's views
+    # it belongs to. A callout on a view the sheet does not draw points
+    # at nothing, and the engine would drop it in silence.
+    sheet_views = set(have) | set(labels)
+    for i, co in enumerate(asm.get("callouts") or []):
+        at = f"{who}: callout {i + 1}"
+        if not isinstance(co, dict):
+            out.append(f"{at} must be an object")
+            continue
+        view = co.get("view", "front")
+        if view not in sheet_views:
+            out.append(f"{at} names view {view!r} is not a view on this "
+                       f"sheet ({', '.join(sorted(sheet_views))})")
+        if not (co.get("text") or co.get("lines")):
+            out.append(f"{at} states no text")
+        pt = co.get("at")
+        if (not isinstance(pt, (list, tuple)) or len(pt) != 2
+                or not all(isinstance(v, (int, float)) for v in pt)):
+            out.append(f"{at} has at = {pt!r} (want [x, y] in the view's "
+                       "own coordinates: a callout's arrow means the spot "
+                       "it was put on)")
+    out += location_dim_problems(asm, who, views=sheet_views)
+    out += reference_problems(asm, who)
     listed = [str(pid) for pid in (asm.get("not_shown") or [])]
     if listed:
         unknown = [i for i in listed if i not in ids]

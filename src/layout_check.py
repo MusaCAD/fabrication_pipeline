@@ -941,8 +941,14 @@ def check_sheet(musa_text: str, draw_area, unit_mm=1.0, table_band=None,
             #     together.
             near = _with_arrow(ink, arrows,
                                max(u(2.0), ink[3] - ink[1]))
-            if seg_in_rect(t, k, near, -u(LEADER_TEXT_CLEAR_MM)):
-                gap = _seg_rect_gap(t, k, near) * unit_mm
+            # the DISTANCE, not an inflated box: a rect grown by the
+            # clearance in x and in y reaches 1.41 times it at the
+            # corners, so a leader passing a corner was reported as
+            # "1.34 mm, closer than the 1.0 mm two marks need" — a
+            # finding that contradicted itself. What the message says
+            # is what is measured.
+            gap = _seg_rect_gap(t, k, near) * unit_mm
+            if gap <= LEADER_TEXT_CLEAR_MM:
                 add("leader-near-text",
                     f"the leader of {who(lab, t)} passes "
                     f"{gap:.2f} mm from the text {body[:28]!r}, which "
@@ -1373,7 +1379,14 @@ def _dim_name(dtype: int, a, b, lfac: float, post: str = "") -> str:
     shown = str(round(val)) if abs(val - round(val)) < 0.005 else f"{val:.2f}"
     if "<>" in post:
         pre, _, suf = post.partition("<>")
-        return f"the reference dimension {pre}{shown}{suf}"
+        text = f"{pre}{shown}{suf}"
+        # BRACKETS mean a reference value and nothing else does: a post
+        # may equally carry a tolerance (issue #41) or say what the
+        # dimension measures (issue #64, "%%c<> PCD"), and calling either
+        # of those a reference dimension says the vendor need not hold it
+        if pre.endswith("(") and suf.startswith(")"):
+            return f"the reference dimension {text}"
+        return f"the {text} dimension"
     return f"the {shown} mm dimension"
 
 

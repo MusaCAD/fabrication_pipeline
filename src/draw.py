@@ -1543,18 +1543,22 @@ def detail_marker(ctx, layout, spec, parent_job, parent_off, sheet=None):
     return recs
 
 
-def detail_specs(specs, dspec, k):
+def detail_specs(specs, dspec, k, view="detail"):
     """Location dims for a detail view, moved into its enlarged frame.
 
     A detail's dims are AUTHORED in the parent view's coordinates — true
     millimetres, the same frame as detail_view.center and .radius — so the
     manifest never has to do the k arithmetic. Here they are moved onto the
     enlarged geometry they actually dimension; the value stays true because
-    the style carries DIMLFAC = 1/k."""
+    the style carries DIMLFAC = 1/k.
+
+    `view` is which name this detail answers to: a part sheet draws one
+    and calls it "detail", an assembly sheet draws several and names each
+    "detail:<label>" (issue #64), as its balloons do."""
     cen = dspec["center"]
     out = []
     for sp in specs:
-        if sp.get("view") != "detail":
+        if sp.get("view") != view:
             out.append(sp)
             continue
         q = dict(sp)
@@ -1968,6 +1972,39 @@ def dim_tol_post(txt: str) -> str:
     note could be: that is where one had to go before, away from the
     extension lines that show what is measured."""
     return f"<> {txt}" if txt else ""
+
+
+def dim_post(post=None, ref: bool = False, tol: str = "") -> str:
+    """The DIMPOST a location dim composes its measurement into.
+
+    A DIM always prints the distance between its own def points — MusaCAD
+    composes prefix + measurement + suffix and nothing replaces the
+    middle — so everything a dimension says round its value goes here and
+    the value itself can no more be faked than before. The manifest may
+    state a `post` of its own (issue #64): "%%c<>" prints a diameter,
+    "<> PCD" a pitch circle, "%%c<> PCD" both, which is how a feature
+    dimension on an ASSEMBLY sheet says what it measures. A prefix
+    replaces the type's own decoration, so it belongs on a linear
+    dimension, which is what a location dim is.
+
+    Reference brackets and a tolerance compose INTO that post rather than
+    replacing it, so a stated post reduces to exactly today's string when
+    there is none: "(<>)" for a reference value (issue #37, ISO 129-1)
+    and "<> +0.2/0" for a toleranced one (issue #41)."""
+    base = str(post or "").strip() or "<>"
+    if ref:
+        base = base.replace("<>", "(<>)")
+    if tol:
+        base = base.replace("<>", f"<> {tol}")
+    return "" if base == "<>" else base
+
+
+def dim_shown(value: str, post: str) -> str:
+    """What the reader sees: the measurement composed into its DIMPOST.
+
+    The ENGINE lays this out, not the bare value — the label is what has
+    to fit between the extension lines and what every report names."""
+    return post.replace("<>", value) if post else value
 
 
 def extents_tols(src, view) -> dict:
@@ -4901,18 +4938,18 @@ def place_location_dims(ctx, layout, specs, view_jobs, offs, geom=(),
         prec = dim_precision(shown, sp.get("precision"))
         label = f"{shown:.{prec}f}" if prec else fmt_val(shown)
         ref = bool(sp.get("ref"))
-        if ref:
-            # the label is what the reader sees, so the brackets are part
-            # of it here: they size the gap it needs and name it in every
-            # report it appears in
-            label = f"({label})"
         tol = "" if ref else dim_tol_text(sp)
-        if tol:
-            # and so is the tolerance (issue #41): the vendor holds the
-            # value and the deviation together, so they are dimensioned
-            # together — on the dimension line, between the extension
-            # lines that show what is measured
-            label = f"{label} {tol}"
+        # the label is what the reader sees, so everything the DIMPOST
+        # composes round the measurement is part of it here: the brackets
+        # of a reference value (issue #37), the deviation of a toleranced
+        # one (issue #41) — the vendor holds the value and the deviation
+        # together, so they are dimensioned together — and a stated
+        # prefix or suffix such as "%%c<>" or "<> PCD" (issue #64). It is
+        # what sizes the gap the dimension line leaves and what names the
+        # dim in every report it appears in, so it is rendered as the
+        # sheet renders it.
+        post = dim_post(sp.get("post"), ref, tol)
+        label = mw.substitute_text(dim_shown(label, post))
         basic = bool(sp.get("basic"))
         # a value that will not fit between its own extension lines drops to
         # the next text size and oblique arrows (ISO 129-1)
@@ -4951,9 +4988,7 @@ def place_location_dims(ctx, layout, specs, view_jobs, offs, geom=(),
         ext_off = max(EXT_OFFSET,
                       ext_clear_offset(ctx, geom, a, b, probe, orient))
         ext_ext = EXT_EXTENSION_CRAMPED if dim_kw else EXT_EXTENSION
-        dim_kw["style"] = dim_style_index(ctx, ext_off, ext_ext, lfac,
-                                          REF_POST if ref
-                                          else dim_tol_post(tol))
+        dim_kw["style"] = dim_style_index(ctx, ext_off, ext_ext, lfac, post)
         cands = []
         for d in LOCDIM_STANDOFFS:          # nearest legal placement wins
             off = base + sign * ctx.mm(d)
@@ -8739,6 +8774,62 @@ def build_assembly_sheet(m, proj, asm=None, tag="assembly"):
         ctx.entities += detail_marker(ctx, layout, spec, views[of], offs[of],
                                       sheet=detail_sheet(spec))
 
+    # CALLOUTS AND FEATURE DIMENSIONS ON AN ASSEMBLY SHEET (issue #64).
+    # A balloon names a PART: a number in a circle, read against the
+    # parts table. Sometimes what has to be named is a FEATURE — "TERMINAL
+    # 1", "KEEP CLEAR", "CONTACT ZONE" — or sized: a pitch circle, a pin
+    # diameter, a height above a face. Neither could be said on an
+    # assembly sheet at all; `callouts` existed only on part sheets and
+    # `extent_dims` gave the overall width and height and nothing else.
+    #
+    # They are the part sheets' own machinery, so every rule issues #18,
+    # #25, #29, #33 and #61 put into a leader applies here unchanged: a
+    # rung that runs along the outline it points at, crosses another
+    # leader, crosses the dimension ink or passes within a millimetre of
+    # somebody else's label is passed over. The dims go FIRST, as they do
+    # on a part sheet — standard practice puts the dimension columns
+    # nearest the view and the leader notes outboard of them — and both
+    # go down BEFORE the balloons, so the fan is ordered against their
+    # ink and a balloon can never be mistaken for a callout.
+    #
+    # A view is named as the balloons name it: "front", "section",
+    # "detail:<label>", "local:<label>". A detail is dimensioned in the
+    # parent's true millimetres and reads true through its own DIMLFAC.
+    asm_views = dict(views)
+    asm_offs = dict(offs)
+    for key, job in list(detail_jobs.items()) + list(local_jobs.items()):
+        off = detail_offs.get(key, local_offs.get(key))
+        if off is not None:              # a detail on sheet 2 is not here
+            asm_views[key], asm_offs[key] = job, off
+    asm_lfacs = {f"detail:{str(sp.get('label', 'B'))}":
+                 1.0 / detail_factor(asm, sp) for sp in detail_specs_list}
+    asm_cos = list(asm.get("callouts") or [])
+    asm_locs = list(asm.get("location_dims") or [])
+    # a dim on a DETAIL is authored in the parent view's own true
+    # millimetres, as a part sheet's is, and moved onto the enlarged
+    # geometry here; its value stays true through the DIMLFAC above
+    for sp in detail_specs_list:
+        key = f"detail:{str(sp.get('label', 'B'))}"
+        if key in asm_views:
+            asm_locs = detail_specs(asm_locs, sp, detail_factor(asm, sp),
+                                    key)
+    if asm_cos or asm_locs:
+        # they go down BEFORE the balloons and claim what they take, so
+        # the fan is ordered against their ink and steps round it — and
+        # a balloon the fan cannot then place is the fault it has always
+        # been, named with its own number. Nothing is reserved for the
+        # fan ahead of them: a note the sheet does not carry tells the
+        # vendor nothing, and the balloon column is a column the fan can
+        # re-plan, split or pack closer.
+        asm_geom = view_geometry(ctx, asm_views, asm_offs, cut_segs)
+        layout.geom = asm_geom
+        loc_recs, _floors, _anchors = place_location_dims(
+            ctx, layout, asm_locs, asm_views, asm_offs, asm_geom,
+            cut_arrows, lfacs=asm_lfacs)
+        ctx.entities += loc_recs
+        co_recs, _rects, _sup, _lands, _ca = place_callouts(
+            ctx, layout, asm_cos, asm_views, asm_offs, geom=asm_geom)
+        ctx.entities += co_recs
     ctx.entities += thread_lines(ctx, asm.get("threads", []), views, offs)
     if iso and section is None:
         ctx.entities += _view_label(ctx, layout, front, offs["front"],
@@ -8807,6 +8898,18 @@ def build_assembly_sheet(m, proj, asm=None, tag="assembly"):
         stamped = [box] if box else []
         sight_arrows = [(a, b) for a, b, w in layout.keep_off
                         if "arrow" in w]
+        # AND OFF THE SHEET'S OTHER LEADERS (issue #64): a callout names
+        # a FEATURE, and its leader stands between the view and the
+        # balloon column at a height of its own — exactly as a sight
+        # arrow does, so every balloon at that row would cross it
+        # whichever one sat there, and stepping one balloon out of its
+        # slot only makes the fan cross itself. The ROW is passed over
+        # instead. Only a sheet that HAS callouts asks: one without them
+        # has no other leader down yet, and is drawn byte for byte as
+        # before.
+        if asm_cos:
+            sight_arrows = sight_arrows + [(t, k)
+                                           for t, k, _w in layout.leaders]
         # and the pipeline's own LABELS (issue #51): the view captions,
         # the cutting plane's letters and a detail's own letter on the
         # view it was taken from. A leader through one of those reads as

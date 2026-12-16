@@ -152,6 +152,68 @@ def fmt_value(v: float) -> str:
     return str(round(v)) if abs(v - round(v)) < 0.005 else f"{v:.2f}"
 
 
+def _callout_claims(spec: dict) -> list[dict]:
+    """Every word a sheet's leader callouts print. Shared by the part
+    sheets and the ASSEMBLY sheets, which may carry them too (issue
+    #64): a balloon names a part, a callout names a feature."""
+    out = []
+    for co in spec.get("callouts") or []:
+        view = co.get("view", "front")
+        for ln in (co.get("lines") or [{"text": co.get("text", "")}]):
+            t = shown(ln.get("text", ""))
+            if t and t != "None":
+                out.append({"kind": "callout", "text": t, "where": view})
+    return out
+
+
+def _locdim_claims(spec: dict) -> list[dict]:
+    """The VALUE each of a sheet's location dims must measure. Shared by
+    the part sheets and the assembly sheets (issue #64) — an assembly's
+    feature dimensions are read exactly as a part's are, because they are
+    drawn by the same code and measured from the same def points."""
+    out = []
+    for sp in spec.get("location_dims") or []:
+        try:
+            a, b = sp["a"], sp["b"]
+            val = abs(b[1] - a[1]) if sp.get("orient") == "v" \
+                else abs(b[0] - a[0])
+        except (KeyError, IndexError, TypeError):
+            continue
+        # a REFERENCE dimension is stated in brackets and has to PRINT in
+        # brackets (issue #37): it must still measure what the manifest
+        # says, and it must not read as a requirement
+        kind = "reference dim" if sp.get("ref") else "location dim"
+        tol = "" if sp.get("ref") else _dim_tol_text(sp)
+        post = str(sp.get("post") or "")
+        if post and "<>" in post and not sp.get("ref") and not tol:
+            # WHAT THE DIMENSION SAYS IT MEASURES (issue #64): a stated
+            # DIMPOST — "%%c<>", "<> PCD" — is read with the value, as a
+            # tolerance is. A pitch circle printed as a bare length reads
+            # as a distance between two points, which is not what the
+            # manifest said and not what the vendor sets up to.
+            pre, _, suf = post.partition("<>")
+            out.append({"kind": "posted dim",
+                        "text": shown(f"{pre}{fmt_value(val)}{suf}"),
+                        "value": fmt_value(val),
+                        "post": [shown(x).strip()
+                                 for x in (pre, suf) if x.strip()],
+                        "where": sp.get("view", "front")})
+            continue
+        if tol:
+            # a toleranced dimension is read as a WHOLE (issue #41): the
+            # value alone, printed without its deviation, is a different
+            # requirement — the one the vendor would hold if the
+            # tolerance had been dropped on the way to the sheet
+            out.append({"kind": "toleranced dim",
+                        "text": shown(f"{fmt_value(val)} {tol}"),
+                        "value": fmt_value(val), "tol": shown(tol),
+                        "where": sp.get("view", "front")})
+            continue
+        out.append({"kind": kind, "text": shown(fmt_value(val)),
+                    "where": sp.get("view", "front")})
+    return out
+
+
 def stated_values(m: dict, part: dict) -> list[dict]:
     """Every value this part's sheet is supposed to carry."""
     out = []
@@ -161,10 +223,7 @@ def stated_values(m: dict, part: dict) -> list[dict]:
         if t and t != "None":
             out.append({"kind": kind, "text": t, "where": where})
 
-    for co in part.get("callouts") or []:
-        view = co.get("view", "front")
-        for ln in (co.get("lines") or [{"text": co.get("text", "")}]):
-            add("callout", ln.get("text", ""), view)
+    out += _callout_claims(part)
     for note in list(part.get("fab_notes") or []) + \
             list(part.get("extra_notes") or []):
         add("note", note)
@@ -201,29 +260,7 @@ def stated_values(m: dict, part: dict) -> list[dict]:
         add("title block", f"SCALE : {part['scale']}", "scale")
     if m.get("drawn_by"):
         add("title block", m["drawn_by"], "drawn_by")
-    for sp in part.get("location_dims") or []:
-        try:
-            a, b = sp["a"], sp["b"]
-            val = abs(b[1] - a[1]) if sp.get("orient") == "v" \
-                else abs(b[0] - a[0])
-        except (KeyError, IndexError, TypeError):
-            continue
-        # a REFERENCE dimension is stated in brackets and has to PRINT in
-        # brackets (issue #37): it must still measure what the manifest
-        # says, and it must not read as a requirement
-        kind = "reference dim" if sp.get("ref") else "location dim"
-        tol = "" if sp.get("ref") else _dim_tol_text(sp)
-        if tol:
-            # a toleranced dimension is read as a WHOLE (issue #41): the
-            # value alone, printed without its deviation, is a different
-            # requirement — the one the vendor would hold if the
-            # tolerance had been dropped on the way to the sheet
-            out.append({"kind": "toleranced dim",
-                        "text": shown(f"{fmt_value(val)} {tol}"),
-                        "value": fmt_value(val), "tol": shown(tol),
-                        "where": sp.get("view", "front")})
-            continue
-        add(kind, fmt_value(val), sp.get("view", "front"))
+    out += _locdim_claims(part)
     return out
 
 
@@ -247,6 +284,11 @@ def stated_assembly_values(m: dict, asm: dict, rows=None) -> list[dict]:
         if t and t != "None":
             out.append({"kind": kind, "text": t, "where": where})
 
+    # a balloon names a PART; a callout names a FEATURE and a location
+    # dim sizes one (issue #64). Both are read exactly as a part sheet's
+    # are, because they are drawn by the same code
+    out += _callout_claims(asm)
+    out += _locdim_claims(asm)
     for note in asm.get("fab_notes") or []:
         add("note", note)
     add("title block", asm.get("description"), "description")
@@ -370,6 +412,33 @@ def check_sheet(m: dict, part: dict, musa_text: str, dims=(), bbox=None,
 
     for claim in claims:
         text = claim["text"]
+        if claim["kind"] == "posted dim":
+            # the measurement is still the def-point distance — nothing
+            # replaces the middle — so what is read here is whether what
+            # the manifest composed round it got to the paper (issue #64)
+            where = f" ({claim['where']} view)" if claim["where"] else ""
+            want = float(claim["value"])
+            same = [lab for lab in labels
+                    if _lead_value(lab) is not None
+                    and abs(_lead_value(lab) - want) < 0.005]
+            missing = [x for x in claim["post"]
+                       if not any(x in norm(lab) for lab in same)]
+            if same and not missing:
+                continue
+            if same:
+                findings.append({
+                    "kind": "changed",
+                    "what": f"dim {text}{where} is printed without "
+                            f"{', '.join(repr(x) for x in missing)} — it "
+                            "reads as a plain length, not as what the "
+                            "manifest says it measures",
+                    "found": norm(same[0])})
+            else:
+                near, _ = _closest(text, labels)
+                findings.append({"kind": "changed" if near else "missing",
+                                 "what": f"dim {text}{where}",
+                                 "found": near or ""})
+            continue
         if claim["kind"] == "toleranced dim":
             # MusaCAD composes the label as measurement + suffix, so the
             # value and its deviation are read TOGETHER: a label that

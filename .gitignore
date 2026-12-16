@@ -14,3 +14,4 @@ tools/musacad-libs/
 # sample working files (the PDF is committed; the rest regenerates)
 samples/out/*.musa
 samples/out/sample_analysis.json
+samples/out/sample_assembly_analysis.json

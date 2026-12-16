@@ -221,6 +221,36 @@ detail that the band cannot hold goes there instead of failing the sheet.
   NTS. A diagram that does not fit fails naming what did not fit, in
   millimetres, rather than drawing over the title block.
 
+### Callouts and feature dimensions on an assembly sheet
+
+A balloon names a part. To name or size a FEATURE, an assembly sheet (and
+every `sub_assembly_sheets` entry) takes `callouts` and `location_dims`
+of its own, keyed to the views its balloons already name — `front`,
+`section`, `detail:<label>`, `local:<label>`:
+
+```json
+"callouts": [{"view": "section", "at": [-60, -8], "text": "GASKET FACE"}],
+"location_dims": [
+  {"view": "front", "orient": "h", "a": [-48, 0], "b": [48, 0],
+   "side": "top", "post": "%%c<> PCD"},
+  {"view": "detail:B", "orient": "v", "a": [48, -4.5], "b": [48, 4.5],
+   "side": "right", "post": "%%c<>"}
+]
+```
+
+They go through the part sheets' own machinery, so every leader rule
+applies unchanged, and the balloon fan keeps off their leaders as it
+keeps off the cutting plane's sight arrows. A dim on a detail is written
+in the parent view's true millimetres and reads true there.
+
+`"post"` is the DIMPOST the measurement is composed into — `"<>"` is
+where the value goes — so a pitch circle is dimensioned *as* a pitch
+circle while the value is still the distance between the def points and
+nothing else. Reference brackets and a tolerance compose into it. The
+value check reads the post together with the value: a pitch circle
+printed as a bare length is reported. `samples/sample_assembly.py` draws
+and plots a complete one.
+
 ### A diagram sheet
 
 A manifest states them in `diagram_sheets`, and a manifest of nothing but
@@ -276,7 +306,9 @@ src/          pipeline modules (one per stage + FreeCAD-side scripts)
 tests/        unittest suite (stdlib only; builds throwaway FreeCAD
               fixtures for the assembly checks)
 samples/      sample_sheet.py: a sample part sheet through the real
-              composer; sample_diagram.py: a sample diagram sheet (#63)
+              composer; sample_diagram.py: a sample diagram sheet (#63);
+              sample_assembly.py: a sample assembly sheet with callouts
+              and feature dimensions (#64)
               (no model, no FreeCAD) + the PDF it produces
 tools/        musa_plot: headless .musa -> PDF harness (paper, scale,
               window, raster stamps) derived from MusaCAD's plot_check;
