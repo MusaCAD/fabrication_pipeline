@@ -5,6 +5,47 @@ All notable changes to this project. Versions follow
 when the drawing output or the manifest format gains something, the patch
 number for fixes.
 
+## v0.29.0 — 2026-12-16
+
+A split balloon fan sends what it cannot carry to the other column.
+
+### Fixed
+
+- **A split balloon fan can still cross itself after settling**
+  ([#67](https://github.com/MusaCAD/fabrication_pipeline/issues/67)).
+  A fan is ordered within its OWN column, so when its leaders still
+  cross after `_uncross` and `_order_against_ink` have run, the rows
+  that column can offer and the order its arrows must be seen in
+  genuinely DISAGREE, and no exchange of pairs settles it. On the sheet
+  this was found on — the section drawn under the front view, the
+  detail island beside the left column — every leader from a low knee
+  to a part at the far end of the front view crossed the section, so
+  the parts that had to be reached from a high knee were exactly the
+  ones the fan wanted at the bottom: the crossing-free order was
+  generated and then rejected, because taking it left more balloons
+  unplaced than the crossing one. What was never asked again is the
+  SIDE, which `balloon_sides` chooses once by how far each arrow is
+  from each column.
+  The balloons the fan could not get right — the ones that cross, and
+  the ones it could not place at all — are now sent to the other
+  column, farthest reach first (`draw.fan_trouble`,
+  `draw.fan_side_moves`) and TOGETHER: moving one at a time frees the
+  column it came from to take the crossing-free order, which strands
+  balloons it had been able to place, so each is added to the ones
+  already sent over and the whole fan drawn again. A step is kept only
+  when `fan_mark` says the whole arrangement reads better
+  (`draw.fan_improves`, where a tie keeps what the sheet has); the walk
+  stops as soon as nothing is wrong and never runs past
+  `FAN_SIDE_TRIES`; a `balloon_sides` pin is never offered, because a
+  pin is a decision like `balloon_in`; and what the walk settles is the
+  engine's own `chosen_sides`, kept by every fan drawn after it. On the
+  issue's fixture: five `leader-crossing` findings and one balloon that
+  could not be placed at all become none, with all ten balloons on the
+  sheet. A fan with nothing wrong with it is never asked, so it is the
+  fan it always was — every sample sheet redraws byte for byte.
+  `TheRowsItSteppedOntoTest` now asserts that no two leaders cross,
+  where it asserted that the crossings were reported.
+
 ## v0.28.0 — 2026-12-16
 
 A diagram sheet is drawn with the standard graphical symbols.
