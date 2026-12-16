@@ -695,6 +695,16 @@ co-author line to git commits.
   drill wall, where the solid ends, and the thread lines overlay it. The
   lock checks the thread is wider than its tap drill and its span is a
   real length inside the part (manifest.thread_problems).
+- A LOCATION DIM STATES ITS SIDE (issue #58): `location_dims` entries
+  state `view`, `orient` ("h"/"v"), `a`, `b` and `side` — and the SIDE is
+  a decision, not a default: a 'v' dim stands against the view's left or
+  right edge, an 'h' dim above or below it, and which one is what keeps
+  it clear of the next view. One written without it locked and then died
+  in the candidate ladder with a KeyError, on a manifest the pipeline
+  itself had declared locked. manifest.location_dim_problems asks for it
+  by name with the sides that orientation takes, and /draw asks again
+  before it draws anything, since it may be pointed at any manifest file
+  with --manifest.
 - REFERENCE DIMENSIONS (issue #37): a size other dimensions already fix —
   an overall length that is the sum of a chain, a span one dimension and a
   radius settle — is AUXILIARY (ISO 129-1): its value prints in brackets,
@@ -1073,6 +1083,63 @@ co-author line to git commits.
                                   leading of a callout's own stack is
                                   what two strangers need to read apart,
                                   and one pair is reported once.
+  AND WHAT THE FURNITURE COVERS, AND WHAT READS AS ONE (issues #56, #57,
+  #59, #61, #62):
+    leader-near-text              a leader that passes within
+                                  LEADER_TEXT_CLEAR_MM (1.0 printed mm)
+                                  of a label naming something else.
+                                  Entering the ink is already too late:
+                                  five leaders on the real set came
+                                  within a millimetre and every check
+                                  passed (0.67 to 0.94), while the next
+                                  pair up stands 1.65 mm apart and
+                                  reads. A cutting plane's letter and
+                                  its own sight arrow are measured as
+                                  ONE mark, since a leader threading the
+                                  gap between them reads as labelled by
+                                  the letter. The callout ladder asks
+                                  the same before it takes a rung
+                                  (Layout.near_label); a balloon fan's
+                                  ROWS are not stepped round for it, so
+                                  where no row is clear the sheet says
+                                  so (issue #30's rule);
+    labels-read-as-one            two labels sharing a line closer than
+                                  READ_GAP_FRAC (1.24 text heights, two
+                                  spaces of the stroke font): a %%c40
+                                  and the THRU of the bore beside it
+                                  printed one space apart and read as
+                                  "%%c40 THRU", a bore the part does not
+                                  have. Crowding is measured in every
+                                  direction at the clearance two blocks
+                                  of text need; along a line the eye
+                                  runs from one to the next, so the gap
+                                  is a READING gap and it scales with
+                                  the letters;
+    annotation-hidden             a label or a sight arrow under the
+                                  opaque pictorial stamp — NEVER
+                                  waivable, like leader-hidden. The
+                                  engine's half is cutting_plane_zones:
+                                  the plane's marks are claimed before
+                                  the pictorial and the detail islands
+                                  are placed, by running the real
+                                  cutting_plane against a probe layout,
+                                  so the reserved spot and the drawn
+                                  mark cannot disagree;
+    label-inside-detail           a label standing inside somebody
+                                  else's enlargement circle, where it
+                                  reads as naming what the detail shows;
+    ink-in-furniture              now reads the DIMENSIONS too and names
+                                  the one it belongs to (issue #57): a
+                                  DIM draws no LINE record — MusaCAD
+                                  composes its dimension line and
+                                  extension lines from the def points at
+                                  plot time — so an overall dimension at
+                                  the height of the revision table was
+                                  reported by nothing. The engine's half
+                                  is Layout.on_block, which _place_dim
+                                  asks of the dim LINE's band, since the
+                                  band test ignores the "reserved"
+                                  claims the blocks are made as.
 - SIDE-BY-SIDE SECTIONS (issue #13): with `projection: right|left` and
   leaders on BOTH views, each view gets its OWN callout column — the
   inner view's in the inter-view gap, the outer view's outside the group

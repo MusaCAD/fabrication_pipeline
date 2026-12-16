@@ -156,7 +156,13 @@ detail that the band cannot hold goes there instead of failing the sheet.
   disappear under the pictorial, and says so when the column is too short
   to; its arrows land on ink that is their own part's and no other's, or
   on a dot inside that part's own cut area (ISO 6433), and a balloon with
-  neither is reported rather than pointed at the part's axis.
+  neither is reported rather than pointed at the part's axis. A leader
+  also keeps a reading gap — a millimetre of printed paper — from any
+  label that names something else, a cutting plane's letter counted
+  together with the sight arrow beside it; and two labels sharing a line
+  need the wider gap two callouts need to read apart, because along a
+  line the eye runs from one to the next and a diameter beside a THRU
+  prints as one callout naming a bore the part does not have.
 - A part no view shows — a screw inside a plug and behind the cut plane, a
   pin in a boss, a fastener at an angle the section's one plane misses —
   is cut WHERE IT IS: a local (broken-out) section through a region of the
@@ -188,13 +194,21 @@ detail that the band cannot hold goes there instead of failing the sheet.
   carries a shaded pictorial of the document IT draws, rendered from that
   document, so a sub-assembly's sheet shows the sub-assembly and not the
   whole article.
+- The pipeline's own furniture keeps off the drawing's own marks: the
+  cutting plane's sight arrows and letters are reserved — by running the
+  plane's own drawing code against a probe layout — before the shaded
+  pictorial and the detail islands are placed, so neither the opaque
+  stamp nor an enlargement circle lands on the letter that says where the
+  section is cut. The layout check reads both back off the finished
+  sheet, and a label under the stamp can never be waived.
 - Nothing is drawn over the furniture, and nothing overflows its cell.
   The view group is clamped hard to the parts table's top edge — a sheet
   with no room fails naming the table and the levers rather than drawing
   the section over the rows — the layout check reads any ink but the
   pipeline's own inside the parts table, the title block or the revision
-  table, and it measures every table cell's printed ink against its own
-  column. A cell wraps harder before it gives up, then refuses; /export
+  table — the DIMENSIONS included, which draw no line record of their own
+  and so were read by nothing — and it measures every table cell's
+  printed ink against its own column. A cell wraps harder before it gives up, then refuses; /export
   will not plot a sheet drawn with something the engine could not place.
 
 ## Requirements

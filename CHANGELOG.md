@@ -5,6 +5,97 @@ All notable changes to this project. Versions follow
 when the drawing output or the manifest format gains something, the patch
 number for fixes.
 
+## v0.23.0 — 2026-12-16
+
+Seven from the sslxbt set: the pipeline's own furniture drawn over the
+drawing's own marks, a dimension line in the revision table, a manifest
+that locked a dimension it could not draw, two callouts reading as one,
+and a message that named a file nothing had written.
+
+### Added
+
+- **A minimum clearance between a leader and a label it passes**
+  ([#61](https://github.com/MusaCAD/fabrication_pipeline/issues/61)).
+  `leader-across-text` has asked since issue #36 whether a leader ENTERS
+  somebody else's label, which at print resolution and with the pen's
+  own width is already too late: five leaders on the set came within a
+  millimetre of a label that names something else — 0.67, 0.77, 0.83,
+  0.93 and 0.94 printed mm — and every check passed. `leader-near-text`
+  reports one closer than `LEADER_TEXT_CLEAR_MM` (1.0); the next pair up
+  on the same set stands 1.65 mm apart and reads perfectly. A cutting
+  plane's letter and its own sight arrow are measured as ONE mark, since
+  a leader threading the gap between them reads as labelled by the
+  letter. The callout ladder asks the same question before it takes a
+  rung (`Layout.near_label`, scored with the extension lines and the
+  arrowheads in `place_callouts`), which cleared the M5 vent note on
+  WQ-SSLXBT-TF07A-12. A balloon fan's ROWS are not stepped round for it
+  — the sight arrows and the pictorial already settle those for the
+  whole column at once, and a balloon the drawing does not carry is
+  worse than one that is hard to read (issue #30) — so where no row is
+  clear the sheet says so.
+- **Two labels that read as one callout**
+  ([#59](https://github.com/MusaCAD/fabrication_pipeline/issues/59)).
+  On WQ-SSLXBT-TF07A-13 a `%%c40` naming the outside of a disc and the
+  `THRU` of the bore beside it printed 2.0 mm apart on one line — one
+  space of the stroke font — and read as `%%c40 THRU`, a bore 40 across
+  that the part does not have. `annotation-crowded` measures in every
+  direction at the clearance two blocks of text need, which is narrower
+  than this and did not fire: along a line the eye runs from one label
+  to the next, so the gap they need is a READING gap and it scales with
+  the letters. `labels-read-as-one` reports a pair sharing a line closer
+  than `READ_GAP_FRAC` (1.24 text heights, two spaces); the nearest
+  legitimate pair on the same set stands 1.56 heights apart.
+- **An annotation under the pictorial, and a label inside a detail**
+  ([#56](https://github.com/MusaCAD/fabrication_pipeline/issues/56),
+  [#62](https://github.com/MusaCAD/fabrication_pipeline/issues/62)).
+  `annotation-hidden` (never waivable) reports a label or a sight arrow
+  under the opaque stamp, and `label-inside-detail` a label standing
+  inside somebody else's enlargement circle.
+
+### Fixed
+
+- **The pictorial and a detail's island placed over the cutting plane's
+  own marks**
+  ([#56](https://github.com/MusaCAD/fabrication_pipeline/issues/56),
+  [#62](https://github.com/MusaCAD/fabrication_pipeline/issues/62)). On
+  WQ-SSLXBT-TF07A-22, -24 and -25 the shaded pictorial was stamped over
+  the letter "A" beside the cutting plane's sight arrow and over the
+  arrowhead itself, so the letter printed NOWHERE: the section read
+  "SECTION A-A" and the view it is cut from did not say where A was. On
+  -23 detail B's boundary circle was drawn round the plane's letter at
+  the other end of the view. Both have one cause — the pictorial and the
+  detail islands are placed by the layout ladder BEFORE the plane is
+  drawn, so its marks were not claims yet. `cutting_plane_zones` runs
+  the real `cutting_plane` against a probe layout and hands back the
+  rects it will claim, which both sheet builders pass to `pictorial_box`
+  and `place_detail_view` as `zones`: no second copy of the geometry, so
+  the reserved spot and the drawn mark cannot disagree.
+- **A dimension line drawn through the revision table**
+  ([#57](https://github.com/MusaCAD/fabrication_pipeline/issues/57)).
+  The check that exists for ink in the furniture (issue #47) read the
+  sheet's LINE, POLYLINE, ARC and CIRCLE records, and a dimension draws
+  none of those — MusaCAD composes its dimension line and its extension
+  lines from the DIM record at plot time. It reads `dim_ink` too now and
+  names the dimension it belongs to. The engine's half: `_place_dim`
+  tests the dim LINE's band against `Layout.on_block`, since the band
+  test ignores the "reserved" claims the template's blocks are made as.
+- **A location dim with no side locked, and then crashed /draw**
+  ([#58](https://github.com/MusaCAD/fabrication_pipeline/issues/58)). A
+  `location_dims` entry with no `side` passed the lock and died in the
+  candidate ladder with a KeyError, on a manifest the pipeline itself
+  had declared locked. Which side a length is dimensioned on is a
+  DECISION — it is what keeps the dimension clear of the next view — so
+  `manifest.location_dim_problems` asks for it by name, with the sides
+  the dim's own orientation takes, and /draw asks again before it draws
+  anything, because it may be pointed at any manifest file.
+- **`/analyse --out` naming a file nothing had written**
+  ([#60](https://github.com/MusaCAD/fabrication_pipeline/issues/60)).
+  The stamped name was composed a second time for the message, so every
+  `--out <name>` run reported a stamped path that does not exist. A
+  drawing set copies that path into each manifest's `analysis`, which is
+  what /draw and the lock read back (issue #45), so it is not
+  decoration. The message names the file the copy was written from.
+
 ## v0.22.0 — 2026-12-15
 
 Four from the sslxbt set: a drawing set whose every sheet showed the
