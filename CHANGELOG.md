@@ -5,6 +5,58 @@ All notable changes to this project. Versions follow
 when the drawing output or the manifest format gains something, the patch
 number for fixes.
 
+## v0.32.0 — 2026-12-16
+
+Every line on a diagram carries the signal type it is, with a legend
+that says what each one means.
+
+### Added
+
+- **Line types per signal type, with a legend**
+  ([#71](https://github.com/MusaCAD/fabrication_pipeline/issues/71)).
+  On a system or an interconnection diagram the reader has to tell a
+  high-voltage measurement line from a low-level one, a control line
+  from a data link, AT A GLANCE — which is a line type and a line
+  weight (IEC 61082-1). Every connector was drawn in one style and one
+  weight, and there was no legend.
+  `signal_types` is a list, stated once at the top of the manifest and
+  inherited by every diagram sheet, or on a sheet that differs. Each is
+  `{id, name, style, weight}`: `style` is `continuous`, `dashed`,
+  `dash_dot`, `short_dashed`, `dotted` or `dash_dot_dot`, and `weight`
+  is the PRINTED width in millimetres (0.25 by default). A connector or
+  a wire states `"signal": "<id>"` and is drawn in it. The first four
+  styles are MusaCAD's own Linetype enum and the rest are loaded
+  LTYPEDEFs — the machinery a zone's phantom outline already uses —
+  authored in printed millimetres over LTSCALE_BASE, so a style reads
+  the same at every sheet scale. An item that names no signal is drawn
+  with the props tail it always had, to the byte, so a sheet that names
+  no style is the sheet it always was (all seven existing samples
+  render identical to v0.31.0).
+  The `legend` is a panel of its own — `{at, heading}` — stacking with
+  the panels that share its region, showing a short SAMPLE of each line
+  in its own style and weight beside the name it stands for, stepping
+  its text down to the legibility floor and failing the sheet rather
+  than printing over what is already there. The value check claims the
+  heading and every signal name, since the manifest IS the drawing.
+  The lock refuses a signal type with no id or no name, an unknown
+  style, a weight the record cannot carry, a connector or wire naming a
+  signal type the sheet has not got, and a sheet that draws two or more
+  signal types and states no legend — a line style nobody can decode
+  says nothing. `"legend": false` says outright that the set explains
+  them on a sheet of its own.
+  `samples/sample_signals.py` draws seven boxes, eight connectors, five
+  signal types and a legend on A3 landscape.
+
+### Fixed
+
+- **A connector drawn across a box said nothing.** A wire run across a
+  unit has been a fault since #70, because it reads as a connection to
+  that unit and names a signal it has not got. The connectors — which
+  have always routed box edge to box edge with one elbow, over whatever
+  stood between — were never asked. One rule now covers both
+  (`draw.diagram_crossed`), naming the connector, the box and the
+  levers.
+
 ## v0.31.0 — 2026-12-16
 
 Diagram sheets draw units with connectors, terminal names and pin-to-pin
