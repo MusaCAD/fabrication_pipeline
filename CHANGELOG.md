@@ -5,6 +5,52 @@ All notable changes to this project. Versions follow
 when the drawing output or the manifest format gains something, the patch
 number for fixes.
 
+## v0.26.0 — 2026-12-16
+
+Regions that are not parts: a phantom outline, a label, and nothing else.
+
+### Added
+
+- **Phantom-outline zones**
+  ([#66](https://github.com/MusaCAD/fabrication_pipeline/issues/66)).
+  Some of what a drawing has to show is nobody's part — a keep-out
+  envelope, a clamping or contact zone on a face, the space an adjacent
+  item takes. ISO 128-2 draws such a region in a long-dashed
+  double-dashed (phantom) outline, and it carries NO balloon, NO
+  parts-table row and NO hatch: there is nothing to number, nothing to
+  order and nothing to cut. A part sheet and an assembly sheet (and
+  every `sub_assembly_sheets` entry) take `zones`: `{view, shape,
+  label, ...}`, stated in that view's own coordinates like every other
+  annotation, on any view the sheet draws (`front`, `section`,
+  `detail:<label>`, `local:<label>`). The shapes are `circle`,
+  `annulus`, `rect` and `cylinder` — a cylinder states the `axis` it
+  runs along, `sight` (the circle its silhouette IS from that
+  direction) or `h`/`v` with a `from`/`to` span (its silhouette
+  rectangle), because a ring is drawn where a ring is SEEN and an
+  annulus in a side view is a misdrawing, not a feature. The outline
+  goes down with the views and is handed on as the drawing's own ink,
+  so leaders, dimensions and balloons all keep off a region that is not
+  theirs; the label stands beside its own outline, over the view and
+  clear of its ink when nothing beside it is free, and is tied back by
+  a thin line where it would otherwise read as somebody else's. A zone
+  whose outline reaches into another view is a fault naming it. The
+  value check claims every label — with no row and no balloon, the
+  label is the only thing on the sheet that says what the region is —
+  and the lock asks for a view this sheet draws, a shape the engine
+  knows and the numbers that shape needs.
+  `samples/sample_zones.py` draws four of them on a real assembly
+  sheet.
+
+### Changed
+
+- `.musa` files can now LOAD a linetype. MusaCAD's own enum holds
+  Continuous, Dashed, Center and Hidden and nothing else, so PHANTOM is
+  an `LTYPEDEF` record (v40) referenced as kFirstLoadedLinetype plus its
+  place in the drawing's table, with its pattern authored in printed
+  millimetres so it reads the same at every sheet scale. A sheet that
+  loads one says `MUSACAD 40`; a sheet that loads none is the v14 file
+  it has always been, byte for byte.
+
 ## v0.25.0 — 2026-12-16
 
 A half section: one view, half of it cut and half of it the outside
