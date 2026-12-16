@@ -53,6 +53,22 @@ the engine's opinion of the sheet does not come into it. What it reports:
                     a leader runs through a label that names something
                     else (issue #36) — the engine never tested a rung
                     against the text already on the sheet;
+  leader-near-text  ...or passes within LEADER_TEXT_CLEAR_MM of one
+                    (issue #61): entering the ink is already too late,
+                    since at print resolution a leader a tenth of a
+                    millimetre outside the box reads as touching the
+                    letter. A cutting plane's letter and its own sight
+                    arrow are measured as one mark, because a leader
+                    threading the gap between them reads as labelled by
+                    the letter;
+  labels-read-as-one
+                    two labels stand so close on ONE LINE that they read
+                    as a single callout (issue #59) — an outside diameter
+                    and the THRU of the bore beside it printed one space
+                    apart and read as "%%c40 THRU", a bore the part does
+                    not have. Crowding is measured in every direction;
+                    this is the wider READING gap two callouts need along
+                    a shared line;
   callout-column-narrow
                     a callout column too narrow for its own words, so
                     the note comes out one word a line;
@@ -120,6 +136,15 @@ PARALLEL_GAP = 2.0      # leaders closer than this read as one bundle
 PARALLEL_MM = 4.0
 CROSS_EPS = 0.5         # how far from its own ends a crossing has to be
 INK_TOL = 0.15          # ink may touch text by this much (pen width)
+# How near a leader may pass a label that names something else, in printed
+# millimetres (issue #61). leader-across-text asks whether the shaft
+# ENTERS the label's ink, which at print resolution and with the pen's own
+# width is already too late: a leader 0.1 mm outside the box reads as
+# touching the letter. Measured over an 18-sheet set that every check
+# passed, five leaders came within a millimetre of somebody else's label
+# and the nearest was 0.07 mm — a balloon's dot against the top corner of
+# a detail's letter B.
+LEADER_TEXT_CLEAR_MM = 1.0
 # ANSI31's own perpendicular line spacing, in pattern units: the printed
 # pitch is this times the HATCH record's scale (issue #55)
 ANSI31_DELTA = 0.125
@@ -136,6 +161,14 @@ CROWD_MM = 0.8          # two annotations closer than this read as one
 # of a height apart, so a stranger nearer than half of that is read as
 # one of them (issue #33, draw.ANNO_READ_FRAC)
 CROWD_FRAC = 0.4
+# How wide a gap two labels need ALONG ONE LINE to read as two callouts
+# and not as one sentence, as a fraction of the text height (issue #59).
+# The stroke font gives every glyph, the space included, 0.62 of the
+# height, so this is two spaces: inside it the eye runs the two together
+# — on the real sheet an outside diameter and the word THRU of the bore
+# beside it printed one space apart and read as "%%c40 THRU", a bore 40
+# across that the part does not have.
+READ_GAP_FRAC = 1.24
 HIDDEN_MM = 0.5         # this much of a leader under the pictorial is gone
 # A size leader that could have landed on the near end of the very edge
 # it points at, and crosses this much more of the drawing by not doing so
@@ -901,6 +934,22 @@ def check_sheet(musa_text: str, draw_area, unit_mm=1.0, table_band=None,
                     f"the leader of {who(lab, t)} runs through the text "
                     f"{body[:28]!r}, which names something else")
                 break
+            # 5d. ...and one that passes just CLEAR of it (issue #61).
+            #     A letter and its own sight arrow are one mark — the eye
+            #     reads the letter as labelling whatever threads the gap
+            #     between them — so the clearance is measured to the two
+            #     together.
+            near = _with_arrow(ink, arrows,
+                               max(u(2.0), ink[3] - ink[1]))
+            if seg_in_rect(t, k, near, -u(LEADER_TEXT_CLEAR_MM)):
+                gap = _seg_rect_gap(t, k, near) * unit_mm
+                add("leader-near-text",
+                    f"the leader of {who(lab, t)} passes "
+                    f"{gap:.2f} mm from the text {body[:28]!r}, which "
+                    f"names something else — closer than the "
+                    f"{LEADER_TEXT_CLEAR_MM:.1f} mm two marks need to "
+                    "read apart, so it reads as touching it")
+                break
 
     # 6. a callout column too narrow for its own words
     for first, lines in narrow_columns(recs, texts, u(1.0)):
@@ -1051,6 +1100,56 @@ def check_sheet(musa_text: str, draw_area, unit_mm=1.0, table_band=None,
                 "two annotations need to read apart, so they read as one "
                 "block")
 
+    # 11b. two labels that READ AS ONE (issue #59). Crowding is measured
+    #     in every direction at once above, which is right for a stranger
+    #     that fell into a callout column — but along ONE LINE the eye
+    #     does something else: it runs the two together into a sentence.
+    #     A %%c40 naming the outside of a disc and the THRU of the bore
+    #     beside it, one space apart on the same line, print as
+    #     "%%c40 THRU": a bore 40 across, which is not a feature of the
+    #     part. The gap that tells them apart is wider than the clearance
+    #     two blocks of text need, because nothing is overlapping — it is
+    #     a reading gap, and it scales with the letters.
+    read_as_one: set = set()
+    for r in recs:
+        if r.kind != "LEADER":
+            continue
+        label = unescape(r.content).strip()
+        ink = text_ink(r)
+        if not label or ink is None or not in_area(ink) \
+                or is_furniture(ink):
+            continue
+        h = _text_h(r)
+        need = READ_GAP_FRAC * h
+        for tr, other in texts:
+            if tr is r or _same_rect(other, ink):
+                continue
+            body = unescape(tr.content).strip()
+            if not body or _in_a_box(other, boxed, u(INK_TOL)):
+                continue
+            # the same LINE of print: the two inks overlap in height by a
+            # quarter of a letter or more, which is what makes the eye
+            # read along from one to the other
+            if _line_share(ink, other) < 0.25 * max(h, _text_h(tr)):
+                continue
+            gap = (other[0] - ink[2]) if other[0] >= ink[2] \
+                else (ink[0] - other[2])
+            if gap < 0 or gap >= need:
+                continue
+            pair = tuple(sorted((label[:24], body[:24])))
+            if pair in read_as_one:
+                continue
+            read_as_one.add(pair)
+            first, second = (label, body) if other[0] >= ink[2] \
+                else (body, label)
+            add("labels-read-as-one",
+                f"the labels {first[:24]!r} and {second[:24]!r} stand "
+                f"{gap * unit_mm:.2f} mm apart on one line — under the "
+                f"{need * unit_mm:.2f} mm two callouts need to read "
+                f"apart, so the sheet prints "
+                f"{first[:24] + ' ' + second[:24]!r} and the vendor "
+                "reads one callout")
+
     # 12. a section hatch that puts no line inside its own boundary
     #     (issue #55). The engine fits the pitch to the region as it
     #     draws it; this reads the finished sheet, which is the only
@@ -1161,6 +1260,36 @@ def _in_a_box(ink, boxed, tol) -> bool:
 def _same_rect(a, b) -> bool:
     return a is b or (a is not None and b is not None
                       and all(abs(a[i] - b[i]) < 1e-9 for i in range(4)))
+
+
+def _seg_rect_gap(a, b, rect) -> float:
+    """How far the segment ab stays clear of the rect (0 when it enters
+    it)."""
+    if seg_in_rect(a, b, rect, 0.0):
+        return 0.0
+    corners = [(rect[0], rect[1]), (rect[2], rect[1]),
+               (rect[2], rect[3]), (rect[0], rect[3])]
+    d = min(_seg_dist(a, b, c) for c in corners)
+    for i in range(4):
+        c0, c1 = corners[i], corners[(i + 1) % 4]
+        d = min(d, _seg_dist(c0, c1, a), _seg_dist(c0, c1, b))
+    return d
+
+
+def _with_arrow(ink, arrows, near):
+    """A cutting plane's letter and its own sight arrow read as ONE mark,
+    so they are measured as one: the letter's ink grown to take in the
+    arrowhead standing beside it (issue #61). Any other label is itself.
+
+    `near` is how far the two may stand apart and still read as one
+    mark — the letter's own height, which is about what cutting_plane
+    leaves between the arrowhead and the letter beside it."""
+    for tip, _far in arrows:
+        if (ink[0] - near <= tip[0] <= ink[2] + near
+                and ink[1] - near <= tip[1] <= ink[3] + near):
+            return (min(ink[0], tip[0]), min(ink[1], tip[1]),
+                    max(ink[2], tip[0]), max(ink[3], tip[1]))
+    return ink
 
 
 def _line_share(a, b) -> float:

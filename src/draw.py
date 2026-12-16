@@ -1729,6 +1729,25 @@ class Layout:
                 return what
         return None
 
+    def near_label(self, tip, knee, clear):
+        """The pipeline's own labels this leader passes within `clear` of,
+        the ones standing at its own knee excepted (issue #61).
+
+        A leader that ENTERS a label's ink is a fault the layout check
+        has reported since issue #36, but entering it is already too
+        late: at print resolution, with the pen's own width, a shaft a
+        tenth of a millimetre outside the letter reads as touching it.
+        So the engine keeps a reading gap, and a rung that cannot is
+        turned down by the strict pass before the old ladder runs."""
+        out = []
+        for r, name in self.labels:
+            if layout_check._rect_near(r, knee, clear):
+                continue                  # its own words, at its own knee
+            g = (r[0] - clear, r[1] - clear, r[2] + clear, r[3] + clear)
+            if inside_run(tip, knee, g) > 0.0:
+                out.append(name)
+        return out
+
     def crosses_extension(self, tip, knee) -> bool:
         return any(_segs_cross(tip, knee, a, b, 0.0)
                    for a, b, _w in self.ext_lines)
@@ -3366,6 +3385,12 @@ def place_callouts(ctx, layout, callouts, view_jobs, offs, reserve=None,
             ext = layout.crosses_extension(tip, knee) or any(
                 _segs_cross(tip, knee, a, b, 0.0) for a, b in ext_ahead)
             clash = layout.arrow_clash(tip, knee)
+            # ... and so does passing too near somebody else's label
+            # (issue #61): the strict pass turns such a rung down, and a
+            # crowded sheet that has no way round one says so through the
+            # layout check's `leader-near-text`
+            near = layout.near_label(tip, knee,
+                                    ctx.mm(layout_check.LEADER_TEXT_CLEAR_MM))
             # ... and its OWN VIEW's ink is ranked the same way (issue
             # #33): a leader that dives across the view, through the
             # centre line and the hidden bores, ranks below one that
@@ -3378,10 +3403,12 @@ def place_callouts(ctx, layout, callouts, view_jobs, offs, reserve=None,
             return ((0 if not bad else 1) if beside else 2,
                     len(crossed) + (1 if over else 0),
                     round(along / ctx.mm(1.0), 1),
-                    (1 if ext else 0) + (1 if clash else 0) + vink), \
+                    (1 if ext else 0) + (1 if clash else 0) + vink
+                    + len(near)), \
                 along, (crossed[0] if crossed else
                         (f"over:{over}" if over else
-                         (f"head:{clash}" if clash else None)))
+                         (f"head:{clash}" if clash else
+                          (f"near:{near[0]}" if near else None))))
 
         # what two labels need between them to read as two (issue #34);
         # never less than the 0.8 mm every claim keeps
@@ -3389,9 +3416,23 @@ def place_callouts(ctx, layout, callouts, view_jobs, offs, reserve=None,
 
         def fits(ink, over_caption):
             r = (ink[0], ink[1], ink[2], ink[3])
-            return layout.inside(r) and not layout.collides(
-                r, ignore=("caption",) if over_caption else (),
-                pad=read_clear)
+            if not (layout.inside(r) and not layout.collides(
+                    r, ignore=("caption",) if over_caption else (),
+                    pad=read_clear)):
+                return False
+            # TWO LABELS ON ONE LINE READ AS ONE (issue #59): the pad
+            # above is the clearance two blocks of text need not to
+            # overlap, and along a LINE the eye needs more — it runs
+            # from one label to the next and reads them as a sentence.
+            # So the gap is asked for sideways only, which is where a
+            # neighbour sharing this line is.
+            wide = layout_check.READ_GAP_FRAC * h
+            if wide <= read_clear:
+                return True
+            return not layout.collides(
+                (r[0] - wide, r[1], r[2] + wide, r[3]),
+                ignore=("line", "view", "reserved", "slot")
+                + (("caption",) if over_caption else ()), pad=0.0)
 
         def try_rung(dy, kdx, last_resort=False, over_caption=False,
                      strict=False):
