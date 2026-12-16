@@ -166,6 +166,20 @@ def _callout_claims(spec: dict) -> list[dict]:
     return out
 
 
+def _zone_claims(spec: dict) -> list[dict]:
+    """Every word a sheet's ZONES print (issue #66). A zone takes no
+    balloon and no parts row, so its LABEL is the only thing on the sheet
+    that says what the region is — and a label that fell off the sheet
+    could be found nowhere else."""
+    out = []
+    for z in spec.get("zones") or []:
+        t = shown(str(z.get("label") or "")).strip()
+        if t:
+            out.append({"kind": "zone", "text": t,
+                        "where": z.get("view", "front")})
+    return out
+
+
 def _locdim_claims(spec: dict) -> list[dict]:
     """The VALUE each of a sheet's location dims must measure. Shared by
     the part sheets and the assembly sheets (issue #64) — an assembly's
@@ -224,6 +238,7 @@ def stated_values(m: dict, part: dict) -> list[dict]:
             out.append({"kind": kind, "text": t, "where": where})
 
     out += _callout_claims(part)
+    out += _zone_claims(part)
     for note in list(part.get("fab_notes") or []) + \
             list(part.get("extra_notes") or []):
         add("note", note)
@@ -288,6 +303,7 @@ def stated_assembly_values(m: dict, asm: dict, rows=None) -> list[dict]:
     # dim sizes one (issue #64). Both are read exactly as a part sheet's
     # are, because they are drawn by the same code
     out += _callout_claims(asm)
+    out += _zone_claims(asm)
     out += _locdim_claims(asm)
     for note in asm.get("fab_notes") or []:
         add("note", note)

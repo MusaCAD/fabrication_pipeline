@@ -315,6 +315,41 @@ co-author line to git commits.
   across the cut face and read as an insert sunk into the part. One rule
   in detail_job, so both sheet kinds and a continuation sheet's details
   obey it.
+- A REGION THAT IS NOT A PART (issue #66): a keep-out envelope, a
+  clamping or contact zone on a face, the space an adjacent item takes.
+  ISO 128-2 draws it in a long-dashed double-dashed (PHANTOM) outline and
+  it takes NO balloon, NO parts-table row and NO hatch — nobody makes a
+  keep-out. A part sheet and an assembly sheet both take `zones`:
+  [{view, shape, label, ...}], stated in the VIEW's own coordinates like
+  every other annotation, on any view that sheet draws. The shapes are
+  `circle`, `annulus` (two rings), `rect` (a/b corners) and `cylinder`,
+  which states the axis it runs along: `sight` draws the circle its
+  silhouette IS from that direction, `h`/`v` with a `from`/`to` span
+  draws the silhouette rectangle. A ring is drawn where a ring is SEEN —
+  an annulus in a side view is a misdrawing, not a feature.
+  The outline goes down WITH THE VIEWS and is handed on as the drawing's
+  own ink (draw.place_zones -> `keep_off` and the view geometry), so
+  leaders, dimensions and balloons all keep off a region that is not
+  theirs; the label stands beside its own outline (zone_label_spot's
+  rings), OVER the view and clear of its ink when nothing beside it is
+  free (issue #32's rule), and is TIED back by a thin line past
+  ZONE_TIE_MM, where it would otherwise read as somebody else's. A zone
+  whose outline reaches into ANOTHER view is a fault naming it: it
+  belongs to one view, and over the next one it reads as a feature of
+  that view. The value check claims every label (verify._zone_claims —
+  with no row and no balloon, the label is the only thing on the sheet
+  that says what the region is) and the lock asks for a view this sheet
+  draws, a shape the engine knows and the numbers that shape needs
+  (manifest.zone_problems).
+  PHANTOM IS A LINETYPE THE SHEET LOADS: MusaCAD's Linetype enum holds
+  Continuous, Dashed, Center and Hidden and nothing else, so every other
+  pattern is an `LTYPEDEF` record (v40) referenced as
+  kFirstLoadedLinetype (4) + its place in the table
+  (mw.ltypedef/use_linetype/loaded_props). The pattern is authored in
+  PRINTED millimetres over LTSCALE_BASE, since LTSCALE already carries
+  den/num, so it reads the same at every sheet scale. A sheet that loads
+  one says `MUSACAD 40`; one that loads none is the v14 file it has
+  always been, byte for byte. samples/sample_zones.py draws four.
 - ANGULAR REFERENCES (for less technical vendors): manifest part "angle_refs"
   {"rays": [{angle, r0, r1, text}], "zero": {at, text}, "ccw": {r, a0, a1, at,
   lines}} draws a labelled centre line through each angularly placed feature,

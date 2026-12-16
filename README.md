@@ -248,6 +248,56 @@ asked for where there is no section.
 projections and draws a complete one (it is the one sample that needs
 FreeCAD).
 
+### A region that is not a part
+
+Some of what a drawing has to show is nobody's part: a keep-out envelope,
+a clamping or contact zone on a face, the space an adjacent item takes.
+ISO 128-2 draws such a region in a long-dashed double-dashed (phantom)
+outline, and it carries no balloon, no parts-table row and no hatch —
+there is nothing to number, nothing to order and nothing to cut. A part
+sheet and an assembly sheet (and every `sub_assembly_sheets` entry) take
+`zones`:
+
+```json
+"zones": [
+  {"view": "front", "shape": "annulus", "center": [0, 0],
+   "r": 26, "r2": 40, "label": "GASKET FACE"},
+  {"view": "front", "shape": "cylinder", "center": [0, 0], "r": 74,
+   "axis": "sight", "label": "KEEP CLEAR"},
+  {"view": "section", "shape": "cylinder", "center": [0, 0], "r": 46,
+   "axis": "v", "from": 1, "to": 11, "label": "SPANNER CLEARANCE"},
+  {"view": "section", "shape": "rect", "a": [-62, -20.5], "b": [62, -15],
+   "label": "CLAMP ZONE - DO NOT MACHINE"}
+]
+```
+
+Each is stated in its view's own coordinates, like every other
+annotation, on any view that sheet draws (`front`, `section`,
+`detail:<label>`, `local:<label>`). The shapes are `circle`, `annulus`,
+`rect` and `cylinder`; a cylinder states the `axis` it runs along —
+`sight` (a circle, which is what its silhouette is from that direction),
+`h` or `v` with a `from`/`to` span (its silhouette rectangle). A ring is
+drawn where a ring is seen: an annulus in a side view would be a
+misdrawing, not a feature.
+
+The outline is handed on as the drawing's own ink, so leaders,
+dimensions and balloons keep off a region that is not theirs, and the
+label stands beside its own outline — over the view, clear of its ink,
+when there is nothing free beside it, and tied back by a thin line when
+it has to stand far off. A zone whose outline reaches into another view
+is a fault naming it: it belongs to one view, and over the next one it
+reads as a feature of that one. The value check claims every label (a
+zone takes no row and no balloon, so the label is the only thing on the
+sheet that says what the region is), and the lock asks for a view this
+sheet draws, a shape the engine knows and the numbers that shape needs.
+
+MusaCAD's own linetype enum holds Continuous, Dashed, Center and Hidden
+and nothing else, so PHANTOM is a linetype the sheet LOADS (an `LTYPEDEF`
+record, v40), authored in printed millimetres so it reads the same at
+every sheet scale. A sheet with no zones loads none and is the v14 file
+it has always been, byte for byte. `samples/sample_zones.py` draws four
+of them on a real assembly sheet.
+
 ### Callouts and feature dimensions on an assembly sheet
 
 A balloon names a part. To name or size a FEATURE, an assembly sheet (and
@@ -336,9 +386,10 @@ samples/      sample_sheet.py: a sample part sheet through the real
               composer; sample_diagram.py: a sample diagram sheet (#63);
               sample_assembly.py: a sample assembly sheet with callouts
               and feature dimensions (#64) — these need no model and no
-              FreeCAD; sample_half_section.py + make_half_model.py: a
-              half section, built and projected from a real model
-              (#65). Each writes the PDF it produces
+              FreeCAD; sample_zones.py: phantom-outline zones on an
+              assembly sheet (#66); sample_half_section.py +
+              make_half_model.py: a half section, built and projected
+              from a real model (#65). Each writes the PDF it produces
 tools/        musa_plot: headless .musa -> PDF harness (paper, scale,
               window, raster stamps) derived from MusaCAD's plot_check;
               widen_template.py: an A3/A2 title block from the A4 one

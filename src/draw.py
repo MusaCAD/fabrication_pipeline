@@ -707,6 +707,210 @@ def emit_center_circles(ctx: mw.SheetContext, specs, view_jobs, offs,
     return recs
 
 
+# ------------------------------------------------------------------ zones
+# A ZONE is a region the drawing shows that is NOT a part (issue #66): a
+# keep-out envelope nothing may enter, a contact or clamping zone on a
+# face, the space an adjacent item takes. ISO 128-2 draws such a region
+# in a long-dashed double-dashed (PHANTOM) outline — and it takes no
+# balloon, no parts-table row and no hatching, because nobody makes it.
+ZONE_SHAPES = ("circle", "annulus", "rect", "cylinder")
+ZONE_AXES = ("h", "v", "sight")
+PHANTOM_NAME = "PHANTOM"
+PHANTOM_DESC = "Phantom ____ __ __ ____ __ __"
+# the printed pattern in mm: one long dash and two short ones
+PHANTOM_MM = (8.0, -1.5, 1.5, -1.5, 1.5, -1.5)
+ZONE_TEXT_MM = 2.5
+# how far outside its own outline a zone's label is tried, in printed mm
+ZONE_LABEL_RINGS = (1.5, 3.5, 6.0, 9.5, 14.0, 20.0, 28.0, 40.0, 55.0, 75.0)
+# ...and past this a thin line TIES it back to the outline it names
+ZONE_TIE_MM = 9.5
+
+
+def phantom_props(ctx) -> str:
+    """The props tail a zone's outline is drawn with: a LOADED PHANTOM
+    linetype (MusaCAD's own enum has only Continuous, Dashed, Center and
+    Hidden), whose pattern is authored so that it PRINTS the same on
+    every sheet scale — LTSCALE already carries den/num, so the pattern
+    states the printed millimetres divided by its base."""
+    idx = ctx.use_linetype(PHANTOM_NAME, PHANTOM_DESC,
+                           [v / mw.LTSCALE_BASE for v in PHANTOM_MM])
+    return mw.loaded_props(idx)
+
+
+def zone_prims(spec: dict) -> list:
+    """A zone's outline in its view's OWN coordinates, as projected
+    primitives — so it goes through the same emit, the same segment
+    reader and the same collision tests as the drawing's own ink."""
+    shape = str(spec.get("shape", "rect"))
+    cx, cy = spec.get("center", [0.0, 0.0])
+
+    def ring(r):
+        return {"t": "circle", "c": [float(cx), float(cy)], "r": float(r)}
+
+    def box(x0, y0, x1, y1):
+        x0, x1 = sorted((float(x0), float(x1)))
+        y0, y1 = sorted((float(y0), float(y1)))
+        return {"t": "poly", "pts": [[x0, y0], [x1, y0], [x1, y1],
+                                     [x0, y1], [x0, y0]]}
+
+    if shape == "circle":
+        return [ring(spec["r"])]
+    if shape == "annulus":
+        return [ring(spec["r"]), ring(spec["r2"])]
+    if shape == "rect":
+        return [box(spec["a"][0], spec["a"][1], spec["b"][0], spec["b"][1])]
+    # a CYLINDER projected into this view: a circle where its axis runs
+    # along the sight, its silhouette where the axis lies in the view
+    r, axis = float(spec["r"]), str(spec.get("axis", "sight"))
+    if axis == "sight":
+        return [ring(r)]
+    a, b = float(spec["from"]), float(spec["to"])
+    if axis == "h":
+        return [box(a, cy - r, b, cy + r)]
+    return [box(cx - r, a, cx + r, b)]
+
+
+def zone_label_spot(ctx, layout, rect, lines, h, ink=()):
+    """A spot for a zone's label, tried in rings just outside its own
+    outline — right, left, above, below — and only then stepped further
+    out. The text names that region, so it belongs beside it.
+
+    A zone deep INSIDE a view has nothing free that near, and a label
+    across the sheet from its own outline names nothing. So the same
+    rings are tried again over the view, where the label may sit as a
+    section letter does (issue #32's rule), provided it lands clear of
+    the view's own ink."""
+    w = max(mw.text_w(l, h) for l in lines)
+    th = h * mw.MTEXT_LINE_SPACING * len(lines)
+    x0, y0, x1, y1 = rect
+    pad = ctx.mm(0.8)
+
+    def spots():
+        for ring in ZONE_LABEL_RINGS:
+            g = ctx.mm(ring)
+            for sp in ((x1 + g, y1 - th), (x0 - g - w, y1 - th),
+                       (x0, y1 + g), (x0, y0 - g - th),
+                       (x1 + g, y0), (x0 - g - w, y0)):
+                yield ring, (sp[0], sp[1], sp[0] + w, sp[1] + th)
+
+    # every ring is tried clear of EVERYTHING first — a label over a view
+    # is read against that view's own ink, so it is the last resort and
+    # not the near one — and a label far enough out is tied back to its
+    # own outline by the caller
+    for over_view in (False, True):
+        for ring, r in spots():
+            if not layout.inside(r) or layout.on_block(r):
+                continue
+            if layout.collides(r, ignore=("view",) if over_view else ()):
+                continue
+            if over_view and any(_seg_rect_dist(a, b, r) <= pad
+                                 for a, b in ink):
+                continue
+            return r, ring
+    return None, 0.0
+
+
+def _tie_segment(label_rect, box, segs):
+    """The short line from a zone's label to its own outline: the nearest
+    corner of the label to the nearest point of the outline."""
+    lx = (label_rect[0] + label_rect[2]) / 2.0
+    ly = (label_rect[1] + label_rect[3]) / 2.0
+    corners = [(label_rect[0], label_rect[1]), (label_rect[2], label_rect[1]),
+               (label_rect[0], label_rect[3]), (label_rect[2], label_rect[3])]
+    cx, cy = (box[0] + box[2]) / 2.0, (box[1] + box[3]) / 2.0
+    start = min(corners, key=lambda q: (q[0] - cx) ** 2 + (q[1] - cy) ** 2)
+    best, bd = None, None
+    for a, b in segs:
+        for t in (0.0, 0.25, 0.5, 0.75, 1.0):
+            q = (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t)
+            d = (q[0] - start[0]) ** 2 + (q[1] - start[1]) ** 2
+            if bd is None or d < bd:
+                best, bd = q, d
+    if best is None or bd == 0:
+        return None
+    return start, best
+
+
+def place_zones(ctx, layout, specs, offs, ink=(), views=None, view="front"):
+    """(records, segments, faults) — the zones of one sheet.
+
+    Drawn with the views and before every annotation, and its outline
+    handed on as the drawing's own ink (`keep_off` and the view geometry
+    the dimensions are tested against), so leaders, dimensions and
+    balloons all keep off a region that is not theirs. A zone is not a
+    part: nothing here touches a balloon, a parts row or a hatch."""
+    recs, segs, faults = [], [], []
+    for i, spec in enumerate(specs or []):
+        v = str(spec.get("view", view))
+        if v not in offs:
+            faults.append(f"zone-{i}: no view {v!r} on this sheet")
+            continue
+        off = offs[v]
+        prims = zone_prims(spec)
+        props = phantom_props(ctx)
+        for pr in prims:
+            if pr["t"] == "circle":
+                recs.append(mw.circle((pr["c"][0] + off[0],
+                                       pr["c"][1] + off[1]), pr["r"], props))
+            else:
+                recs.append(mw.polyline(
+                    [(x + off[0], y + off[1]) for x, y in pr["pts"]],
+                    props=props))
+        zsegs = prim_segments(prims, off)
+        segs += zsegs
+        # a zone may be bigger than the part it stands round — a keep-out
+        # envelope usually is — but it belongs to ONE view: reaching into
+        # the next one, it reads as a feature of that one
+        xs0 = [q[0] for sg in zsegs for q in sg]
+        ys0 = [q[1] for sg in zsegs for q in sg]
+        zbox = (min(xs0), min(ys0), max(xs0), max(ys0))
+        for other, job in (views or {}).items():
+            if other == v or other not in offs:
+                continue
+            mn, mx = job["bounds"]
+            o = offs[other]
+            rect = (mn[0] + o[0], mn[1] + o[1], mx[0] + o[0], mx[1] + o[1])
+            if Layout._overlap(zbox, rect, 0.0):
+                nm = str(spec.get("label") or f"#{i + 1}")
+                faults.append(f"zone-{nm}: its outline reaches into the "
+                              f"{other} view, where it reads as a feature "
+                              "of that view (state it smaller, or on that "
+                              "view)")
+                break
+        name = str(spec.get("label") or "").strip()
+        for a, b in zsegs:
+            layout.keep_off.append((a, b, f"the zone {name!r}" if name
+                                    else "a zone outline"))
+        if not name:
+            continue
+        xs = [q[0] for sg in zsegs for q in sg]
+        ys = [q[1] for sg in zsegs for q in sg]
+        h = ctx.mm(ZONE_TEXT_MM)
+        lines = name.split("\n")
+        box = (min(xs), min(ys), max(xs), max(ys))
+        r, ring = zone_label_spot(ctx, layout, box, lines, h, ink)
+        if r is None:
+            faults.append(f"zone-{name}: nowhere clear beside its own "
+                          "outline for the label (a bigger sheet, a "
+                          "smaller scale, or a shorter name)")
+            continue
+        layout.claim(r, f"zone-{name}")
+        recs.append(mw.mtext((r[0], r[3]), name, h, attach=0,
+                             props=mw.P_ANNO))
+        if ring > ZONE_TIE_MM:
+            # far enough out to be read as somebody else's: a thin line
+            # ties it back to the outline it names, as a detail's letter
+            # is tied to its own circle (issue #32)
+            tie = _tie_segment(r, box, zsegs)
+            if tie is not None:
+                recs.append(mw.line(tie[0], tie[1], mw.P_ANNO))
+                layout.keep_off.append((tie[0], tie[1],
+                                        f"the zone {name!r}"))
+        layout.labels.append((mw.mtext_ink((r[0], r[3]), lines, h,
+                                           attach=0), name))
+    return recs, segs, faults
+
+
 def emit_prims(ctx: mw.SheetContext, prims, offset, props=mw.P):
     """Emit projected primitives, deduping coincident duplicates (HLR often
     projects a feature's top and bottom edges onto the SAME segment in
@@ -8319,9 +8523,17 @@ def _compose_part_sheet(m, part, proj, dx=0.0, reserve=None,
 
     ctx.entities += thread_lines(ctx, part.get("threads", []), view_jobs, offs)
 
+    # ZONES (issue #66): what the drawing shows that is not a part. Drawn
+    # with the views and before every annotation, so its outline is ink
+    # the dimensions, the leaders and the balloons all keep off.
     # every black line the views draw, as segments: dimension ink is tested
     # against THIS, not just against other annotations' bounding boxes
     geom = view_geometry(ctx, view_jobs, offs, cut_segs)
+    zone_recs, zone_segs, zone_faults = place_zones(
+        ctx, layout, part.get("zones"), offs, geom, view_jobs)
+    ctx.entities += zone_recs
+    layout.faults += zone_faults
+    geom = geom + zone_segs
     # kept on the layout so a finished composition can be WEIGHED against
     # another one: how much of the drawing its leaders cross (issue #33)
     layout.geom = geom
@@ -8988,6 +9200,16 @@ def build_assembly_sheet(m, proj, asm=None, tag="assembly"):
         off = detail_offs.get(key, local_offs.get(key))
         if off is not None:              # a detail on sheet 2 is not here
             asm_views[key], asm_offs[key] = job, off
+    # ZONES (issue #66): what the drawing shows that is not a part — a
+    # keep-out envelope, a contact zone, the space an adjacent item
+    # takes. Drawn before every annotation and handed on as ink, so the
+    # dims, the callouts and the balloon fan all keep off it. It takes
+    # no balloon and no parts row: nobody makes it.
+    zone_recs, zone_segs, zone_faults = place_zones(
+        ctx, layout, asm.get("zones"), asm_offs,
+        view_geometry(ctx, asm_views, asm_offs, cut_segs), asm_views)
+    ctx.entities += zone_recs
+    layout.faults += zone_faults
     asm_lfacs = {f"detail:{str(sp.get('label', 'B'))}":
                  1.0 / detail_factor(asm, sp) for sp in detail_specs_list}
     asm_cos = list(asm.get("callouts") or [])
@@ -9008,7 +9230,8 @@ def build_assembly_sheet(m, proj, asm=None, tag="assembly"):
         # fan ahead of them: a note the sheet does not carry tells the
         # vendor nothing, and the balloon column is a column the fan can
         # re-plan, split or pack closer.
-        asm_geom = view_geometry(ctx, asm_views, asm_offs, cut_segs)
+        asm_geom = view_geometry(ctx, asm_views, asm_offs,
+                                 cut_segs + zone_segs)
         layout.geom = asm_geom
         loc_recs, _floors, _anchors = place_location_dims(
             ctx, layout, asm_locs, asm_views, asm_offs, asm_geom,

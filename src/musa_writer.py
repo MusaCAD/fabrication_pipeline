@@ -24,6 +24,22 @@ P = "0 7 255 255 255 0 25"  # default 7-int property tail: layer 0, ByLayer
 # colour explicit) — dims/leaders/GD&T per the round-2 color scheme
 P_ANNO = "0 6 255 0 255 0 25"
 
+# A LOADED linetype's Linetype value starts here (properties.hpp's
+# kFirstLoadedLinetype): 0-3 are Continuous, Dashed, Center and Hidden.
+FIRST_LOADED_LINETYPE = 4
+
+# LTSCALE is written as LTSCALE_BASE * den/num, so a dash pattern prints
+# at a constant paper size on every sheet scale. A pattern authored for a
+# PRINTED length therefore states that length divided by this.
+LTSCALE_BASE = 0.8
+
+
+def loaded_props(idx: int, lineweight: int = 25) -> str:
+    """A props tail drawn in loaded linetype `idx`: flags 5 = colour and
+    lineweight ByLayer, the LINETYPE explicit (as P_CUTLINE states
+    Center)."""
+    return f"0 5 255 255 255 {int(idx)} {int(lineweight)}"
+
 
 def n(v: float) -> str:
     """Format a double the way std::from_chars accepts (locale-free)."""
@@ -97,6 +113,18 @@ def substitute_text(s: str) -> str:
 
 
 # ---------------------------------------------------------------- entities
+
+def ltypedef(name: str, description: str, pattern) -> str:
+    """LTYPEDEF name description n e1..en (v40): a linetype loaded into
+    the drawing, in the table's order. Spaces go as \x1f, as every other
+    worded field in the native format does, and "-" is an empty text."""
+    def word(t):
+        return (str(t) or "-").replace(" ", "\x1f").replace("\t", "\x1f")
+
+    els = " ".join(n(v) for v in pattern)
+    return (f"LTYPEDEF {word(name)} {word(description)} "
+            f"{len(list(pattern))}" + (f" {els}" if els else ""))
+
 
 def line(a, b, props: str = P) -> str:
     return f"LINE {n(a[0])} {n(a[1])} {n(b[0])} {n(b[1])} {props}"
@@ -696,6 +724,9 @@ class SheetContext:
         # factor); they reference a style by INDEX, so they are kept apart
         # from the DIMSTYLE list, whose length IS the next free index
         self.dimunits: list[str] = []
+        # loaded linetypes, in the order they go into the file: an
+        # entity's Linetype value is FIRST_LOADED_LINETYPE + its place
+        self.linetypes: list[tuple] = []
 
     # template-units -> sheet mm
     def tx(self, x: float) -> float:
@@ -813,14 +844,39 @@ class SheetContext:
             self.entities.extend(additions)
         return used
 
+    def use_linetype(self, name: str, description: str, pattern) -> int:
+        """Load a linetype into this drawing and return the Linetype value
+        an entity's props tail refers to it by (issue #66).
+
+        MusaCAD's Linetype enum holds Continuous, Dashed, Center and
+        Hidden and nothing else; every other pattern — PHANTOM among them
+        — is a LOADED linetype, defined by an LTYPEDEF record and
+        referenced as kFirstLoadedLinetype plus its place in the
+        drawing's table (properties.hpp). `pattern` is a .lin pattern in
+        SHEET units: a dash positive, a gap negative.
+
+        LTYPEDEF is a v40 record, so a sheet that loads one says v40 in
+        its header; a sheet that loads none is the v14 file it has always
+        been, byte for byte."""
+        key = str(name)
+        for i, (n, _d, _p) in enumerate(self.linetypes):
+            if n == key:
+                return FIRST_LOADED_LINETYPE + i
+        self.linetypes.append((key, str(description), list(pattern)))
+        return FIRST_LOADED_LINETYPE + len(self.linetypes) - 1
+
     def render(self, units: str = "mm") -> str:
         # LTSCALE scaled so dash patterns print at CONSTANT paper size on
         # every sheet scale (Hidden 2.5-unit dash -> 2 mm printed): without
         # this, short hidden edges (< one dash) render as solid lines
-        lts = 0.8 * self.den / self.num
-        head = ["MUSACAD 14", f"UNITS {units}", "CURRENT 0",
+        lts = LTSCALE_BASE * self.den / self.num
+        # a loaded linetype is a v40 record (issue #66) — and only a sheet
+        # that loads one says so
+        head = [f"MUSACAD {40 if self.linetypes else 14}",
+                f"UNITS {units}", "CURRENT 0",
                 f"LTSCALE {lts}",
                 "LAYER 255 255 255 0 25 1 0 0 0"]
+        head += [ltypedef(*lt) for lt in self.linetypes]
         styles = self.dimstyles or [dimstyle(self.mm(3.0), self.mm(2.5))]
         # DIMUNITS must follow the DIMSTYLE records: the parser rejects an
         # index that no style has reached yet (native_format.cpp:3305)

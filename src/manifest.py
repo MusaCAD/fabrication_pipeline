@@ -704,6 +704,74 @@ def detail_problems(part: dict) -> list[str]:
                                parse_scale(part.get("scale")), have, taken)
 
 
+def zone_problems(spec: dict, who: str, views=None) -> list[str]:
+    """A ZONE is a region the drawing shows that is NOT a part (issue
+    #66) — a keep-out envelope, a contact zone, the space an adjacent
+    item takes. It is stated per view, in that view's own coordinates,
+    as every other annotation is, and it is drawn and nothing more: no
+    balloon, no parts-table row, no hatch.
+
+    The lock asks for a view this sheet draws, a shape the engine knows
+    and the numbers that shape needs — a zone with no radius, or one
+    that is a view away, is ink the sheet cannot put anywhere."""
+    import draw                  # as elsewhere: draw imports this module
+    names = tuple(views) if views else VIEW_NAMES
+    out = []
+
+    def num(v):
+        return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+    def pair(v):
+        return (isinstance(v, (list, tuple)) and len(v) == 2
+                and all(num(q) for q in v))
+
+    for i, z in enumerate(spec.get("zones") or []):
+        at = f"{who}: zone {i + 1}"
+        if not isinstance(z, dict):
+            out.append(f"{at} must be an object")
+            continue
+        if z.get("label") is not None:
+            at = f"{who}: zone {str(z['label'])!r}"
+        view = z.get("view", "front")
+        if view not in names:
+            out.append(f"{at} names view {view!r} (want one of "
+                       f"{', '.join(names)})")
+        shape = z.get("shape", "rect")
+        if shape not in draw.ZONE_SHAPES:
+            out.append(f"{at} has shape {shape!r} (want one of "
+                       f"{', '.join(draw.ZONE_SHAPES)})")
+            continue
+        if shape in ("circle", "annulus", "cylinder"):
+            if not pair(z.get("center")):
+                out.append(f"{at} states no center [x, y]")
+            if not (num(z.get("r")) and z["r"] > 0):
+                out.append(f"{at} states no radius r > 0")
+        if shape == "annulus":
+            if not (num(z.get("r2")) and z["r2"] > 0):
+                out.append(f"{at} states no second radius r2 > 0")
+            elif num(z.get("r")) and abs(z["r2"] - z["r"]) < 1e-9:
+                out.append(f"{at} has r2 == r: an annulus of no width is "
+                           "one circle, which is the `circle` shape")
+        if shape == "rect":
+            if not (pair(z.get("a")) and pair(z.get("b"))):
+                out.append(f"{at} states no a and b corners [x, y]")
+            elif abs(z["a"][0] - z["b"][0]) < 1e-9 \
+                    or abs(z["a"][1] - z["b"][1]) < 1e-9:
+                out.append(f"{at} has no area: a and b share an edge")
+        if shape == "cylinder":
+            axis = z.get("axis", "sight")
+            if axis not in draw.ZONE_AXES:
+                out.append(f"{at} has axis {axis!r} (want one of "
+                           f"{', '.join(draw.ZONE_AXES)}: the sight, or "
+                           "the direction it lies in the view)")
+            elif axis != "sight":
+                if not (num(z.get("from")) and num(z.get("to"))):
+                    out.append(f"{at} states no from/to along its axis")
+                elif abs(z["from"] - z["to"]) < 1e-9:
+                    out.append(f"{at} is of no length: from == to")
+    return out
+
+
 def half_problems(sec: dict, who: str) -> list:
     """A HALF SECTION states which half of the section view is cut
     (issue #65): one of left/right/top/bottom, and only where there is a
@@ -849,6 +917,7 @@ def assembly_sheet_problems(m: dict, asm=None, who=None) -> list[str]:
                        "own coordinates: a callout's arrow means the spot "
                        "it was put on)")
     out += location_dim_problems(asm, who, views=sheet_views)
+    out += zone_problems(asm, who, views=sheet_views)
     out += reference_problems(asm, who)
     listed = [str(pid) for pid in (asm.get("not_shown") or [])]
     if listed:
@@ -1252,6 +1321,7 @@ def lock(draft_path: Path) -> None:
         problems += detail_problems(part)
         problems += suppress_problems(part, str(part.get("file")))
         problems += location_dim_problems(part, str(part.get("file")))
+        problems += zone_problems(part, str(part.get("file")))
         problems += reference_problems(part, str(part.get("file")))
         problems += cell_problems(part, str(part.get("file")))
         problems += gdt_problems(part, str(part.get("file")))
