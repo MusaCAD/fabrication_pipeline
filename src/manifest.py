@@ -502,6 +502,55 @@ def _extent_tol_problems(src: dict, who: str) -> list[str]:
     return out
 
 
+LOCDIM_SIDES = {"v": ("left", "right"), "h": ("top", "bottom")}
+
+
+def location_dim_problems(part: dict, who: str) -> list[str]:
+    """What a location dim must STATE for the sheet to draw it (issue #58).
+
+    `side` says which edge of the view the dimension stands against, and
+    the engine reads it outright (draw.order_location_dims groups the
+    dims by (view, side) and place_location_dims measures from that
+    edge). A dim without it locked happily and then killed /draw with
+    `KeyError: 'side'` — a traceback, after the FreeCAD projections, for
+    a manifest the lock had passed. There is no safe default to invent
+    here: which side a dimension goes is a drawing decision, and the two
+    sides of a view are read by the vendor as two different statements
+    about where the feature is measured from. So the lock asks for it,
+    and names the values it takes."""
+    out = []
+    for i, sp in enumerate(part.get("location_dims") or []):
+        at = f"{who}: location dim {i + 1}"
+        if not isinstance(sp, dict):
+            out.append(f"{at} must be an object")
+            continue
+        view = sp.get("view", "front")
+        if view not in VIEW_NAMES:
+            out.append(f"{at} names view {view!r} (want one of "
+                       f"{', '.join(sorted(VIEW_NAMES))})")
+        orient = sp.get("orient")
+        if orient not in LOCDIM_SIDES:
+            out.append(f"{at} has orient {orient!r} (want \"h\" or \"v\")")
+        for key in ("a", "b"):
+            pt = sp.get(key)
+            if (not isinstance(pt, (list, tuple)) or len(pt) != 2
+                    or not all(isinstance(v, (int, float)) for v in pt)):
+                out.append(f"{at} has {key} = {pt!r} (want [x, y] in the "
+                           "view's own coordinates)")
+        want = LOCDIM_SIDES.get(orient)
+        if want is None:
+            continue
+        art = "an" if orient == "h" else "a"      # aitch, vee
+        if "side" not in sp:
+            out.append(f"{at} states no side — {art} {orient!r} dim stands "
+                       f"against the view's {want[0]} or {want[1]} edge, "
+                       f"so say which: \"side\": \"{want[1]}\"")
+        elif sp["side"] not in want:
+            out.append(f"{at} has side {sp['side']!r} ({art} {orient!r} dim "
+                       f"takes {want[0]!r} or {want[1]!r})")
+    return out
+
+
 def reference_problems(part: dict, who: str) -> list[str]:
     """Reference (auxiliary) dimensions (issue #37): `"ref": true` on a
     location dim, and `extents_ref` naming which overall dimensions of a
@@ -1135,6 +1184,7 @@ def lock(draft_path: Path) -> None:
                             f"{part.get('scale')!r} (want N:D)")
         problems += detail_problems(part)
         problems += suppress_problems(part, str(part.get("file")))
+        problems += location_dim_problems(part, str(part.get("file")))
         problems += reference_problems(part, str(part.get("file")))
         problems += cell_problems(part, str(part.get("file")))
         problems += gdt_problems(part, str(part.get("file")))

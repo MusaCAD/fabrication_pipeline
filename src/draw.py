@@ -9001,6 +9001,18 @@ def main() -> None:
     m["_analysis_path"] = str(analysis_path)
     analysis = read_json(analysis_path)
 
+    # WHAT A LOCATION DIM MUST STATE (issue #58): the lock asks for it, but
+    # /draw may be pointed at any manifest file, and a dim without a `side`
+    # used to reach order_location_dims and die there with KeyError after
+    # every projection had been computed. Refuse before any work is done,
+    # with the words the lock would have used.
+    import manifest as _manifest
+    bad = [pr for part in m["parts"]
+           for pr in _manifest.location_dim_problems(
+               part, str(part.get("file")))]
+    if bad:
+        die("cannot draw:\n  - " + "\n  - ".join(bad))
+
     proj = run_projections(m, analysis)
     OUTPUT_MUSA_DIR.mkdir(parents=True, exist_ok=True)
 
