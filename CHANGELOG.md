@@ -5,6 +5,46 @@ All notable changes to this project. Versions follow
 when the drawing output or the manifest format gains something, the patch
 number for fixes.
 
+## v0.27.0 — 2026-12-16
+
+A diagram's boxes keep off the sheet's own border.
+
+### Fixed
+
+- **A group frame round an edge block reaches off the drawing area**
+  ([#68](https://github.com/MusaCAD/fabrication_pipeline/issues/68)).
+  `diagram.lay_grid` spread the boxes over the whole area, so whenever
+  the computed gap came out under `MAX_GAP_MM` the grid filled it
+  exactly and the outermost boxes sat ON the area's edge — which is the
+  sheet's own border line, so the box merged with the frame and lost the
+  side it is drawn with, and a group framing a block in the first or
+  last column (or the top or bottom row) could not be placed at all:
+  a diagram with plenty of room died with "the group frame round A, B
+  reaches off the drawing area". The room needed outside the outermost
+  boxes now comes off the area BEFORE the grid is laid out, and the gaps
+  pay for it: `BOX_MARGIN_MM` on every edge, plus `group_reserve` — the
+  group pad where a group frames an edge block, and the caption band on
+  top of it where that group is captioned and sits in the top or bottom
+  row. A diagram that genuinely does not fit says so, naming the margin
+  and the frames it kept room for.
+
+### Added
+
+- `ink-on-border`: the layout check reads the finished sheet for the
+  drawing's own ink standing within `BORDER_CLEAR_MM` of the edge of the
+  room it was given, or past it — the other half of the same fault,
+  which no check reported. It is asked only of a sheet that states that
+  area (`ctx._ink_area`, which a diagram sheet sets): a part sheet's ink
+  is placed view by view, not laid out to an area.
+
+### Changed
+
+- `samples/sample_diagram.py` now carries equipment tags on its blocks
+  (so the row of four really does fill its area, as the reported sheet
+  did) and frames the first two blocks of that row — the case that used
+  to die. Its `.musa` and PDF change accordingly; `sample_sheet`,
+  `sample_assembly` and `sample_zones` render byte for byte as before.
+
 ## v0.26.0 — 2026-12-16
 
 Regions that are not parts: a phantom outline, a label, and nothing else.
