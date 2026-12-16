@@ -5,9 +5,44 @@ All notable changes to this project. Versions follow
 when the drawing output or the manifest format gains something, the patch
 number for fixes.
 
-## Unreleased
+## v0.24.0 — 2026-12-16
+
+Two from the project set: a sheet with no model behind it, and the
+callouts and feature dimensions an assembly sheet could not carry.
 
 ### Added
+
+- **A diagram sheet: boxes, arrows and words with no model behind them**
+  ([#63](https://github.com/MusaCAD/fabrication_pipeline/issues/63)). A
+  drawing set sometimes has to explain a SYSTEM rather than a part — a
+  block diagram for review, a flow overview at the front of a set, a
+  wiring scheme. Every sheet this pipeline drew was built from an
+  analysed FreeCAD model, so such a sheet could not be made through it at
+  all, and one drawn elsewhere lost the project's title block, the paper
+  handling and both checks with it. A manifest now states
+  `diagram_sheets`: labelled **blocks** on a simple grid (`at`) or a
+  left-to-right **flow**, every box one size; **connectors** with a
+  one-way, two-way or plain arrow, joined straight within a row or a
+  column and by ONE elbow otherwise, so every leg is horizontal or
+  vertical and two arrows crossing is visible as a crossing, with a short
+  label beside the longest leg; **text panels**, numbered or bulleted, in
+  a named region (right/left/top/bottom), wrapping to their band and
+  stepping down in size but never below the legibility floor; and an
+  optional **group frame** with a caption. The sheet takes the paper it
+  asks for on that paper's own title block, goes through the same Layout
+  engine and the same zero-overlap rule, and is read by the value check
+  (every stated label, caption, item and note — the manifest IS the
+  drawing, so a dropped label could be found nowhere else) and the layout
+  check. It has no scale, so it is plotted 1:1 and SCALE reads **NTS**.
+  A diagram that does not fit DIES naming what did not fit, in
+  millimetres, rather than drawing over the title block. `/draw` asks for
+  no analysis and runs no projection when the manifest states nothing but
+  diagrams, and says so when a manifest draws nothing at all. New module
+  `src/diagram.py` (the geometry, testable without a sheet),
+  `draw.build_diagram_sheet` (the ink and the collision ladder),
+  `diagram.problems` at the lock, `verify.check_diagram`, and
+  `samples/sample_diagram.py`, which draws and plots a complete one.
+
 
 - **Text callouts and feature dimensions on an assembly sheet**
   ([#64](https://github.com/MusaCAD/fabrication_pipeline/issues/64)). A
@@ -54,37 +89,6 @@ number for fixes.
   read apart". What the message says is now what is measured. The five
   real cases issue #61 was found on are all well inside it and still
   report.
-
-- **A diagram sheet: boxes, arrows and words with no model behind them**
-  ([#63](https://github.com/MusaCAD/fabrication_pipeline/issues/63)). A
-  drawing set sometimes has to explain a SYSTEM rather than a part — a
-  block diagram for review, a flow overview at the front of a set, a
-  wiring scheme. Every sheet this pipeline drew was built from an
-  analysed FreeCAD model, so such a sheet could not be made through it at
-  all, and one drawn elsewhere lost the project's title block, the paper
-  handling and both checks with it. A manifest now states
-  `diagram_sheets`: labelled **blocks** on a simple grid (`at`) or a
-  left-to-right **flow**, every box one size; **connectors** with a
-  one-way, two-way or plain arrow, joined straight within a row or a
-  column and by ONE elbow otherwise, so every leg is horizontal or
-  vertical and two arrows crossing is visible as a crossing, with a short
-  label beside the longest leg; **text panels**, numbered or bulleted, in
-  a named region (right/left/top/bottom), wrapping to their band and
-  stepping down in size but never below the legibility floor; and an
-  optional **group frame** with a caption. The sheet takes the paper it
-  asks for on that paper's own title block, goes through the same Layout
-  engine and the same zero-overlap rule, and is read by the value check
-  (every stated label, caption, item and note — the manifest IS the
-  drawing, so a dropped label could be found nowhere else) and the layout
-  check. It has no scale, so it is plotted 1:1 and SCALE reads **NTS**.
-  A diagram that does not fit DIES naming what did not fit, in
-  millimetres, rather than drawing over the title block. `/draw` asks for
-  no analysis and runs no projection when the manifest states nothing but
-  diagrams, and says so when a manifest draws nothing at all. New module
-  `src/diagram.py` (the geometry, testable without a sheet),
-  `draw.build_diagram_sheet` (the ink and the collision ladder),
-  `diagram.problems` at the lock, `verify.check_diagram`, and
-  `samples/sample_diagram.py`, which draws and plots a complete one.
 
 ## v0.23.0 — 2026-12-16
 
