@@ -136,11 +136,11 @@ class TheEngineKeepsTheClearance(unittest.TestCase):
                                            (190.0, 180.0), labels=[label]))
 
     def test_a_balloon_row_the_fan_cannot_clear_is_REPORTED(self):
-        # the fan's own rows are not stepped round for this: the arrows
-        # and the pictorial already decide them for the whole column at
-        # once, and a balloon the drawing does not carry is worse than
-        # one that is hard to read (issue #30). Where no row is clear
-        # the sheet says so — which is what the check is for.
+        # the fan passes such a row over (issue #76), and where the
+        # column is not long enough for the skipping it takes, the row
+        # is kept and the sheet names the balloon — a balloon the
+        # drawing does not carry is worse than one that is hard to read
+        # (issue #30). Either way it is said out loud.
         src = (ROOT / "src" / "layout_check.py").read_text()
         self.assertIn("leader-near-text", src)
 
@@ -168,6 +168,203 @@ class TheEngineKeepsTheClearance(unittest.TestCase):
         self.assertEqual(
             layout.near_label((190.0, 150.0), (201.0, 150.5), ctx.mm(1.0)),
             [])
+
+
+class TheFanReadsALabelAsTheCheckDoes(unittest.TestCase):
+    """Issue #76. The fan passed a row over only when the leader ran
+    more than LABEL_RUN_MM INSIDE a label's ink, and asked nothing about
+    clearance — while the check reports any contact at all, and anything
+    within a millimetre of the letter and its own sight arrow together.
+
+    So a leader clipping the corner of a cutting plane's "A", or
+    threading the gap between that letter and its arrow, was clean to
+    the fan and a fault to the check: /export refused the sheet and
+    nothing appeared under `placement:` for anyone to act on. These are
+    the real numbers off the sslxbt general arrangement — 0.94 mm and
+    0.77 mm."""
+
+    LETTER = (200.0, 148.0, 203.0, 153.0)
+
+    def ctx(self):
+        return mw.SheetContext(1, 1)
+
+    def spoilt(self, tip, knee, marks=()):
+        return draw.knee_spoilt(self.ctx(), tip, knee,
+                                labels=[(self.LETTER, "A")], marks=marks)
+
+    # ---- any contact at all
+
+    def corner_clip(self, rect=None):
+        """A leader that catches the lower-right corner of the letter and
+        leaves again: 0.14 mm of ink, under the LABEL_RUN_MM the fan used
+        to allow."""
+        r = rect or self.LETTER
+        c = 0.05
+        tip = (r[0] - 10.0, r[1] + c - (r[2] - c - (r[0] - 10.0)))
+        return tip, (r[2] + 12.0, tip[1] + 25.0)
+
+    def test_a_leader_that_only_clips_a_corner_is_spoilt(self):
+        tip, knee = self.corner_clip()
+        run = draw.inside_run(tip, knee, self.LETTER)
+        self.assertLess(run, self.ctx().mm(draw.LABEL_RUN_MM))  # the old rule
+        self.assertGreater(run, 0.0)                            # but it IS in
+        self.assertIsNotNone(self.spoilt(tip, knee))
+
+    def test_and_the_check_agrees_about_that_leader(self):
+        letter = mw.mtext((200.0, 153.0), "A", 5.0, props=A)
+        ink = lc.text_ink(lc.parse(sheet(letter))[0])
+        tip, knee = self.corner_clip(ink)
+        found = kinds(lc.check_sheet(
+            sheet(letter, mw.leader(tip, knee, "", 2.5, props=A)),
+            AREA, 1.0))
+        self.assertTrue(any(k in found for k in ("leader-across-text",
+                                                 "leader-near-text")), found)
+        self.assertIsNotNone(
+            draw.knee_spoilt(self.ctx(), tip, knee, labels=[(ink, "A")]))
+
+    # ---- the reading gap
+
+    def test_a_leader_within_a_millimetre_is_spoilt(self):
+        said = self.spoilt((199.1, 100.0), (199.1, 200.0))
+        self.assertIn("of the label", said or "")
+
+    def test_and_one_that_stands_clear_is_not(self):
+        """1.65 mm — the nearest legitimate pair on the same set."""
+        self.assertIsNone(self.spoilt((198.35 - 0.1, 100.0),
+                                      (198.35 - 0.1, 200.0)))
+
+    def test_the_fan_and_the_check_use_one_number(self):
+        ctx = self.ctx()
+        for gap in (0.2, 0.5, 0.94, 0.99):
+            self.assertIsNotNone(
+                self.spoilt((self.LETTER[0] - gap, 100.0),
+                            (self.LETTER[0] - gap, 200.0)), gap)
+        self.assertIsNone(self.spoilt((self.LETTER[0] - 1.6, 100.0),
+                                      (self.LETTER[0] - 1.6, 200.0)))
+
+    # ---- the letter and its arrow are one mark
+
+    def test_a_leader_threading_the_gap_to_the_sight_arrow_is_spoilt(self):
+        """The eye reads the letter as labelling whatever passes between
+        it and its own arrow, so the two are measured together."""
+        arrow = (196.0, 150.0)
+        tip, knee = (197.6, 100.0), (197.6, 200.0)
+        self.assertIsNone(self.spoilt(tip, knee))
+        self.assertIsNotNone(self.spoilt(tip, knee,
+                                         marks=[(arrow, arrow)]))
+
+    def test_the_arrow_is_taken_in_at_the_letter_s_OWN_height(self):
+        """A 5 mm letter holds an arrow 4 mm away into one mark; a 2 mm
+        ring would have left it standing on its own."""
+        arrow = (207.0, 150.0)
+        tip, knee = (208.0, 100.0), (208.0, 200.0)
+        self.assertIsNone(self.spoilt(tip, knee))
+        self.assertIsNotNone(self.spoilt(tip, knee, marks=[(arrow, arrow)]))
+
+    def test_the_words_standing_at_its_own_knee_are_not_asked(self):
+        """A balloon's own number sits at its knee, and the check makes
+        the same exception (_rect_near): asked, a balloon whose circle
+        stands beside the letter would turn down its own row. A leader
+        that runs THROUGH the words is still refused on the old rule —
+        the clearance is an addition to it, not a replacement."""
+        self.assertIsNone(self.spoilt((300.0, 150.0), (204.0, 150.0)))
+        self.assertIsNotNone(self.spoilt((100.0, 150.0), (201.0, 150.0)))
+
+    def test_the_arrows_own_points_are_what_is_handed_over(self):
+        ctx = self.ctx()
+        layout = draw.Layout(ctx)
+        layout.keep_off.append(((10.0, 20.0), (13.0, 20.0),
+                                "cut-arrow-A"))
+        layout.keep_off.append(((99.0, 99.0), (120.0, 99.0), "pictorial"))
+        got = draw.arrow_marks(layout)
+        self.assertEqual(sorted(p for p, _q in got),
+                         [(10.0, 20.0), (13.0, 20.0)])
+
+    # ---- what the fan then does with the row
+
+    def rows(self, floor=None):
+        ctx = self.ctx()
+        tips = [(100.0, 150.0), (100.0, 150.0)]
+        return draw.fan_rows(ctx, 199.1, 160.0, 8.0, tips,
+                             labels=[(self.LETTER, "A")], floor=floor)
+
+    def test_the_row_is_passed_over(self):
+        """The knee column runs right past the letter; the rows that
+        would pass within a millimetre of it are skipped."""
+        rows = self.rows()
+        ctx = self.ctx()
+        for y in rows:
+            self.assertIsNone(
+                draw.knee_spoilt(ctx, (100.0, 150.0), (199.1, y),
+                                 labels=[(self.LETTER, "A")]), y)
+
+    def test_the_arrows_reach_the_rows_the_fan_picks(self):
+        """`marks` is handed down to fan_rows, or the letter and its
+        arrow are one mark to knee_spoilt and two to the fan."""
+        ctx = self.ctx()
+        tips = [(100.0, 150.0), (100.0, 150.0)]
+        arrow = ((196.0, 150.0), (196.0, 150.0))
+        plain = draw.fan_rows(ctx, 195.5, 160.0, 8.0, tips,
+                              labels=[(self.LETTER, "A")])
+        with_arrow = draw.fan_rows(ctx, 195.5, 160.0, 8.0, tips,
+                                   labels=[(self.LETTER, "A")],
+                                   marks=[arrow])
+        self.assertEqual(plain, [160.0, 152.0])
+        self.assertEqual(with_arrow, [160.0, 144.0])
+
+    def test_both_row_lists_are_offered_to_the_fan(self):
+        """The ring asks for lower rows than the ink does, and a balloon
+        stepped off one of them can cross a letter the looser rows
+        cleared — so both are drawn and the better one kept."""
+        ctx = self.ctx()
+        tips = [(100.0, 150.0), (100.0, 150.0)]
+        arrow = ((196.0, 150.0), (196.0, 150.0))
+        sets = draw.fan_row_sets(ctx, 195.5, 160.0, 8.0, tips,
+                                 labels=[(self.LETTER, "A")],
+                                 marks=[arrow])
+        self.assertEqual(sets, [[160.0, 144.0],      # clear of the ring
+                                [160.0, 152.0]])     # clear of the ink
+        self.assertEqual(draw.fan_rows(ctx, 195.5, 160.0, 8.0, tips,
+                                       labels=[(self.LETTER, "A")],
+                                       marks=[arrow]), sets[0])
+
+    def test_one_list_when_the_ring_costs_nothing(self):
+        """A column nothing comes near offers the rows it always did."""
+        ctx = self.ctx()
+        tips = [(100.0, 150.0), (100.0, 150.0)]
+        self.assertEqual(
+            draw.fan_row_sets(ctx, 150.0, 160.0, 8.0, tips,
+                              labels=[(self.LETTER, "A")]),
+            [[160.0, 152.0]])
+
+    def test_a_near_miss_is_counted_apart_from_the_ink(self):
+        """Counted as one thing, the fan preferred a single leader
+        THROUGH a letter to two that merely passed close."""
+        self.assertTrue(draw.knee_near_miss(
+            "within 1.0 mm of the label 'A'"))
+        self.assertFalse(draw.knee_near_miss("through the label 'A'"))
+        self.assertFalse(draw.knee_near_miss(
+            "across the cutting plane's sight arrow"))
+        self.assertFalse(draw.knee_near_miss(None))
+
+    def test_the_mark_ranks_the_ink_above_the_near_miss(self):
+        ctx = self.ctx()
+        lay = draw.Layout(ctx)
+        lay.leaders.append(((10.0, 10.0), (100.0, 20.0), "balloon-01-0"))
+        base = (0, 0, 0)
+        ink = draw.fan_mark(lay, base,
+                            lambda _t, _k: "through the label 'A'")
+        near = draw.fan_mark(lay, base,
+                             lambda _t, _k: "within 1.0 mm of the "
+                                            "label 'A'")
+        self.assertLess(near, ink)
+        self.assertEqual(ink[3:5], (1, 0))
+        self.assertEqual(near[3:5], (0, 1))
+
+    def test_and_a_column_too_short_to_skip_keeps_the_plain_rows(self):
+        """A balloon the drawing does not carry is worse than one that
+        is hard to read (issue #30) — and the sheet says what it cost."""
+        self.assertEqual(self.rows(floor=150.0), [160.0, 152.0])
 
 
 class TwoLabelsThatReadAsOne(unittest.TestCase):

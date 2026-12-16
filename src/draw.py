@@ -6648,6 +6648,18 @@ def fan_side_moves(plan, sides, pinned, trouble, shown_of):
     return out
 
 
+def knee_near_miss(why) -> bool:
+    """Is this knee_spoilt reason a near MISS rather than ink on ink?
+
+    A leader within LEADER_TEXT_CLEAR_MM of somebody else's label reads
+    as touching it (issue #61); one that really touches it is worse. The
+    fan must not trade the second for the first, so the two are counted
+    apart (issue #76) — a fan with one leader THROUGH a cutting plane's
+    letter is not an improvement on one with two leaders a millimetre
+    from a caption."""
+    return bool(why) and why.startswith("within ")
+
+
 def fan_mark(layout, base, spoilt=None):
     """fan_quality with the leaders that read BADLY counted between the
     crossings and the length (issue #51).
@@ -6661,12 +6673,22 @@ def fan_mark(layout, base, spoilt=None):
     ABOVE the fan's total length, which is what separates two fans the
     engine is otherwise equally happy with. Counted the same way for
     every arrangement, whatever that arrangement was asked to keep
-    off."""
+    off.
+
+    A NEAR MISS IS ITS OWN COUNT (issue #76), ranking below the ink and
+    above the length: knee_spoilt now turns down a row that comes within
+    a millimetre of a label as well as one that enters it, and counted
+    as one thing the fan preferred a single leader through a letter to
+    two that merely passed close."""
     q = fan_quality(layout, base)
-    bad = sum(1 for t, k, _lab in layout.leaders[base[0]:]
-              if (spoilt(t, k) if spoilt else None)
-              or layout.crossing_ink(t, k))
-    return q[:3] + (bad,) + q[3:]
+    hard = near = 0
+    for t, k, _lab in layout.leaders[base[0]:]:
+        why = spoilt(t, k) if spoilt else None
+        if knee_near_miss(why) and not layout.crossing_ink(t, k):
+            near += 1
+        elif why or layout.crossing_ink(t, k):
+            hard += 1
+    return q[:3] + (hard, near) + q[3:]
 
 
 def _uncross(order, tip_of, kx, rows, rounds=8):
@@ -6810,7 +6832,20 @@ LABEL_RUN_MM = 0.2              # printed: how far into a label's own ink a
                                 # through it rather than grazing a corner
 
 
-def knee_spoilt(ctx, tip, knee, step_off=(), hide=(), labels=()):
+def arrow_marks(layout) -> list:
+    """The points a cutting plane's sight arrows stand at (issue #76).
+
+    A letter and its own sight arrow read as ONE mark — a leader
+    threading the gap between them reads as labelled by the letter —
+    and layout_check measures the clearance to the two together. The
+    engine's own answer has to be measured the same way or the fan
+    takes a row the check then refuses."""
+    return [(pt, pt) for a, b, w in getattr(layout, "keep_off", ())
+            if "arrow" in w for pt in (a, b)]
+
+
+def knee_spoilt(ctx, tip, knee, step_off=(), hide=(), labels=(), marks=(),
+                clear=True):
     """Why this knee row is no good for a balloon, or None (issue #30).
 
     A leader that runs UNDER the pictorial is not printed there at all —
@@ -6830,24 +6865,61 @@ def knee_spoilt(ctx, tip, knee, step_off=(), hide=(), labels=()):
     the layout check reports it as `leader-across-text`; the fan never
     asked about it, so a detail at the left of the sheet with its
     balloons in the left column below it ran EVERY leader up through
-    "DETAIL B (5:1)"."""
+    "DETAIL B (5:1)".
+
+    A LABEL IS READ THE WAY THE CHECK READS IT (issue #76). The fan
+    passed a row over only when the leader ran more than LABEL_RUN_MM
+    INSIDE a label's ink, and asked nothing about CLEARANCE — while
+    layout_check has reported anything within LEADER_TEXT_CLEAR_MM of a
+    label, measured to the letter and its own sight arrow TOGETHER, since
+    issue #61: entering the ink is already too late, because at print
+    resolution the eye reads the two as one mark. So a leader clipping
+    the corner of a cutting plane's "A", or threading the gap between
+    that letter and its arrow, was clean to the fan and a fault to the
+    check, /export refused the sheet, and NO arrangement the manifest
+    could state got out of it — nothing even appeared under
+    `placement:`. The two ask the same question now: the row is passed
+    over as it is for a sight arrow, and when the column is not long
+    enough for that skipping the balloon is named with its levers, which
+    is what issue #30's rule promises.
+
+    The clearance test is an ADDITION to the old one, not a replacement:
+    the old rule has no exception for the words at the leader's own knee
+    and the check does, so a caption whose box holds the knee — a
+    balloon circle landing on "DETAIL B (5:1)" — is still refused on the
+    run alone (issue #51). `clear` turns the addition off, which is how
+    fan_rows relaxes the rows a step at a time rather than losing the
+    labels altogether.
+
+    `marks` is arrow_marks(layout) — the sight arrows' own points, which
+    a letter beside one is measured together with."""
     for r in hide:
         if inside_run(tip, knee, r) > ctx.mm(0.5):
             return "hidden under the pictorial"
     for a, b in step_off:
         if _segs_cross(tip, knee, a, b, 0.0):
             return "across the cutting plane's sight arrow"
+    near = ctx.mm(layout_check.LEADER_TEXT_CLEAR_MM)
     for r, name in labels:
         if inside_run(tip, knee, r) > ctx.mm(LABEL_RUN_MM):
             return f"through the label {name!r}"
+        if not clear:
+            continue              # the rows relaxed a step (fan_rows)
+        if layout_check._rect_near(r, knee, ctx.mm(1.0)):
+            continue              # the words standing at its own knee
+        mark = layout_check._with_arrow(r, marks,
+                                        max(ctx.mm(2.0), r[3] - r[1]))
+        if layout_check._seg_rect_gap(tip, knee, mark) <= near:
+            return (f"within {layout_check.LEADER_TEXT_CLEAR_MM:.1f} mm "
+                    f"of the label {name!r}")
     return None
 
 
-def fan_rows(ctx, kx, start, pitch, tips, step_off=(), hide=(),
-             floor=None, labels=()):
-    """The knee heights a fan will use: the pitch, with any row passed
-    over whose leader would be hidden under the pictorial or cross a
-    sight arrow (issue #30).
+def fan_row_sets(ctx, kx, start, pitch, tips, step_off=(), hide=(),
+                 floor=None, labels=(), marks=()) -> list:
+    """The knee-height lists a fan may use, best first: the pitch, with
+    any row passed over whose leader would be hidden under the pictorial
+    or cross a sight arrow (issue #30).
 
     The rows are settled BEFORE the order is, because the order is
     settled against them: a fan ordered for one set of rows and placed on
@@ -6865,30 +6937,55 @@ def fan_rows(ctx, kx, start, pitch, tips, step_off=(), hide=(),
     n = len(tips)
     plain = [start - i * pitch for i in range(n)]
     if not n or not (step_off or hide or labels):
-        return plain
+        return [plain]
     floor = ctx.draw_area[1] if floor is None else floor
 
-    def skipping(labs):
+    def skipping(labs, clear=True):
         rows, y = [], start
         while len(rows) < n and y >= floor:
-            if not any(knee_spoilt(ctx, tp, (kx, y), step_off, hide, labs)
+            if not any(knee_spoilt(ctx, tp, (kx, y), step_off, hide, labs,
+                                   marks, clear)
                        for tp in tips):
                 rows.append(y)
             y -= pitch
         return rows if len(rows) == n else None
 
-    # the whole keep-off list first, then the arrows and the pictorial
-    # alone: asking for one row more than the column has gives PLAIN
-    # rows, which skip nothing at all, so a fan that could have kept off
-    # the sight arrows lost them to a caption it could not (issue #51)
-    return (skipping(labels) if labels else None) \
-        or skipping(()) or plain
+    # KEEPING A MILLIMETRE OFF A LABEL AND KEEPING OUT OF ITS INK ARE
+    # TWO ROW LISTS (issue #76). The ring asks for more rows than the
+    # ink does, so the rows that clear it are LOWER — and a balloon that
+    # steps off one of them (issue #20) can end up crossing a letter the
+    # looser rows cleared, which is worse than the near miss the ring was
+    # added for. Both are offered and balloons_fan keeps whichever
+    # arrangement READS better, as every other choice on the sheet is
+    # made; a tie keeps the one that clears the ring.
+    #
+    # Below them, the old fallback: the arrows and the pictorial alone,
+    # then PLAIN rows, which skip nothing at all — asking for one row
+    # more than the column has used to give those outright, so a fan that
+    # could have kept off the sight arrows lost them to a caption it
+    # could not (issue #51). Those are a LAST RESORT and not
+    # alternatives: a fan that can keep off a label is not asked whether
+    # it would rather cross a sight arrow.
+    out: list = []
+    for got in ((skipping(labels) if labels else None),
+                (skipping(labels, clear=False) if labels else None)):
+        if got and got not in out:
+            out.append(got)
+    return out or [skipping(()) or plain]
+
+
+def fan_rows(ctx, kx, start, pitch, tips, step_off=(), hide=(),
+             floor=None, labels=(), marks=()):
+    """The knee heights a fan will use: fan_row_sets' first and best."""
+    return fan_row_sets(ctx, kx, start, pitch, tips, step_off, hide,
+                        floor, labels, marks)[0]
 
 
 def balloons_fan(ctx, layout, asm_job, off, items, start_y=None,
                  knee_x=None, side="right", dense=False, inks=(),
                  other=(), in_the_way=None, step_off=(), hide=(),
-                 floor=None, settle=None, labels=(), settle_rows=False):
+                 floor=None, settle=None, labels=(), settle_rows=False,
+                 marks=()):
     """P.NO. leader callouts fanned into a band through the collision
     layout. Each arrow lands on an edge that belongs to that instance
     alone (balloon_landing).
@@ -6989,15 +7086,17 @@ def balloons_fan(ctx, layout, asm_job, off, items, start_y=None,
     fixed = {i: balloon_landing(ctx, ents[i][0], ents[i][1], ents[i][2],
                                 probe) for i in ys} if settle else {}
     pitch = balloon_pitch(ctx, dense)
-    rows = fan_rows(ctx, kx, start, pitch,
-                    [fixed.get(i) or balloon_landing(ctx, ents[i][0],
-                                                     ents[i][1], ents[i][2],
-                                                     (kx, start))
-                     for i in range(len(ents))],
-                    step_off, hide, floor, labels)
+    row_sets = fan_row_sets(ctx, kx, start, pitch,
+                            [fixed.get(i)
+                             or balloon_landing(ctx, ents[i][0],
+                                                ents[i][1], ents[i][2],
+                                                (kx, start))
+                             for i in range(len(ents))],
+                            step_off, hide, floor, labels, marks)
+    rows = row_sets[0]
 
     def spoilt(tip, knee):
-        return knee_spoilt(ctx, tip, knee, step_off, hide, labels)
+        return knee_spoilt(ctx, tip, knee, step_off, hide, labels, marks)
 
     def settled(base_order, rws):
         """That order settled against those rows: against itself first
@@ -7013,8 +7112,6 @@ def balloons_fan(ctx, layout, asm_job, off, items, start_y=None,
                                      list(inks) + list(other))
         return out
 
-    if settle:
-        ys = settled(ys, rows)
     base = (len(layout.leaders), len(layout.unresolved),
             len(layout.faults))
     snap = layout.snapshot()
@@ -7059,7 +7156,7 @@ def balloons_fan(ctx, layout, asm_job, off, items, start_y=None,
                 spot, kind = balloons_land(ctx, job, o, k, (kx, ky))
                 tip = fixed.get(i) or spot
                 if strict and knee_spoilt(ctx, tip, (kx, ky),
-                                          step_off, hide, labels):
+                                          step_off, hide, labels, marks):
                     continue
                 across = crosses_other_view(tip, (kx, ky), inks, job) \
                     if inks else None
@@ -7122,7 +7219,7 @@ def balloons_fan(ctx, layout, asm_job, off, items, start_y=None,
                               'balloon ("not_shown") and say in a fab note '
                               "where it goes")
                     why = knee_spoilt(ctx, tip, (kx, ky), step_off,
-                                      hide, labels)
+                                      hide, labels, marks)
                     if why:
                         # fan_rows could not skip this row — the column
                         # is not long enough for the skipping it would
@@ -7160,27 +7257,35 @@ def balloons_fan(ctx, layout, asm_job, off, items, start_y=None,
     # itself on the rows it got.
     best = None
     tried: list = []
-    queue = [(ys, False)]
-    if settle and settle_rows:
-        queue.append((ys, True))
-    while queue and len(tried) < FAN_SETTLE_ROUNDS:
-        cand = queue.pop(0)
-        if cand in tried:
-            continue
-        tried.append(cand)
-        if best is not None:
-            layout.restore(snap)
-        got = run(*cand)
-        mark = (fan_mark(layout, base, spoilt if settle_rows else None),
-                layout.snapshot())
-        if best is None or mark[0] < best[0]:
-            best = (mark[0], got, mark[1])
-        if not (settle and settle_rows):
-            break
-        rws = [got[2].get(r, rows[r] if r < len(rows) else rows[-1])
-               for r in range(len(ents))]
-        if rws != list(rows[:len(ents)]):
-            queue.append((settled(ys, rws), True))
+    # ...on each of the row lists the column can offer (issue #76), since
+    # the rows and the order are settled against one another: a fan
+    # ordered for the rows that clear every label by a millimetre is not
+    # the fan the looser rows would have given, and which of the two
+    # reads better is a question about the finished arrangement.
+    for ri, rset in enumerate(row_sets):
+        rows = rset
+        first = settled(ys, rows) if settle else ys
+        queue = [(first, False)]
+        if settle and settle_rows:
+            queue.append((first, True))
+        while queue and len(tried) < FAN_SETTLE_ROUNDS:
+            cand = queue.pop(0)
+            if (ri, cand) in tried:
+                continue
+            tried.append((ri, cand))
+            if best is not None:
+                layout.restore(snap)
+            got = run(*cand)
+            mark = (fan_mark(layout, base, spoilt if settle_rows else None),
+                    layout.snapshot())
+            if best is None or mark[0] < best[0]:
+                best = (mark[0], got, mark[1])
+            if not (settle and settle_rows):
+                break
+            rws = [got[2].get(r, rows[r] if r < len(rows) else rows[-1])
+                   for r in range(len(ents))]
+            if rws != list(rows[:len(ents)]):
+                queue.append((settled(ys, rws), True))
     layout.restore(best[2])
     recs, next_y = best[1][0], best[1][1]
     in_the_way.update(best[1][3])
@@ -8965,6 +9070,7 @@ def continuation_sheet(m, asm, rows, analysis, sheet_of, details=(),
                                step_off=[(a, b) for a, b, w
                                          in layout.keep_off
                                          if "arrow" in w],
+                               marks=arrow_marks(layout),
                                hide=[cbox] if cbox else [])
         ctx.entities += recs
     if rows:
@@ -9405,6 +9511,12 @@ def build_assembly_sheet(m, proj, asm=None, tag="assembly"):
         stamped = [box] if box else []
         sight_arrows = [(a, b) for a, b, w in layout.keep_off
                         if "arrow" in w]
+        # the arrows' own POINTS, kept apart from the list above: a
+        # letter and the sight arrow beside it read as one mark
+        # (issue #76), and the list above grows to take in the sheet's
+        # other leaders, which are not marks and whose far end is a
+        # whole column away
+        marks = arrow_marks(layout)
         # AND OFF THE SHEET'S OTHER LEADERS (issue #64): a callout names
         # a FEATURE, and its leader stands between the view and the
         # balloon column at a height of its own — exactly as a sight
@@ -9430,7 +9542,7 @@ def build_assembly_sheet(m, proj, asm=None, tag="assembly"):
             """Is this leader on a row it should not be on? (issue #51)
             The measure every arrangement of the fan is judged by."""
             return knee_spoilt(ctx, tip, knee, sight_arrows, stamped,
-                               labels)
+                               labels, marks)
 
         side_mode, pinned_sides = balloon_side_mode(asm)
 
@@ -9501,7 +9613,7 @@ def build_assembly_sheet(m, proj, asm=None, tag="assembly"):
                     inks=inks, other=other, in_the_way=blocked,
                     step_off=sight_arrows, hide=stamped, floor=floor,
                     settle=bool(sides) or settle, labels=labels,
-                    settle_rows=rows)
+                    settle_rows=rows, marks=marks)
                 recs += got
             return recs, blocked, sides, full
 

@@ -576,6 +576,29 @@ co-author line to git commits.
     with a dozen free rows kept the one with the cutting plane's "A" on
     it. The letter's own mtext_ink is recorded now, so what the fan
     keeps off is where the letter is.
+    AND A MILLIMETRE IS ALREADY TOO CLOSE (issue #76): the fan passed a
+    row over only when its leader ran more than LABEL_RUN_MM INSIDE a
+    label's ink, while the layout check has reported anything within
+    LEADER_TEXT_CLEAR_MM of a label — measured to the letter and ITS OWN
+    SIGHT ARROW together — since issue #61. So two leaders came within
+    0.94 mm and 0.77 mm of a detail's letter and the cutting plane's
+    "A", /export refused the sheet, and NOTHING appeared under
+    `placement:` for anyone to act on. draw.knee_spoilt asks the check's
+    own question now (draw.arrow_marks mirroring
+    layout_check._with_arrow, with the same exception for the words
+    standing at the leader's own knee), and where the column cannot pass
+    that row over the balloon is drawn and NAMED with its levers, which
+    is what issue #30's rule promises. Keeping a millimetre off every
+    label asks for MORE rows than keeping out of their ink and the rows
+    that do it are LOWER, so a balloon stepped off one of them
+    (issue #20) could cross a letter the looser rows cleared: the two
+    row lists are ALTERNATIVES and not a fallback (draw.fan_row_sets),
+    both drawn and the arrangement that READS better kept, with a tie
+    keeping the rows that clear the ring. draw.fan_mark counts a near
+    miss APART from ink on ink, below the ink and above the length —
+    counted as one thing, the fan preferred one leader through a letter
+    to two that passed close. A fan with no label near it is the fan it
+    always was, byte for byte.
     AND A COLUMN ITS LEADERS CAN REACH (issue #67): a fan is ordered
     within its OWN column, so when its leaders still cross after
     `_uncross` and `_order_against_ink` have run, the rows that column

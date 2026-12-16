@@ -5,6 +5,51 @@ All notable changes to this project. Versions follow
 when the drawing output or the manifest format gains something, the patch
 number for fixes.
 
+## v0.36.0 — 2026-12-16
+
+A balloon's leader keeps off the sheet's own letters, and does not only
+report that it did not.
+
+### Fixed
+
+- **A balloon leader a millimetre from a detail's letter**
+  ([#76](https://github.com/MusaCAD/fabrication_pipeline/issues/76)).
+  The layout check has reported a leader that passes within
+  `LEADER_TEXT_CLEAR_MM` (1.0 printed mm) of a label naming something
+  else since #61 — entering the ink is already too late, because at
+  print resolution the eye reads the two as one mark. The FAN never
+  asked that question: `draw.knee_spoilt` passed a row over only when
+  the leader ran more than `LABEL_RUN_MM` (0.2 mm) INSIDE a label's
+  ink. So on the general arrangement two balloon leaders came within
+  0.94 mm and 0.77 mm of a detail's letter and the cutting plane's own
+  "A", /export refused the sheet, and nothing appeared under
+  `placement:` — no arrangement the manifest could state got out of it.
+  The two ask the same question now: `knee_spoilt` turns down a row
+  whose leader comes within that millimetre of a label AND ITS OWN
+  SIGHT ARROW together (`draw.arrow_marks`, mirroring
+  `layout_check._with_arrow` — a leader threading the gap between a
+  letter and its arrow reads as labelled by the letter), with the same
+  exception the check makes for the words standing at the leader's own
+  knee. It is an ADDITION to the old rule, not a replacement: that one
+  has no such exception, so a caption whose box holds the knee — a
+  balloon circle landing on "DETAIL B (5:1)" — is still refused on the
+  run alone (#51). Where the column is not long enough to pass that row
+  over, the
+  balloon is still drawn and the sheet names it with its levers, which
+  is what #30's rule promises.
+  Keeping a millimetre off every label asks for MORE rows than keeping
+  out of their ink, and the rows that do it are lower — so a balloon
+  stepped off one of them (#20) could end up crossing a letter the
+  looser rows cleared, which is worse than the near miss. The two row
+  lists are therefore ALTERNATIVES, not a fallback
+  (`draw.fan_row_sets`): both are drawn and the fan keeps whichever
+  arrangement reads better, as every other choice on the sheet is made,
+  and a tie keeps the one that clears the ring. `draw.fan_mark` counts
+  a near miss apart from ink on ink, ranking it below the ink and above
+  the fan's length — counted as one thing, the fan preferred a single
+  leader through a letter to two that merely passed close. A fan with
+  no label near it is the fan it always was, byte for byte.
+
 ## v0.35.0 — 2026-12-16
 
 A general arrangement can be told where to put an item's balloon.

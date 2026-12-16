@@ -456,6 +456,46 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class TheArrowsAreHandedToTheFanTest(SheetFixture):
+    """A cutting plane's letter and its own sight arrow read as ONE mark
+    (issue #61), so the clearance is measured to the two together — and
+    the fan can only do that if it is GIVEN the arrows' own points.
+
+    draw.arrow_marks reads them off the layout and every question the
+    fan asks about a label carries them (issue #76). A call that forgets
+    them asks a different question from the one layout_check answers,
+    and the sheet then fails a check the engine thought it had passed.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.seen: list = []
+        orig = draw.knee_spoilt
+
+        def spy(ctx, tip, knee, step_off=(), hide=(), labels=(), marks=(),
+                clear=True):
+            cls.seen.append((tuple(labels), tuple(marks)))
+            return orig(ctx, tip, knee, step_off, hide, labels, marks,
+                        clear)
+        draw.knee_spoilt = spy
+        try:
+            cls.sheet(8, 400.0, 60.0, "1:1", ["03", "05"])
+        finally:
+            draw.knee_spoilt = orig
+
+    def test_the_fan_does_ask_about_the_sheet_s_labels(self):
+        self.assertTrue([q for q in self.seen if q[0]],
+                        "the fixture asked nothing about a label")
+
+    def test_and_the_arrows_come_with_every_one_of_those_questions(self):
+        asked = [q for q in self.seen if q[0]]
+        self.assertTrue(asked)
+        self.assertEqual([q for q in asked if not q[1]], [],
+                         "a label was asked about with no sight arrow "
+                         "beside it")
+
+
 class EveryLabelIsRecordedTest(SheetFixture):
     """Each of the pipeline's own labels is RECORDED for the fan to keep
     off: the view captions, the cutting plane's letters, a detail's own

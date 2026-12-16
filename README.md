@@ -111,8 +111,10 @@ detail that the band cannot hold goes there instead of failing the sheet.
   own column, so leaders that still cross after it has been settled mean
   the rows that column can offer and the order its arrows must be seen in
   disagree, and the side is the only lever left — and kept clear of the
-  sheet's own
-  captions and letters as they are kept clear of the sight arrows; and on the
+  sheet's own captions and letters as they are kept clear of the sight
+  arrows, by the MILLIMETRE the layout check measures and not merely out
+  of their ink, with a letter and its own sight arrow read as one mark;
+  and on the
   continuation sheet with the detail that shows the part when the
   manifest puts that detail there — overall dimensions on the view the
   manifest names and the side of it it names, so they need not stand in
