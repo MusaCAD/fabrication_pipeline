@@ -253,7 +253,7 @@ class SheetFixture(unittest.TestCase):
         cls.tmpdir.cleanup()
 
     @classmethod
-    def sheet(cls, n, center, radius, scale, balloons):
+    def sheet(cls, n, center, radius, scale, balloons, **asm_kw):
         cls.maker.N = n
         det = [{"label": "B", "scale": scale, "of": "section",
                 "center": [center, 12.0], "radius": radius,
@@ -261,7 +261,7 @@ class SheetFixture(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             m, proj = cls.maker.manifest(Path(tmp), pictorial=False,
                                          front_extent_dims=False,
-                                         detail_views=det)
+                                         detail_views=det, **asm_kw)
             built = draw.build_assembly_sheet(m, proj)
         ctx, _r, lay, meta = built[0]
         found = lc.check_sheet(ctx.render(), ctx.draw_area,
@@ -341,18 +341,21 @@ class TheRowsItSteppedOntoTest(SheetFixture):
     """A balloon that steps down the column for a view in its way left
     the rows fan_rows had passed over behind.
 
-    This fixture's own fan CROSSES ITSELF as of v0.23.0, and the sheet
-    says so. Clearing the cutting plane's letter out of the detail's
-    boundary circle (issue #62) moved this island 40 sheet units to the
-    left, the fan split into two columns on the new geometry, and two of
-    the left column's six leaders are out of the order their arrows are
-    seen in — which `_uncross` settles for a split fan, and did not
-    here. That is a defect of the split fan's ordering, not of the rows
-    this class is about: it is filed as issue #67, with this fixture,
-    and what is asserted here is that the pipeline REPORTS it rather
-    than shipping it quietly. The rows themselves are still pinned by
-    the two tests below, and the single column's ordering by
-    SettlingTheSingleColumnTest."""
+    This fixture's own fan CROSSED ITSELF from v0.23.0 to v0.28.0, and
+    the sheet said so. Clearing the cutting plane's letter out of the
+    detail's boundary circle (issue #62) moved this island 40 sheet
+    units to the left, the fan split into two columns on the new
+    geometry, and two of the left column's six leaders were out of the
+    order their arrows are seen in — which `_uncross` settles for a
+    split fan, and could not settle here, because a fan is ordered
+    within its OWN column and the rows that column could offer
+    disagreed with that order. That is issue #67, and it is answered by
+    sending the balloons it could not get right to the other column
+    (`fan_trouble` / `fan_side_moves`): the fan now comes out with
+    nothing crossing and nothing unplaced.
+
+    The rows themselves are still pinned by the two tests below, and the
+    single column's ordering by SettlingTheSingleColumnTest."""
 
     @classmethod
     def setUpClass(cls):
@@ -360,14 +363,14 @@ class TheRowsItSteppedOntoTest(SheetFixture):
         cls.lay, cls.meta, cls.found = cls.sheet(
             10, 700.0, 40.0, "1:1", ["09", "10"])
 
-    def test_a_crossing_fan_is_reported_and_not_shipped(self):
-        crossings = self.kinds(self.found, "leader-crossing")
-        self.assertTrue(crossings, "the check stopped seeing them")
-        # /export refuses a sheet with a live layout fault, so nothing
-        # goes out with these on it
-        self.assertTrue(all(f.get("severity") == "fail"
-                            for f in self.found
-                            if f["kind"] == "leader-crossing"))
+    def test_no_two_leaders_cross(self):
+        self.assertEqual(self.kinds(self.found, "leader-crossing"), [])
+
+    def test_and_every_balloon_is_on_the_sheet(self):
+        self.assertEqual([u for u in self.lay.get("unresolved", [])
+                          if "balloon" in u], [])
+        self.assertEqual([f for f in self.lay.get("faults", [])
+                          if "balloon" in f], [])
 
     def test_nothing_is_left_across_a_sight_arrow(self):
         self.assertEqual(self.kinds(self.found, "leader-across-dimension"),
@@ -375,6 +378,28 @@ class TheRowsItSteppedOntoTest(SheetFixture):
 
     def test_and_nothing_through_a_label(self):
         self.assertEqual(self.kinds(self.found, "leader-across-text"), [])
+
+
+class ThePinnedSideIsKeptTest(SheetFixture):
+    """The same fixture with `balloon_sides` pinning the one balloon the
+    side search wants to move (issue #67).
+
+    A pin is a decision, like `balloon_in`, and `fan_side_moves` never
+    offers a pinned balloon the other column — so the pin is kept, and
+    nothing is reported against it. `stray_pin_faults` is what would say
+    otherwise: it reads the sides the fan FINISHED with, so a search
+    that overrode a pin would be named here."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.lay, cls.meta, cls.found = cls.sheet(
+            10, 700.0, 40.0, "1:1", ["09", "10"],
+            balloon_sides={"left": ["05"]})
+
+    def test_the_pin_is_not_reported_as_one_the_drawing_ignored(self):
+        self.assertEqual([f for f in self.lay.get("faults", [])
+                          if "balloon_sides" in f or "pin" in f], [])
 
 
 class TheRowItSteppedOntoIsRefusedFirstTest(SheetFixture):

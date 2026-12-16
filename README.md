@@ -106,7 +106,12 @@ detail that the band cannot hold goes there instead of failing the sheet.
   the sheet saves the far end's leaders running its whole length; in the
   view its own leader can reach without crossing another; ordered as ONE
   fan whatever views the column serves, so a detail's balloons and the
-  section's below them cannot cross, and kept clear of the sheet's own
+  section's below them cannot cross, sent to the other column when their
+  own cannot carry them without crossing — a fan is ordered within its
+  own column, so leaders that still cross after it has been settled mean
+  the rows that column can offer and the order its arrows must be seen in
+  disagree, and the side is the only lever left — and kept clear of the
+  sheet's own
   captions and letters as they are kept clear of the sight arrows; and on the
   continuation sheet with the detail that shows the part when the
   manifest puts that detail there — overall dimensions on the view the

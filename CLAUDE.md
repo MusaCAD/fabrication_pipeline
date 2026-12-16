@@ -576,6 +576,35 @@ co-author line to git commits.
     with a dozen free rows kept the one with the cutting plane's "A" on
     it. The letter's own mtext_ink is recorded now, so what the fan
     keeps off is where the letter is.
+    AND A COLUMN ITS LEADERS CAN REACH (issue #67): a fan is ordered
+    within its OWN column, so when its leaders still cross after
+    `_uncross` and `_order_against_ink` have run, the rows that column
+    can offer and the order its arrows must be seen in DISAGREE, and no
+    exchange of pairs settles it. On the sheet this was found on — the
+    section drawn under the front view, the detail island beside the
+    left column — every leader from a LOW knee to a part at the far end
+    of the front view crossed the section, so the parts that had to be
+    reached from a high knee were exactly the ones the fan wanted at the
+    bottom, and one balloon could not be placed at all. What was never
+    asked again is the SIDE: it is chosen once, by how far each arrow is
+    from each column, and a part at the edge of the view cannot change
+    sides later without its leader crossing the view. So the balloons
+    the fan could not get right — the ones that cross, and the ones it
+    could not place — are sent to the other column, FARTHEST REACH
+    FIRST, because the shallowest leader is the one that has to come
+    from high up and is exactly the one the fan wants at the bottom
+    (draw.fan_trouble, fan_side_moves). They go TOGETHER: moving one at
+    a time leaves the column it came from free to take the crossing-free
+    order, which strands balloons it had been able to place, so each is
+    added to the ones already sent over and the whole fan drawn again.
+    A step is kept only when fan_mark says the WHOLE arrangement reads
+    better (draw.fan_improves, where a tie keeps what the sheet has),
+    the walk stops as soon as nothing is wrong and never runs past
+    FAN_SIDE_TRIES, and a `balloon_sides` pin is never offered — a pin
+    is a decision, like `balloon_in`. What the walk settles is the
+    engine's own `chosen_sides` and is kept by every fan drawn after it,
+    the section re-plan above included. A fan with nothing wrong with it
+    is never asked, so it is the fan it always was, byte for byte.
   - A PART NO VIEW SHOWS (issue #45): a vent screw and its bonded seal
     inside an end plug and BEHIND the cut plane, a hinge pin in the boss
     of a tail, a radial screw at an angle the one section plane never

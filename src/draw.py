@@ -6572,6 +6572,82 @@ def fan_quality(layout, base):
             cross, round(total, 6))
 
 
+def _balloon_of(label: str) -> str:
+    """The P.NO. a balloon's leader or unresolved entry is labelled
+    with: `balloon-<P.NO.>-<rank>`, as drawn."""
+    bits = str(label).split(":")[0].split("-")
+    return bits[1] if len(bits) >= 3 and bits[0] == "balloon" else ""
+
+
+def fan_trouble(layout, base) -> list:
+    """The P.NO.s this fan could not get right (issue #67): the balloons
+    whose leaders cross another balloon's, and the ones it could not
+    place at all. FARTHEST REACH FIRST.
+
+    A fan is ordered within its own column, so a crossing inside one
+    means the rows that column can offer and the order its arrows must
+    be seen in DISAGREE — and no exchange settles that. What is left to
+    try is the other column, and the balloon to try there first is the
+    one whose arrow is FARTHEST from the column it has: its leader is
+    the shallowest, so it is the one that has to be reached from high up
+    to clear whatever lies between, which is exactly the balloon the fan
+    wants at the bottom. One it could not place at all reached no
+    distance, and comes first of the lot."""
+    bad, reach = set(), {}
+    leads = list(layout.leaders[base[0]:])
+    for tip, knee, lab in leads:
+        pid = _balloon_of(lab)
+        if pid:
+            # how far ACROSS the sheet it had to reach, which is what a
+            # column is near or far from — not the leader's own length,
+            # which a steep short-reaching leader can make the longer
+            reach[pid] = abs(knee[0] - tip[0])
+    for i in range(len(leads)):
+        for j in range(i + 1, len(leads)):
+            if _proper_crossing(leads[i][0], leads[i][1],
+                                leads[j][0], leads[j][1], 0.0):
+                bad.add(_balloon_of(leads[i][2]))
+                bad.add(_balloon_of(leads[j][2]))
+    for u in list(layout.unresolved[base[1]:]):
+        pid = _balloon_of(u)
+        if pid:
+            bad.add(pid)
+            reach[pid] = float("inf")
+    return sorted((p for p in bad if p),
+                  key=lambda p: (-reach.get(p, 0.0), p))
+
+
+# how many balloons a fan may send to the other column (issue #67):
+# each step is a whole fan drawn again, so the walk is a short one, and
+# a fan that needs more than this of it has a column problem no side
+# can answer
+FAN_SIDE_TRIES = 5
+
+
+def fan_improves(trial, best) -> bool:
+    """Whether an arrangement is worth taking over the one the sheet
+    already has (issue #67).
+
+    A TIE KEEPS WHAT IT HAS, as every other pass of this engine does: a
+    fan nothing improves is the fan it always was, byte for byte."""
+    return tuple(trial) < tuple(best)
+
+
+def fan_side_moves(plan, sides, pinned, trouble, shown_of):
+    """{P.NO.: the OTHER column} for every balloon this fan could not
+    get right (issue #67), as the arrangement it kept had it.
+
+    A side the manifest pinned is never offered: `balloon_sides` is a
+    decision, like `balloon_in`, and is kept whatever it costs."""
+    out = {}
+    for pid, (view, k) in plan.items():
+        shown = shown_of(pid)
+        if shown in trouble and shown not in pinned:
+            out[shown] = ("left" if sides.get((view, k), "right") == "right"
+                          else "right")
+    return out
+
+
 def fan_mark(layout, base, spoilt=None):
     """fan_quality with the leaders that read BADLY counted between the
     crossings and the length (issue #51).
@@ -9358,6 +9434,13 @@ def build_assembly_sheet(m, proj, asm=None, tag="assembly"):
 
         side_mode, pinned_sides = balloon_side_mode(asm)
 
+        # the columns the ENGINE itself chose, for the balloons their
+        # own column could not carry (issue #67). It is closure state and
+        # not an argument, so every fan drawn after the walk — the
+        # section re-plan below included — keeps what the walk settled,
+        # as the manifest's own pins are kept.
+        chosen_sides: dict = {}
+
         def run_fans(plan, two_sided=False, settle=False, rows=False):
             """Place every balloon of this plan and say which of them had
             to be left out because a view was in the way (issue #20).
@@ -9384,6 +9467,10 @@ def build_assembly_sheet(m, proj, asm=None, tag="assembly"):
                 # costs, as `balloon_in`'s choice of view is
                 if sides and disp_no(pid) in pinned_sides:
                     sides[(view, k)] = pinned_sides[disp_no(pid)]
+                # ... and the engine's own second thought (issue #67):
+                # the column this balloon tried could not carry it
+                elif sides and disp_no(pid) in chosen_sides:
+                    sides[(view, k)] = chosen_sides[disp_no(pid)]
             full = None
             if sides:
                 per = {"left": 0, "right": 0}
@@ -9442,7 +9529,7 @@ def build_assembly_sheet(m, proj, asm=None, tag="assembly"):
             if not (got[0][1] or got[0][2] or got[0][3]):
                 return got, False
             alt = attempt(plan, two_sided, settle, True)
-            if alt[0] < got[0]:
+            if fan_improves(alt[0], got[0]):
                 return alt, True
             return attempt(plan, two_sided, settle, False), False
 
@@ -9490,6 +9577,52 @@ def build_assembly_sheet(m, proj, asm=None, tag="assembly"):
         # on its own can read worse beside the other one.
         got, rows_too = best_rows(plan, two_sided, settle)
         quality, recs, blocked, sides, full = got
+        # A COLUMN THE LEADER CAN REACH (issue #67). A fan is ordered
+        # within its OWN column, so when its leaders still cross after
+        # settling, the rows that column can offer and the order its
+        # arrows must be seen in disagree, and no exchange will settle
+        # it: on the sheet this was found on — the section drawn under
+        # the front view, the detail island beside the left column —
+        # every leader from a LOW knee to a part at the far end of the
+        # front view crossed the section, so the parts that had to be
+        # reached from high knees were exactly the ones the fan wanted
+        # at the bottom. What is left to try is the other column, which
+        # the side was never asked about again: it is chosen once, by
+        # how far each arrow is from each column, and a part at the
+        # edge of the view cannot change sides later without its leader
+        # crossing the view. So the balloons the fan could not get
+        # right — the ones that cross, and the ones it could not place
+        # at all — are sent to the other column TOGETHER and the whole
+        # fan drawn again, kept only when it reads better. A fan with
+        # nothing wrong with it is never asked, so it is the fan it
+        # always was, byte for byte.
+        if sides and quality[2]:
+            trouble = fan_trouble(layout, base)
+            moves = fan_side_moves(plan, sides, pinned_sides, trouble,
+                                   disp_no)
+            kept: dict = {}
+            for shown in [s for s in trouble
+                          if s in moves][:FAN_SIDE_TRIES]:
+                if not (quality[0] or quality[1] or quality[2]):
+                    break       # nothing left for a column to answer
+                # TOGETHER, not one at a time: moving ONE of them leaves
+                # the column it came from free to take the crossing-free
+                # order, which on the sheet this was found on stranded
+                # two balloons it had been able to place — worse, by a
+                # fan's own measure, than the crossings it cured. Each
+                # balloon is added to the ones already sent over and the
+                # whole fan drawn again, so a step is only kept when the
+                # WHOLE arrangement reads better than the best so far.
+                chosen_sides[shown] = moves[shown]
+                trial, trial_rows = best_rows(plan, two_sided, settle)
+                if fan_improves(trial[0], quality):
+                    quality, recs, blocked, sides, full = trial
+                    rows_too, kept = trial_rows, dict(chosen_sides)
+            chosen_sides.clear()
+            chosen_sides.update(kept)
+            # the winner is drawn LAST, as best_rows does it
+            quality, recs, blocked, sides, full = attempt(
+                plan, two_sided, settle, rows_too)
         # A balloon the section was in the way of belongs in the section,
         # when the section shows that part at all: moving it is better
         # than a leader over the hatch, and better than no balloon
