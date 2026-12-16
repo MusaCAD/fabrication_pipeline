@@ -5,7 +5,10 @@ All notable changes to this project. Versions follow
 when the drawing output or the manifest format gains something, the patch
 number for fixes.
 
-## Unreleased
+## v0.25.0 — 2026-12-16
+
+A half section: one view, half of it cut and half of it the outside
+elevation.
 
 ### Added
 
