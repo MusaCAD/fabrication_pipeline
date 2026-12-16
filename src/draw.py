@@ -1706,6 +1706,19 @@ class Layout:
                 list(self.leaders), list(self.flips), list(self.faults),
                 self.nudges)
 
+    def on_block(self, r) -> bool:
+        """Does this rect lie on the template's own furniture — the
+        title block or the revision table (issue #57)?
+
+        `inside` asks it of a TEXT rect, and every annotation goes
+        through that; a dimension's own LINE did not, because the band
+        test ignores the "reserved" claims the blocks are made as (the
+        parts-table band is reserved too, and a dimension line may run
+        past that). So an overall dimension on the top side of a view
+        drew its line and its extension lines straight through the
+        revision table's rows, and nothing on either side said so."""
+        return any(self._overlap(r, b, 0.0) for _n, b in self.blocks)
+
     def crossing_ink(self, tip, knee):
         """What this leader would cross that belongs to something else:
         a dimension line, a sight arrow, the pictorial box (issue #25).
@@ -2308,6 +2321,13 @@ def _place_dim(ctx, layout, cands, label, grow=0.0):
         # ignores by design, and a 196 dimension ran its extension line into
         # the frame and stopped there.
         if layout.collides(band, ignore=("line", "view", "reserved")):
+            continue
+        # ... but the TEMPLATE's own furniture is not drawing area at all
+        # (issue #57): the vendor reads the revision table and the title
+        # block, and a dimension line through either is ink in the
+        # furniture, which `inside` has always refused for the label and
+        # nothing refused for the line
+        if layout.on_block(band):
             continue
         if i > 0:
             layout.nudges += 1

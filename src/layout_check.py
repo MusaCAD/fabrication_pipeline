@@ -649,28 +649,39 @@ def check_sheet(musa_text: str, draw_area, unit_mm=1.0, table_band=None,
     own = {_seg_key(a, b)
            for r in (parse("\n".join(furniture)) if furniture else ())
            for a, b in segments(r)}
-    for name, rect in (("the parts table", table_band),) + tuple(blocks):
+    for name, rect in ((("the parts table", table_band),)
+                      + tuple(("the " + n, r) for n, r in blocks)):
         if rect is None:
             continue
-        worst, deepest = None, 0.0
-        for r in recs:
-            if r.anno or r.kind not in ("LINE", "POLYLINE", "ARC", "CIRCLE"):
+        worst, deepest, whose = None, 0.0, ""
+        drawn = [(a, b, "")
+                 for r in recs
+                 if not r.anno
+                 and r.kind in ("LINE", "POLYLINE", "ARC", "CIRCLE")
+                 for a, b in segments(r)
+                 if _seg_key(a, b) not in own]
+        # A DIMENSION'S OWN LINES ARE DRAWN INK TOO (issue #57): this loop
+        # read the sheet's LINE, POLYLINE, ARC and CIRCLE records, and a
+        # DIM draws neither of those — MusaCAD draws its dimension line
+        # and its extension lines from the record itself. So an overall
+        # width dim placed at the height of the revision table ran its
+        # dimension line through the table's bottom row for 80 printed
+        # mm, reading as one of the table's own rules, and the check that
+        # exists for exactly this passed the sheet.
+        for a, b, dname in drawn + list(dims) + list(exts):
+            seg = (min(a[0], b[0]), min(a[1], b[1]),
+                   max(a[0], b[0]), max(a[1], b[1]))
+            if not overlaps(seg, rect):
                 continue
-            for a, b in segments(r):
-                if _seg_key(a, b) in own:
-                    continue
-                seg = (min(a[0], b[0]), min(a[1], b[1]),
-                       max(a[0], b[0]), max(a[1], b[1]))
-                if not overlaps(seg, rect):
-                    continue
-                # how far INTO the furniture it reaches, in printed mm
-                over = max(min(seg[3], rect[3]) - max(seg[1], rect[1]),
-                           min(seg[2], rect[2]) - max(seg[0], rect[0]))
-                if over >= deepest:
-                    worst, deepest = (a, b), over
+            # how far INTO the furniture it reaches, in printed mm
+            over = max(min(seg[3], rect[3]) - max(seg[1], rect[1]),
+                       min(seg[2], rect[2]) - max(seg[0], rect[0]))
+            if over >= deepest:
+                worst, deepest = (a, b), over
+                whose = f" ({dname})" if dname else ""
         if worst is not None:
             add("ink-in-furniture",
-                f"the drawing is drawn into {name}: ink at "
+                f"the drawing is drawn into {name}: ink{whose} at "
                 f"{worst[0][0] * unit_mm:.0f}, {worst[0][1] * unit_mm:.0f} mm "
                 f"reaches {deepest * unit_mm:.1f} printed mm into it")
 
