@@ -5,6 +5,56 @@ All notable changes to this project. Versions follow
 when the drawing output or the manifest format gains something, the patch
 number for fixes.
 
+## v0.30.0 — 2026-12-16
+
+A character the sheet's font cannot draw fails the sheet.
+
+### Fixed
+
+- **A character the font cannot draw prints as a gap, and the value
+  check passes**
+  ([#69](https://github.com/MusaCAD/fabrication_pipeline/issues/69)).
+  A character the built-in stroke font has no glyph for is drawn as
+  NOTHING — the pen advances a full cell and moves on — so an EN DASH in
+  "CONCEPT – NOT FOR MANUFACTURE" printed as "CONCEPT   NOT FOR
+  MANUFACTURE", in a diagram sheet's notes and in the title block's
+  DESCRIPTION, with every check green: the value check compared the text
+  STORED in the .musa with the manifest, and the stored text was right.
+  The layout check does not look at glyphs. So a sheet went out reading
+  differently from what the manifest states, and nothing said so.
+
+### Added
+
+- **`src/stroke_font.py` — what the sheet can draw.** Every printable
+  ASCII character and 39 drafting symbols (the degree and plus-minus
+  signs, the diameter, the hole callouts, the GD&T characteristics, the
+  circled material-condition modifiers), transcribed from MusaCAD's own
+  `stroke_font.cpp`, whose `has_glyph` is the engine's answer to the
+  same question. `tests/test_stroke_font.py` reads that file and asserts
+  the table still matches it, so the two cannot drift apart in silence.
+  `python3 src/stroke_font.py` prints the list; with words or a file, it
+  checks them.
+- **The value check reads the characters** (`unprintable`). Both sides
+  of the drawn sheet at the glyph: what the manifest states, so the
+  fault is named where it can be fixed; what the sheet prints, which is
+  the template's own words and everything the engine composed; and every
+  DIM label, whose DIMPOST is the manifest's own text. NEVER waivable —
+  what the reader sees is not what the manifest says, and no reason
+  makes a gap legible. Each finding names the character, its code point,
+  what to write instead (`INSTEAD`: the typography a word processor
+  inserts has an ASCII spelling a drawing has always used) and what the
+  paper would otherwise read.
+- **The lock asks first** (`manifest.glyph_problems`), where the words
+  were typed: every string in the manifest, whatever states it, except a
+  path or a model name (`NOT_DRAWN_KEYS`) — nothing draws those — and
+  read AS THE SHEET DRAWS IT, so `%%c40` needs a glyph for the diameter
+  sign and a `\U+2013` escape is caught though the manifest's own bytes
+  are ASCII. `python3 src/manifest.py glyphs <manifest.json>` runs the
+  same check on a manifest in the making.
+
+A manifest whose every stated character prints is untouched: the default
+template is clean and every sample sheet redraws byte for byte.
+
 ## v0.29.0 — 2026-12-16
 
 A split balloon fan sends what it cannot carry to the other column.
