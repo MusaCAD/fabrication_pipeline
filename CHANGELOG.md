@@ -5,6 +5,50 @@ All notable changes to this project. Versions follow
 when the drawing output or the manifest format gains something, the patch
 number for fixes.
 
+## v0.33.0 — 2026-12-16
+
+A diagram sheet can carry a table — a connector pin-out, a sequence of
+operation — and both checks read it back.
+
+### Added
+
+- **Tables on a diagram sheet**
+  ([#72](https://github.com/MusaCAD/fabrication_pipeline/issues/72)).
+  A diagram sheet could carry a PANEL — a heading and a numbered or
+  bulleted list — and nothing else in words. The same few fields over
+  and over (a way number, a signal, what it does; a step, a phase, what
+  each contactor is doing) read as a list far worse than they read as a
+  table, and a connector pin-out or a sequence of operation is exactly
+  that.
+  `tables` on a diagram sheet is a list of them, each
+  `{at, heading, columns, rows}`. A table claims a band of its own in
+  the region it names and stacks with whatever shares it, exactly as a
+  panel and the legend do. A column is a plain name or `{name, max}` —
+  the widest it may PRINT, in millimetres, past which its cells wrap,
+  which is what keeps a description column from stretching the whole
+  table. Every column is as wide as its own content needs; a row is its
+  tallest cell plus the clearance that text needs over and under it,
+  and the ink is centred in its row, because text drawn hard against
+  the rule over it reads as crossed out and the rule cuts the tops off
+  its capitals. The text steps DOWN for the height as well as the width
+  — a pin-out is long before it is wide — never below the legibility
+  floor, and a table that still does not fit fails the sheet naming
+  itself and the room it needed, in millimetres.
+  The value check claims the heading, every column name and every cell:
+  the manifest IS the drawing, so a dropped pin could be found nowhere
+  else. The layout check reads each cell's printed ink back against its
+  own column as it reads the parts table's (#48), under
+  `table-cell-overflows-column` — a kind of its own, since a diagram
+  sheet carries no parts table and must not be told one of its cells
+  overflows one. The lock asks for a region it knows, a column with a
+  name and a sane `max`, rows to put under the header, and every row
+  the same length as the columns: a row that does not line up with its
+  header reads as the wrong values under the wrong names.
+  A sheet that states no tables is the sheet it always was, byte for
+  byte. `samples/sample_tables.py` draws a 14-way pin-out and an
+  8-step state table on A3 landscape, which is the issue's own "done
+  when".
+
 ## v0.32.0 — 2026-12-16
 
 Every line on a diagram carries the signal type it is, with a legend
