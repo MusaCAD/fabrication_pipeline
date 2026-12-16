@@ -15,3 +15,10 @@ tools/musacad-libs/
 samples/out/*.musa
 samples/out/sample_analysis.json
 samples/out/sample_assembly_analysis.json
+samples/out/sample_half_analysis.json
+# the half-section sample's own model and projection request/response:
+# built on the spot by samples/make_half_model.py, not an artifact
+samples/out/half_bush.FCStd
+samples/out/half_bush.json
+samples/out/half_req.json
+samples/out/half_out.json

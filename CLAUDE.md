@@ -242,6 +242,38 @@ co-author line to git commits.
   draw.py section_job + cutting_plane together if first-angle is requested.
   No extra views — features invisible in both views are flagged to the
   user, never silently added.
+  A HALF SECTION SHOWS BOTH SIDES AT ONCE (issue #65): a symmetric
+  article — a turned part, a flanged cover, a stack on one axis — states
+  `"half": "left"|"right"|"top"|"bottom"` in its `section`, and that half
+  of the SECTION VIEW is cut while the other half stays the outside
+  elevation: the inside and the outside in one view, in the room one view
+  takes. It is the SAME cut — fc_project intersects its removal box with
+  that half space (section_cut's `half`), so the two halves come from ONE
+  solid and can never disagree about where the part ends — and the cut
+  faces are clipped to the half AFTER the nesting is settled
+  (section_loops: a clipped loop's first vertex can lie on the split,
+  where point-in-loop is a coin toss), so the hatch stops at the split
+  and each part of an assembly still keeps its own area.
+  The halves are divided by a thin chain CENTRE line, placed where
+  fc_project says the plane fell (`half_split`, draw.half_split_line) —
+  and the projection's own OUTLINE there has to come off
+  (draw.strip_split_ink), because the cut piece really does have a planar
+  face at the symmetry plane: drawn, it reads as an edge the part does
+  not have and the chain line is invisible underneath it. It goes from
+  the view's ink and from each instance's edges, so no balloon lands on
+  ink the sheet no longer draws (issue #45's rule).
+  The cutting plane on the parent view then runs HALF WAY across it, to
+  the article's own centre line, with one end stroke, one sight arrow and
+  one letter (ASME Y14.3 / ISO 128-50, draw.half_cut_side) — except where
+  the symmetry plane is PARALLEL to that view's screen, a left/right half
+  of a section projected below, which appears there as an area and not as
+  a line: the plane is then drawn full length, as it always was. The lock
+  refuses a half that is not one of the four, and a half asked for where
+  there is no section (manifest.half_problems). An assembly sheet states
+  it in its own `section` and every rule above holds there,
+  `not_sectioned` included. A full section states nothing and draws byte
+  for byte as before. samples/sample_half_section.py builds a real model,
+  runs the real projections and draws a complete one.
 - DETAIL VIEWS (the one sanctioned third view): manifest part
   `"detail_view": {label, scale, of: "front"|"section"|"aux"|"flat",
   center: [x, y], radius}` — centre and radius are in the PARENT view's own
@@ -293,7 +325,8 @@ co-author line to git commits.
   QTY, DRG NO., MATERIAL, SIZE, WEIGHT, REMARKS; "-" if unknown). All of it
   is manifest-stated under `assembly_sheet` and checked at the lock
   (manifest.assembly_sheet_problems), as a part sheet's decisions are:
-  - `section` {enabled, projection, offset_frac, label, not_sectioned}.
+  - `section` {enabled, projection, offset_frac, label, not_sectioned,
+    half}.
     Each cut part is hatched SEPARATELY and parts that touch in the cut get
     a different hatch angle or spacing (ISO 128-50) — draw.py colours the
     adjacency graph of the cut areas, so it is about the drawing, not the

@@ -704,6 +704,24 @@ def detail_problems(part: dict) -> list[str]:
                                parse_scale(part.get("scale")), have, taken)
 
 
+def half_problems(sec: dict, who: str) -> list:
+    """A HALF SECTION states which half of the section view is cut
+    (issue #65): one of left/right/top/bottom, and only where there is a
+    section for it to halve — a `half` on a sheet with no section says
+    nothing and would be read by nobody."""
+    import draw                  # as elsewhere: draw imports this module
+    half = (sec or {}).get("half")
+    if half is None:
+        return []
+    out = []
+    if not (sec or {}).get("enabled"):
+        out.append(f"{who}: section.half {half!r} but no section is enabled")
+    if half not in draw.HALVES:
+        out.append(f"{who}: bad section.half {half!r} "
+                   f"(one of {', '.join(draw.HALVES)})")
+    return out
+
+
 def assembly_sheet_problems(m: dict, asm=None, who=None) -> list[str]:
     """The assembly sheet's own decisions (issue #5): its section, its
     detail views, where each balloon goes and how the table is grouped —
@@ -735,6 +753,7 @@ def assembly_sheet_problems(m: dict, asm=None, who=None) -> list[str]:
         if sec.get("projection", "below") not in ("below", "right", "left"):
             out.append(f"{who}: bad section.projection "
                        f"{sec.get('projection')!r}")
+        out += half_problems(sec, who)
         unknown = [i for i in sec.get("not_sectioned", [])
                    if str(i) not in ids]
         if unknown:
@@ -1205,6 +1224,7 @@ def lock(draft_path: Path) -> None:
                 ("below", "right", "left"):
             problems.append(f"{part.get('file')}: bad section.projection "
                             f"{sec.get('projection')!r}")
+        problems += half_problems(sec, part.get("file"))
         if part.get("aux_view") is not None:
             if sec.get("enabled"):
                 problems.append(f"{part.get('file')}: aux_view and section "

@@ -5,6 +5,39 @@ All notable changes to this project. Versions follow
 when the drawing output or the manifest format gains something, the patch
 number for fixes.
 
+## Unreleased
+
+### Added
+
+- **Half sections**
+  ([#65](https://github.com/MusaCAD/fabrication_pipeline/issues/65)). A
+  symmetric article — a turned part, a flanged cover, a stack on one
+  axis — is drawn with half its section cut and the other half left as
+  the outside elevation: the inside and the outside in one view, in the
+  room one view takes. A part sheet's `section`, and an assembly
+  sheet's, takes `"half": "left"|"right"|"top"|"bottom"`, naming the
+  half of the SECTION VIEW that is cut. It is the SAME cut: fc_project
+  intersects its removal box with that half space, so the two halves
+  come from one solid and can never disagree about where the part ends,
+  and the cut faces are clipped to the half after the nesting is settled
+  — so the hatch stops at the split, each part of an assembly keeps its
+  own cut area, and an uncut part (`not_sectioned`) stays whole. The
+  halves are divided by a thin chain CENTRE line, drawn where the
+  projection says the plane fell; the outline the projection draws there
+  is taken off the sheet, from the view's ink and from each instance's
+  edges, because the cut piece really does have a planar face at the
+  symmetry plane and a solid line there reads as an edge the part does
+  not have — and the chain line would be invisible underneath it. The
+  cutting plane on the parent view runs HALF WAY across it, to the
+  article's own centre line, with one end stroke, one sight arrow and
+  one letter (ASME Y14.3 / ISO 128-50), except where the symmetry plane
+  is parallel to that view's screen, where it appears as an area and not
+  as a line and the plane is drawn full length as before. The lock
+  refuses a half that is not one of the four, or a half asked for where
+  there is no section. `samples/sample_half_section.py` builds a real
+  model, runs the real projections and draws a complete one. A full
+  section states nothing and draws byte for byte as before.
+
 ## v0.24.0 — 2026-12-16
 
 Two from the project set: a sheet with no model behind it, and the

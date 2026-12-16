@@ -221,6 +221,33 @@ detail that the band cannot hold goes there instead of failing the sheet.
   NTS. A diagram that does not fit fails naming what did not fit, in
   millimetres, rather than drawing over the title block.
 
+### A half section
+
+A symmetric article is drawn with half its section cut and the other half
+left as the outside elevation — the inside and the outside in one view.
+A part sheet's `section`, and an assembly sheet's, takes `half`:
+
+```json
+"section": {"enabled": true, "projection": "below", "half": "right"}
+```
+
+`left`, `right`, `top` or `bottom`, naming the half of the SECTION VIEW
+that is cut. It is the same cut the full section makes, kept on one side
+of the article's symmetry plane, so the two halves come from one solid
+and cannot disagree about where the part ends; the hatch stops at the
+split and, on an assembly, each part still keeps its own cut area and an
+uncut part (`not_sectioned`) stays whole. The halves are divided by a
+thin chain centre line — the outline the projection draws there is taken
+off the sheet, since the cut piece really does have a face at the
+symmetry plane and a solid line there reads as an edge the part does not
+have. The cutting plane on the parent view runs half way across it, to
+the centre line, with one sight arrow and one letter (ASME Y14.3 / ISO
+128-50). The lock refuses a half that is not one of the four, or a half
+asked for where there is no section.
+`samples/sample_half_section.py` builds a real model, runs the real
+projections and draws a complete one (it is the one sample that needs
+FreeCAD).
+
 ### Callouts and feature dimensions on an assembly sheet
 
 A balloon names a part. To name or size a FEATURE, an assembly sheet (and
@@ -308,8 +335,10 @@ tests/        unittest suite (stdlib only; builds throwaway FreeCAD
 samples/      sample_sheet.py: a sample part sheet through the real
               composer; sample_diagram.py: a sample diagram sheet (#63);
               sample_assembly.py: a sample assembly sheet with callouts
-              and feature dimensions (#64)
-              (no model, no FreeCAD) + the PDF it produces
+              and feature dimensions (#64) — these need no model and no
+              FreeCAD; sample_half_section.py + make_half_model.py: a
+              half section, built and projected from a real model
+              (#65). Each writes the PDF it produces
 tools/        musa_plot: headless .musa -> PDF harness (paper, scale,
               window, raster stamps) derived from MusaCAD's plot_check;
               widen_template.py: an A3/A2 title block from the A4 one

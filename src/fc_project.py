@@ -13,14 +13,20 @@ Request (all geometry in real mm):
     "up": [0,1,0],                         # sheet +Y
     "section": null | {                    # full section: material in front of
         "plane_point": [x,y,z],            # the plane (toward viewer) removed
-        "plane_normal": [x,y,z]
+        "plane_normal": [x,y,z],
+        "half": null | {                   # HALF section (issue #65): the
+          "point": [x,y,z],                # material comes away on the
+          "normal": [x,y,z]                # +normal side of THIS plane only
+        }
     }
   }]
 }
 
 Response per job: visible/hidden edge lists (segments, circles, arcs,
 polylines) in 2D view coordinates, plus hatch loops for section cut faces
-and per-instance 2D bbox/centroid for assemblies (balloon anchors).
+and per-instance 2D bbox/centroid for assemblies (balloon anchors). A
+half section also reports `half_split` — its symmetry plane's point and
+normal in view coordinates, which is where the sheet draws the split.
 Read-only: documents are never saved.
 """
 
@@ -180,7 +186,44 @@ def project_shape(shape, view_dir, up):
     return vis, hid
 
 
-def section_cut(shape, plane_point, plane_normal):
+def _half_space_box(shape, point, normal, pad=None):
+    """A box covering everything of `shape` on the +normal side of the
+    plane through `point`, or None when nothing of it is there.
+
+    Built from THIS SHAPE's own corners in the plane's frame, which is
+    what makes one plane cut every part an assembly's section passes
+    through however far from the plane point it sits (issue #49).
+
+    NB: assigning Shape.Placement REPLACES the shape's location (it does
+    not compose with a prior translate()), so the lateral offset is baked
+    into the placement base — a corner-anchored box would cut only a
+    quadrant, leaving phantom tool-wall edges through the part centre."""
+    n = FreeCAD.Vector(*normal)
+    n.normalize()
+    pt = FreeCAD.Vector(*point)
+    rot = FreeCAD.Rotation(FreeCAD.Vector(0, 0, 1), n)
+    inv = rot.inverted()
+    bb = shape.BoundBox
+    local = [inv.multVec(FreeCAD.Vector(x, y, z) - pt)
+             for x in (bb.XMin, bb.XMax)
+             for y in (bb.YMin, bb.YMax)
+             for z in (bb.ZMin, bb.ZMax)]
+    if pad is None:
+        pad = max(1.0, 0.01 * max(bb.XLength, bb.YLength, bb.ZLength, 1.0))
+    x0 = min(q.x for q in local) - pad
+    x1 = max(q.x for q in local) + pad
+    y0 = min(q.y for q in local) - pad
+    y1 = max(q.y for q in local) + pad
+    h = max(q.z for q in local) + pad
+    if h <= 0.0:
+        return None                       # none of it is on that side
+    box = Part.makeBox(x1 - x0, y1 - y0, h)
+    base = pt + rot.multVec(FreeCAD.Vector(x0, y0, 0.0))
+    box.Placement = FreeCAD.Placement(base, rot)
+    return box
+
+
+def section_cut(shape, plane_point, plane_normal, half=None):
     """Remove the material of `shape` on the +normal side of the plane
     (the side toward the viewer) with a half-space slab.
 
@@ -203,29 +246,22 @@ def section_cut(shape, plane_point, plane_normal):
     not compose with a prior translate()), so the lateral offset must be
     baked into the placement base — a corner-anchored box would cut only a
     quadrant, leaving phantom tool-wall edges through the part center."""
-    n = FreeCAD.Vector(*plane_normal)
-    n.normalize()
-    pt = FreeCAD.Vector(*plane_point)
-    rot = FreeCAD.Rotation(FreeCAD.Vector(0, 0, 1), n)
-    inv = rot.inverted()
-    bb = shape.BoundBox
-    # the shape's own corners in the plane's frame: origin at plane_point,
-    # +z along the normal, so "in front of the plane" is simply z > 0
-    local = [inv.multVec(FreeCAD.Vector(x, y, z) - pt)
-             for x in (bb.XMin, bb.XMax)
-             for y in (bb.YMin, bb.YMax)
-             for z in (bb.ZMin, bb.ZMax)]
-    pad = max(1.0, 0.01 * max(bb.XLength, bb.YLength, bb.ZLength, 1.0))
-    x0 = min(q.x for q in local) - pad
-    x1 = max(q.x for q in local) + pad
-    y0 = min(q.y for q in local) - pad
-    y1 = max(q.y for q in local) + pad
-    h = max(q.z for q in local) + pad
-    if h <= 0.0:
+    box = _half_space_box(shape, plane_point, plane_normal)
+    if box is None:
         return shape                      # none of it is in front of the cut
-    box = Part.makeBox(x1 - x0, y1 - y0, h)
-    base = pt + rot.multVec(FreeCAD.Vector(x0, y0, 0.0))
-    box.Placement = FreeCAD.Placement(base, rot)
+    if half:
+        # A HALF SECTION (issue #65): the material in front of the plane
+        # comes away on ONE side of the symmetry plane only, so the same
+        # view shows the inside on that side and the outside on the
+        # other. The removal box is intersected with the half space that
+        # is cut; nothing of this shape on the cut side means nothing to
+        # remove, and the shape is returned whole.
+        keep = _half_space_box(shape, half["point"], half["normal"])
+        if keep is None:
+            return shape
+        box = box.common(keep)
+        if not box.Solids:
+            return shape
     return shape.cut(box)
 
 
@@ -253,14 +289,55 @@ def _loop_area(loop):
     return abs(a) / 2.0
 
 
-def section_loops(shape, plane_point, plane_normal, view_dir, up):
+def _clip_half(loop, point, normal):
+    """Sutherland-Hodgman: the part of `loop` on the +normal side of the
+    2D line through `point`. [] when none of it is."""
+    out = []
+    n = len(loop)
+    for i in range(n):
+        a, b = loop[i - 1], loop[i]
+        da = (a[0] - point[0]) * normal[0] + (a[1] - point[1]) * normal[1]
+        db = (b[0] - point[0]) * normal[0] + (b[1] - point[1]) * normal[1]
+        if da >= 0.0:
+            out.append(list(a))
+        if (da > 0.0) != (db > 0.0) and abs(da - db) > 1e-12:
+            t = da / (da - db)
+            out.append([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t])
+    return out
+
+
+def half_in_view(half, view_dir, up):
+    """A half section's symmetry plane as the VIEW sees it (issue #65):
+    its point and its normal in view coordinates, where the plane is a
+    straight line. The sheet draws the split line along it, and the cut
+    faces are clipped to the +normal side."""
+    m = to_view_matrix(view_dir, up)          # a pure rotation
+    q = m.multiply(FreeCAD.Vector(*half["point"]))
+    hv = FreeCAD.Vector(*half["normal"])
+    hv.normalize()
+    w = m.multiply(hv)
+    return {"point": [round(q.x, 6), round(q.y, 6)],
+            "normal": [round(w.x, 6), round(w.y, 6)]}
+
+
+def section_loops(shape, plane_point, plane_normal, view_dir, up, half=None):
     """Material cross-section of the ORIGINAL solid at the cutting plane via
     Shape.slice(): closed wires -> view coords -> nested (outer, holes)
-    groups by even-odd containment depth."""
+    groups by even-odd containment depth.
+
+    `half` is a HALF SECTION's symmetry plane (issue #65): the solid is
+    cut on one side of it only, so the cut faces — and therefore the
+    hatch — exist on that side only. The slice is taken on the whole
+    solid, as it always is, and each loop is clipped to the half here, in
+    the view's own coordinates where the plane is a straight line."""
     n = FreeCAD.Vector(*plane_normal)
     n.normalize()
     pt = FreeCAD.Vector(*plane_point)
     m = to_view_matrix(view_dir, up)
+    hp = hn = None
+    if half:
+        hv = half_in_view(half, view_dir, up)
+        hp, hn = hv["point"], hv["normal"]
     loops = []
     for w in shape.slice(n, pt.dot(n)):
         tw = w.transformGeometry(m)   # returns a generic Shape
@@ -291,7 +368,28 @@ def section_loops(shape, plane_point, plane_normal, view_dir, up):
     for g in groups:
         g.pop("_area")
         g.pop("_idx")
+    if hn is not None:
+        # clipped AFTER the nesting, not before: a clipped loop's first
+        # vertex can lie ON the split, where point-in-loop is a coin toss.
+        # (A \ B) n H == (A n H) \ (B n H), so the region is the same one.
+        groups = _clip_groups(groups, hp, hn)
     return groups
+
+
+def _clip_groups(groups, point, normal):
+    """Each cut-face group kept on the +normal side of the split."""
+    out = []
+    for g in groups:
+        outer = _clip_half(g["outer"], point, normal)
+        if len(outer) < 3 or _loop_area(outer) <= 1e-3:
+            continue                       # none of this area is cut
+        holes = []
+        for h in g["holes"]:
+            ch = _clip_half(h, point, normal)
+            if len(ch) >= 3 and _loop_area(ch) > 1e-3:
+                holes.append(ch)
+        out.append(dict(g, outer=outer, holes=holes))
+    return out
 
 
 def bounds_of(prims):
@@ -396,24 +494,32 @@ def run_job(job):
                 pieces.append(sh)
                 cut_by_instance[name] = sh
                 continue
-            piece = section_cut(sh, sec["plane_point"], sec["plane_normal"])
+            piece = section_cut(sh, sec["plane_point"], sec["plane_normal"],
+                                sec.get("half"))
             pieces.append(piece)
             cut_by_instance[name] = piece
             for g in section_loops(sh, sec["plane_point"],
-                                   sec["plane_normal"], view_dir, up):
+                                   sec["plane_normal"], view_dir, up,
+                                   sec.get("half")):
                 g["instance"] = name
                 g["label"] = label
                 groups.append(g)
         target = Part.makeCompound(pieces)
         out["hatch_groups"] = groups
     elif sec:
-        target = section_cut(shape, sec["plane_point"], sec["plane_normal"])
+        target = section_cut(shape, sec["plane_point"], sec["plane_normal"],
+                             sec.get("half"))
         out["hatch_groups"] = section_loops(
-            shape, sec["plane_point"], sec["plane_normal"], view_dir, up)
+            shape, sec["plane_point"], sec["plane_normal"], view_dir, up,
+            sec.get("half"))
     vis, hid = project_shape(target, view_dir, up)
     out["visible"] = vis
     out["hidden"] = hid
     out["bounds"] = bounds_of(vis)
+    if sec and sec.get("half"):
+        # where the sheet draws the split between the cut half and the
+        # outside half (issue #65)
+        out["half_split"] = half_in_view(sec["half"], view_dir, up)
     if instances is not None:
         m = to_view_matrix(view_dir, up)
         anchors = []

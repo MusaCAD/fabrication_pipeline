@@ -375,6 +375,44 @@ def section_basis(front_view: str, projection: str, who: str = ""):
     return s, uv, [-x for x in s]
 
 
+# A HALF SECTION (issue #65) states which half of the SECTION VIEW is cut.
+HALVES = ("left", "right", "top", "bottom")
+
+
+def half_plane(job: dict, half: str, lo, hi) -> dict:
+    """The symmetry plane of a half section, in world coordinates.
+
+    The half is named in the SECTION view's own frame — its screen right
+    is cross(sight, up), as fc_project.view_basis builds it — and the
+    plane passes through the middle of the article, which is where a
+    half section is cut. fc_project removes the material in front of the
+    cutting plane on the +normal side of THIS plane only, so the same
+    view shows the inside on that side and the outside on the other."""
+    r = cross(job["view_dir"], job["up"])            # section view right
+    uv = job["up"]
+    vec = {"right": r, "left": [-x for x in r],
+           "top": list(uv), "bottom": [-x for x in uv]}[half]
+    return {"point": [lo[i] + (hi[i] - lo[i]) * 0.5 for i in range(3)],
+            "normal": vec}
+
+
+def half_cut_side(projection: str, half=None) -> int:
+    """Which way along the cutting-plane LINE the cut half lies as the
+    FRONT view sees it: +1, -1, or 0.
+
+    0 means the symmetry plane is parallel to the front view's screen —
+    a left/right half of a section projected below, say — so it appears
+    there as an area and not as a line, and the cutting plane is drawn
+    full length. Otherwise the plane stops at the article's centre line
+    (ASME Y14.3 / ISO 128-50: a half section's cutting plane runs half
+    way across the view, with one sight arrow)."""
+    if not half:
+        return 0
+    if projection == "below":                 # horizontal line: the view's x
+        return {"right": 1, "left": -1}.get(half, 0)
+    return {"top": 1, "bottom": -1}.get(half, 0)   # vertical: the view's y
+
+
 def assembly_section_job(m: dict, asm=None, tag="assembly", file=None,
                          analysis=None) -> dict:
     """The assembly sheet's own section job: the same geometry rules as a
@@ -503,6 +541,9 @@ def run_projections(m: dict, analysis: dict) -> dict:
         ax = max(range(3), key=lambda i: abs(nrm[i]))
         centre[ax] = lo[ax] + (hi[ax] - lo[ax]) * frac
         job["section"]["plane_point"] = centre
+        if part["section"].get("half"):
+            job["section"]["half"] = half_plane(
+                job, part["section"]["half"], lo, hi)
         sec_jobs.append(job)
     for asm, tag, file in assembly_sheets(m):
         if not asm.get("enabled", True):
@@ -522,6 +563,9 @@ def run_projections(m: dict, analysis: dict) -> dict:
             ax = max(range(3), key=lambda i: abs(nrm[i]))
             centre[ax] = lo[ax] + (hi[ax] - lo[ax]) * frac
             job["section"]["plane_point"] = centre
+            if asm["section"].get("half"):
+                job["section"]["half"] = half_plane(
+                    job, asm["section"]["half"], lo, hi)
             sec_jobs.append(job)
         for spec in asm.get("local_sections") or []:
             job = assembly_local_job(m, spec, asm, tag, file, sub_ana)
@@ -5595,24 +5639,32 @@ def cut_view_frac(spec, front_view, projection) -> float:
 
 
 def cutting_plane_zones(ctx, front_job, f_off, label="A",
-                        projection="below", frac=0.5) -> list:
+                        projection="below", frac=0.5, half=None) -> list:
     """The rects cutting_plane will claim — its line band, its sight
     arrows and its letters — before any of it is drawn (issues #56, #62).
 
     Handed to pictorial_box and place_detail_view as `zones`, so neither
     takes a spot the section's own name is about to stand in."""
     probe = _ClaimProbe()
-    cutting_plane(ctx, probe, front_job, f_off, label, projection, frac)
+    cutting_plane(ctx, probe, front_job, f_off, label, projection, frac,
+                  half)
     return probe.rects
 
 
 def cutting_plane(ctx, layout, front_job, f_off, label, projection="below",
-                  frac=0.5):
+                  frac=0.5, half=None):
     """ISO-style cutting plane: Center-linetype line across the view with
     THICK end strokes along the line (both ends OUTSIDE the view outline),
     a thick arrow at each end pointing in the viewing direction, and the
     letter beside each arrowhead. Sight matches section_job (third-angle:
     away from the placed section view); flip both together for first-angle.
+
+    A HALF SECTION's plane runs HALF WAY across the view (issue #65):
+    from the outer edge of the half that is cut to the article's own
+    centre line, with one end stroke, one sight arrow and one letter, at
+    the outer end (ASME Y14.3 / ISO 128-50). When the symmetry plane is
+    parallel to this view's screen it appears here as an area and not as
+    a line, so the plane is drawn full length as it always was.
 
     Every stroke is claimed: the arrow/label zones as "anno", and the cut
     LINE ITSELF as "line" ink — it is the heaviest line on the sheet and a
@@ -5628,15 +5680,22 @@ def cutting_plane(ctx, layout, front_job, f_off, label, projection="below",
     h = ctx.mm(4.0)          # letter height
     band = ctx.mm(1.0)       # half-width claimed around the cut line
     recs = []
+    side = half_cut_side(projection, half)
     if projection == "below":                # horizontal line, sight up
         y = mn[1] + (mx[1] - mn[1]) * frac + oy
         x0, x1 = mn[0] + ox - ext, mx[0] + ox + ext
-        recs = [mw.line((x0, y), (x1, y), P_CUTLINE),
-                mw.line((x0, y), (x0 + end, y), P_THICK),
-                mw.line((x1 - end, y), (x1, y), P_THICK)]
+        ends = (x0, x1)
+        if side:                             # half section: stop at the axis
+            mid = (mn[0] + mx[0]) / 2.0 + ox
+            ends = (x1,) if side > 0 else (x0,)
+            x0, x1 = (mid, x1) if side > 0 else (x0, mid)
+        recs = [mw.line((x0, y), (x1, y), P_CUTLINE)]
+        recs += [mw.line((xa, y), (xa + end, y), P_THICK) if xa == x0
+                 else mw.line((xa - end, y), (xa, y), P_THICK)
+                 for xa in ends]
         layout.claim((x0, y - band, x1, y + band), f"cutline-{label}", "line")
         segs, arrows = [((x0, y), (x1, y))], []
-        for xa in (x0, x1):
+        for xa in ends:
             tpos = (xa + mw.MC_DX * h, y + shaft + asz + ctx.mm(1.5))
             recs += [mw.line((xa, y), (xa, y + shaft), P_THICK),
                      arrowhead((xa, y + shaft + asz), (0, 1), asz),
@@ -5655,12 +5714,18 @@ def cutting_plane(ctx, layout, front_job, f_off, label, projection="below",
         adx = -1 if projection == "right" else 1
         x = mn[0] + (mx[0] - mn[0]) * frac + ox
         y0, y1 = mn[1] + oy - ext, mx[1] + oy + ext
-        recs = [mw.line((x, y0), (x, y1), P_CUTLINE),
-                mw.line((x, y0), (x, y0 + end), P_THICK),
-                mw.line((x, y1 - end), (x, y1), P_THICK)]
+        ends = ((y0, -1), (y1, 1))
+        if side:                             # half section: stop at the axis
+            mid = (mn[1] + mx[1]) / 2.0 + oy
+            ends = ((y1, 1),) if side > 0 else ((y0, -1),)
+            y0, y1 = (mid, y1) if side > 0 else (y0, mid)
+        recs = [mw.line((x, y0), (x, y1), P_CUTLINE)]
+        recs += [mw.line((x, ya), (x, ya + end), P_THICK) if ya == y0
+                 else mw.line((x, ya - end), (x, ya), P_THICK)
+                 for ya, _s in ends]
         layout.claim((x - band, y0, x + band, y1), f"cutline-{label}", "line")
         segs, arrows = [((x, y0), (x, y1))], []
-        for ya, side in ((y0, -1), (y1, 1)):
+        for ya, side in ends:
             tpos = (x + adx * shaft, ya + side * ctx.mm(2.5))
             attach = 1 if side < 0 else 7
             recs += [mw.line((x, ya), (x + adx * shaft, ya), P_THICK),
@@ -5679,6 +5744,109 @@ def cutting_plane(ctx, layout, front_job, f_off, label, projection="below",
                          f"cutlabel-{label}")
             layout.labels.append((ink, label))
     return recs, segs, arrows
+
+
+# A line within this of the split, in the view's own millimetres, IS the
+# split: the cut piece's planar face lands there exactly.
+SPLIT_EPS = 1e-4
+
+
+def split_axis(sec_job):
+    """(axis, coordinate) of a half section's split in view coordinates,
+    or None for a full section."""
+    hs = sec_job.get("half_split") if sec_job else None
+    if not hs:
+        return None
+    nx, ny = hs["normal"]
+    ax = 0 if abs(nx) >= abs(ny) else 1
+    return ax, hs["point"][ax]
+
+
+def _strip_split_prims(prims, ax, at):
+    """`prims` with every line lying ON the split taken out. A polyline is
+    cut into the runs that survive."""
+    def on(q):
+        return abs(q[ax] - at) <= SPLIT_EPS
+
+    out = []
+    for pr in prims:
+        if pr["t"] == "seg":
+            if not (on(pr["a"]) and on(pr["b"])):
+                out.append(pr)
+            continue
+        if pr["t"] != "poly":
+            out.append(pr)                     # a circle lies on no line
+            continue
+        run = []
+        for a, b in zip(pr["pts"], pr["pts"][1:]):
+            if on(a) and on(b):
+                if len(run) >= 2:
+                    out.append({"t": "poly", "pts": run})
+                run = []
+            else:
+                run = (run or [list(a)]) + [list(b)]
+        if len(run) >= 2:
+            out.append({"t": "poly", "pts": run})
+    return out
+
+
+def strip_split_ink(sec_job):
+    """Take the view's own OUTLINE off the split of a half section.
+
+    The cut piece has a real planar face where the plane of symmetry is,
+    so the projection draws a continuous outline down the middle of the
+    view — and ISO 128-50 divides the cut half from the outside half
+    with a thin CHAIN line, not with an outline: a solid line there reads
+    as an edge the part does not have, and the chain line drawn over it
+    would be invisible under the heavier stroke.
+
+    It comes out of the view's ink AND of each instance's own edges, so
+    no balloon lands on ink the sheet no longer draws (issue #45's rule).
+    A full section is returned untouched, byte for byte."""
+    sa = split_axis(sec_job)
+    if sa is None:
+        return sec_job
+    ax, at = sa
+    for key in ("visible", "hidden"):
+        if sec_job.get(key):
+            sec_job[key] = _strip_split_prims(sec_job[key], ax, at)
+    for inst in sec_job.get("instances") or []:
+        if inst.get("edges"):
+            inst["edges"] = _strip_split_prims(inst["edges"], ax, at)
+    return sec_job
+
+
+def half_split_line(ctx, layout, sec_job, s_off, label="A"):
+    """(records, segments) — the split of a HALF SECTION (issue #65).
+
+    The cut half and the outside half are one view of one part, so ISO
+    128-50 draws no outline between them: what divides them is the
+    article's own CENTRE line, a thin chain line along the symmetry
+    plane, which is also what tells the reader the two halves are
+    halves. fc_project reports where that plane fell in the view's own
+    coordinates (`half_split`), so the line and the material it divides
+    can never disagree.
+
+    Returns ([], []) for a full section, byte for byte as before."""
+    hs = sec_job.get("half_split")
+    if not hs:
+        return [], []
+    mn, mx = sec_job["bounds"]
+    ox, oy = s_off
+    nx, ny = hs["normal"]
+    px, py = hs["point"]
+    ext = ctx.mm(2.0)                  # the usual centre-line overshoot
+    band = ctx.mm(1.0)
+    if abs(nx) >= abs(ny):                       # the split stands upright
+        x = px + ox
+        a, b = (x, mn[1] + oy - ext), (x, mx[1] + oy + ext)
+        rect = (x - band, a[1], x + band, b[1])
+    else:                                        # ...or lies across
+        y = py + oy
+        a, b = (mn[0] + ox - ext, y), (mx[0] + ox + ext, y)
+        rect = (a[0], y - band, b[0], y + band)
+    layout.claim(rect, f"halfsplit-{label}", "line")
+    return [mw.line(a, b, P_CUTLINE)], [(a, b)]
 
 
 # ------------------------------------------------------------ hatch pitch
@@ -7931,6 +8099,10 @@ def _compose_part_sheet(m, part, proj, dx=0.0, reserve=None,
     front = proj[f"{part['part_id']}:front"]
     section = proj.get(f"{part['part_id']}:section") \
         if part["section"]["enabled"] else None
+    # a HALF section is divided by a CHAIN line, not by the outline the
+    # projection draws there (issue #65) — taken out before anything on
+    # the sheet asks what this view draws
+    section = strip_split_ink(section) if section else None
     aux = proj.get(f"{part['part_id']}:aux") if not section else None
     flat = proj.get(f"{part['part_id']}:flat") if not (section or aux) else None
     # a continuation sheet drawing ONE view: that view becomes the sheet's
@@ -8019,7 +8191,8 @@ def _compose_part_sheet(m, part, proj, dx=0.0, reserve=None,
         zones = zones + cutting_plane_zones(
             ctx, front, offs["front"], part["section"].get("label", "A"),
             projection, cut_view_frac(part["section"], part["front_view"],
-                                      projection))
+                                      projection),
+            part["section"].get("half"))
     ctx._stamp_stem = part["part_id"]
     if part.get("pictorial", True):
         box_recs, stamp_rect = pictorial_box(ctx, layout,
@@ -8112,10 +8285,16 @@ def _compose_part_sheet(m, part, proj, dx=0.0, reserve=None,
         # points along a negative world direction
         frac = cut_view_frac(part["section"], part["front_view"], projection)
         cut_recs, cut_segs, cut_arrows = cutting_plane(
-            ctx, layout, front, offs["front"], label, projection, frac)
+            ctx, layout, front, offs["front"], label, projection, frac,
+            part["section"].get("half"))
         ctx.entities += cut_recs
         emit_prims(ctx, section["visible"], offs["section"])
         ctx.entities += section_hatches(ctx, section, offs["section"])
+        # a HALF section is divided by the part's own centre line (#65)
+        split_recs, split_segs = half_split_line(
+            ctx, layout, section, offs["section"], label)
+        ctx.entities += split_recs
+        cut_segs = cut_segs + split_segs
         second_label = f"SECTION {label}-{label}"
     if aux:
         emit_prims(ctx, aux["visible"], offs["section"])
@@ -8514,6 +8693,7 @@ def build_assembly_sheet(m, proj, asm=None, tag="assembly"):
     front = proj[f"{tag}:front"]
     sec_spec = asm.get("section") or {}
     section = proj.get(f"{tag}:section") if sec_spec.get("enabled") else None
+    section = strip_split_ink(section) if section else None   # issue #65
     iso = asm.get("view") == "iso"
     # LOCAL SECTIONS (issue #45): each is cut where its part is, on the
     # front view, and the material in front of its plane comes away — so
@@ -8652,7 +8832,8 @@ def build_assembly_sheet(m, proj, asm=None, tag="assembly"):
         zones = zones + cutting_plane_zones(
             ctx, front, offs["front"], sec_spec.get("label", "A"),
             projection, cut_view_frac(sec_spec, asm["front_view"],
-                                      projection))
+                                      projection),
+            sec_spec.get("half"))
     # EVERY SHEET OF A SET SHOWS ITS OWN ARTICLE (issue #52): the sheet
     # records the stem it was drawn for, and sheets.json names THAT file,
     # so what /export stamps is what the layout reserved room for.
@@ -8729,11 +8910,17 @@ def build_assembly_sheet(m, proj, asm=None, tag="assembly"):
         label = sec_spec.get("label", "A")
         frac = cut_view_frac(sec_spec, asm["front_view"], projection)
         cut_recs, cut_segs, cut_arrows = cutting_plane(
-            ctx, layout, front, offs["front"], label, projection, frac)
+            ctx, layout, front, offs["front"], label, projection, frac,
+            sec_spec.get("half"))
         ctx.entities += cut_recs
         emit_prims(ctx, section["visible"], offs["section"])
         hrecs, hatch_report = assembly_hatches(ctx, section, offs["section"])
         ctx.entities += hrecs
+        # a HALF section is divided by the article's own centre line (#65)
+        split_recs, split_segs = half_split_line(
+            ctx, layout, section, offs["section"], label)
+        ctx.entities += split_recs
+        cut_segs = cut_segs + split_segs
     sec_styles = hatch_report.get("hatch_styles")
     for recs, job, off, spec, of in detail_recs:
         ctx.entities += recs
