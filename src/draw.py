@@ -9784,19 +9784,87 @@ DIAGRAM_LABEL_OFFSETS_MM = (2.5, 4.5, 7.0, 11.0)
 DIAGRAM_LABEL_SLIDES = (0.0, 0.22, -0.22, 0.38, -0.38)
 
 
+def diagram_shape_ink(shape, rect):
+    """The OUTLINE of one flow-chart symbol (issue #74, ISO 5807).
+
+    ISO 5807 fixes the shapes; the proportions here — a terminator with
+    semicircular ends, a parallelogram leaning by diagram.IO_SLANT_FRAC
+    of its height — are the usual drawing-office figures and come from
+    secondary sources, not from the standard's own text (interp.). The
+    process rectangle is the box every block has always been, to the
+    byte."""
+    x0, y0, x1, y1 = rect
+    cx, cy = (x0 + x1) / 2.0, (y0 + y1) / 2.0
+    if shape == "decision":          # a rhombus: a question
+        return [mw.polyline([(x0, cy), (cx, y0), (x1, cy), (cx, y1)],
+                            closed=True, props=mw.P)]
+    if shape == "terminator":        # where the chart starts or stops
+        r = (y1 - y0) / 2.0
+        return [mw.line((x0 + r, y0), (x1 - r, y0), props=mw.P),
+                mw.line((x0 + r, y1), (x1 - r, y1), props=mw.P),
+                mw.arc((x0 + r, cy), r, math.pi / 2.0, 3.0 * math.pi / 2.0,
+                       props=mw.P),
+                mw.arc((x1 - r, cy), r, -math.pi / 2.0, math.pi / 2.0,
+                       props=mw.P)]
+    if shape == "io":                # a parallelogram: data in or out
+        sl = diagram.IO_SLANT_FRAC * (y1 - y0)
+        return [mw.polyline([(x0, y0), (x1 - sl, y0), (x1, y1),
+                             (x0 + sl, y1)], closed=True, props=mw.P)]
+    return [mw.polyline([(x0, y0), (x1, y0), (x1, y1), (x0, y1)],
+                        closed=True, props=mw.P)]
+
+
+# where a step NUMBER is tried, as (dx, dy) of the symbol's own corners
+DIAGRAM_STEP_SPOTS = (("left", "top"), ("right", "top"),
+                      ("left", "bottom"), ("right", "bottom"))
+
+
+def diagram_step_number(ctx, layout, block, rect):
+    """A block's optional STEP NUMBER (issue #74), beside its own symbol.
+
+    It stands OUTSIDE the outline, because the inside is the label's and
+    a rhombus has no corner to spare; its own ink is claimed like every
+    other annotation's, and a number with nowhere clear to stand is a
+    FAULT naming the block — a step number nobody can read is a step the
+    procedure's text refers to and the drawing does not carry."""
+    text = str(block.get("step") or "").strip()
+    if not text:
+        return [], None
+    h = ctx.mm(diagram.STEP_TEXT_MM)
+    gap = ctx.mm(diagram.STEP_GAP_MM)
+    w = mw.text_w(text, h)
+    for side, end in DIAGRAM_STEP_SPOTS:
+        x = (rect[0] - gap - w) if side == "left" else (rect[2] + gap)
+        y = (rect[3]) if end == "top" else (rect[1] + h)
+        r = (x, y - h, x + w, y)
+        if layout.inside(r) and not layout.collides(r):
+            layout.claim(r, f"step-{block['id']}", "anno")
+            layout.labels.append(
+                (mw.mtext_ink((x, y), [text], h, attach=0),
+                 f"step {text}"))
+            return [mw.mtext((x, y), text, h, attach=0,
+                             props=mw.P_ANNO)], None
+    return [], (f"the step number {text!r} on {block['id']!r} has nowhere "
+                "clear to stand beside its own symbol — a bigger paper, "
+                "fewer blocks a row, or no step numbers on this sheet")
+
+
 def diagram_box(ctx, layout, block, rect):
     """One labelled box: its outline in the drawing's own ink, its label
-    centred in it, and the whole box claimed so nothing else lands on it."""
+    centred in it, and the whole box claimed so nothing else lands on it.
+
+    The outline is the block's own SHAPE (issue #74) — a process
+    rectangle unless it says otherwise — and the label is centred in
+    what that shape leaves of the box."""
     h = ctx.mm(diagram.BOX_TEXT_MM)
     lines = diagram.box_lines(block)
-    # centred in what the unit's own connectors leave of it (issue #70)
+    # centred in what the unit's own connectors and its own shape leave
+    # of it (issues #70, #74)
     inner = diagram.label_rect(block, rect, ctx.mm)
     cx, cy = (inner[0] + inner[2]) / 2.0, (inner[1] + inner[3]) / 2.0
-    recs = [mw.polyline([(rect[0], rect[1]), (rect[2], rect[1]),
-                         (rect[2], rect[3]), (rect[0], rect[3])],
-                        closed=True, props=mw.P),
-            mw.mtext((cx, cy), "\n".join(lines), h, attach=4,
-                     props=mw.P_ANNO)]
+    recs = diagram_shape_ink(diagram.shape_of(block), rect)
+    recs.append(mw.mtext((cx, cy), "\n".join(lines), h, attach=4,
+                         props=mw.P_ANNO))
     layout.claim(rect, f"block-{block['id']}", "anno")
     layout.labels.append((mw.mtext_ink((cx, cy), lines, h, attach=4),
                           f"block {block['id']}"))
@@ -9927,14 +9995,25 @@ def diagram_signal_props(ctx, spec, item) -> str:
     return mw.line_props(linetype=lt, lineweight=lw)
 
 
-def diagram_connector_ink(ctx, layout, conn, rects, spec=None):
+def _conn_shapes(conn, shapes):
+    """The shape at each end of a connector — `process` for anything
+    that is not a block, which is what a symbol and a connection point
+    have always been drawn and routed as."""
+    sh = shapes or {}
+    return (sh.get(conn["from"], "process"), sh.get(conn["to"], "process"))
+
+
+def diagram_connector_ink(ctx, layout, conn, rects, spec=None, shapes=None):
     """A connector's line and arrowheads, with every leg claimed as ink: a
     label put down later has to stand CLEAR of the lines, not on them."""
     # an end may name a block, a symbol, or one of a symbol's own
     # connection points, "<ref>.<port>" (issue #73) — a port is a point,
     # which routes as a rect of no size
     a, b = rects[conn["from"]], rects[conn["to"]]
-    pts = diagram.route(a, b, conn.get("route", "auto"))
+    # and it meets each end's own SHAPE (issue #74): a parallelogram
+    # leans, so a line stopping at the box's edge stops short of it
+    pts = diagram.route(a, b, conn.get("route", "auto"),
+                        shapes=_conn_shapes(conn, shapes))
     recs = [mw.polyline(pts, props=diagram_signal_props(ctx, spec or {},
                                                         conn))]
     recs += diagram_arrows(ctx, pts, conn.get("arrow", "one"))
@@ -9979,6 +10058,48 @@ def diagram_connector_label(ctx, layout, conn, pts):
     return [], (f"the connector label {text!r} has nowhere clear to sit "
                 f"between {conn['from']} and {conn['to']} — shorten it, or "
                 "give the diagram a bigger paper")
+
+
+# how far along the branch an outcome label is tried, as a fraction of
+# the first leg: near where the line LEAVES the question, which is where
+# it says which way the reader goes
+DIAGRAM_OUTCOME_ALONG = (0.25, 0.42, 0.60, 0.80)
+
+
+def diagram_outcome_label(ctx, layout, conn, pts):
+    """The OUTCOME on a branch out of a decision (issue #74): PASS,
+    HOLD, YES, NO.
+
+    It goes at the BRANCH — beside the first leg, near where the line
+    leaves the question — because that is where it tells the reader
+    which way to go. Out in the middle of a long run it reads as the
+    name of the line, which is what a connector's own `label` is."""
+    text = str(conn.get("outcome") or "").strip()
+    if not text:
+        return [], None
+    h = ctx.mm(diagram.CONN_LABEL_MM)
+    w = mw.text_w(text, h)
+    p0, p1 = pts[0], pts[1]
+    vx, vy = p1[0] - p0[0], p1[1] - p0[1]
+    ln = math.hypot(vx, vy) or 1.0
+    ux, uy = vx / ln, vy / ln
+    px, py = -uy, ux
+    for along in DIAGRAM_OUTCOME_ALONG:
+        base = (p0[0] + vx * along, p0[1] + vy * along)
+        for off_mm in DIAGRAM_LABEL_OFFSETS_MM:
+            for sign in (1.0, -1.0):
+                d = ctx.mm(off_mm) * sign
+                cx, cy = base[0] + px * d, base[1] + py * d
+                r = (cx - w / 2.0, cy - h * 0.7, cx + w / 2.0, cy + h * 0.7)
+                if layout.inside(r) and not layout.collides(r):
+                    layout.claim(r, f"outcome-{text}", "anno")
+                    layout.labels.append(
+                        (mw.mtext_ink((cx, cy), [text], h, attach=4), text))
+                    return [mw.mtext((cx, cy), text, h, attach=4,
+                                     props=mw.P_ANNO)], None
+    return [], (f"the outcome {text!r} has nowhere clear to stand at the "
+                f"branch from {conn['from']} to {conn['to']} — a shorter "
+                "word, another order for the boxes, or a bigger paper")
 
 
 # how a placed symbol's own designation and value are drawn (issue #73)
@@ -10370,7 +10491,7 @@ def build_diagram_sheet(m: dict, spec: dict):
     meta = {"blocks": 0, "connectors": 0, "panels": 0, "groups": 0,
             "labels": 0, "symbols": 0, "ports": 0, "terminals": 0,
             "wires": 0, "signals": len(diagram.signals_drawn(spec)),
-            "legend": False, "tables": 0}
+            "legend": False, "tables": 0, "steps": 0, "outcomes": 0}
 
     panels = list(spec.get("panels") or [])
     # the LEGEND takes a band of its own and stacks with the panels that
@@ -10408,10 +10529,14 @@ def build_diagram_sheet(m: dict, spec: dict):
     # frame and caption of a group that frames an edge block. A symbol
     # standing in a cell of its own takes one, so the grid reaches it
     # (issue #73).
+    # the sheet's own FLOW (issue #74): left to right, as every diagram
+    # before it, or top to bottom, which is how a procedure is read
+    flow = str(spec.get("flow") or "right")
     geom, problem = diagram.grid_geom(
         blocks, free, ctx.mm,
-        reserve=diagram.group_reserve(blocks, spec.get("groups"), ctx.mm),
-        cells=symbol_cells(syms))
+        reserve=diagram.group_reserve(blocks, spec.get("groups"), ctx.mm,
+                                      flow=flow),
+        cells=symbol_cells(syms), flow=flow)
     if problem:
         die(f"{who}: {problem}")
     plain = diagram.plain_size(blocks, ctx.mm)
@@ -10426,6 +10551,13 @@ def build_diagram_sheet(m: dict, spec: dict):
             die(f"{who}: the box {b['id']!r} lands off the drawing area — "
                 "use a bigger paper or fewer blocks")
         ctx.entities += diagram_box(ctx, layout, b, r)
+        # its STEP NUMBER, beside its own symbol (issue #74)
+        recs, problem = diagram_step_number(ctx, layout, b, r)
+        if problem:
+            layout.faults.append(problem)
+        ctx.entities += recs
+        if str(b.get("step") or "").strip():
+            meta["steps"] += 1
         # the unit's own connectors, drawn with it: a wire reaches a
         # TERMINAL, which is a point on this outline (issue #70)
         recs, pts = diagram_ports(ctx, layout, b, r)
@@ -10452,9 +10584,13 @@ def build_diagram_sheet(m: dict, spec: dict):
         meta["symbols"] = meta.get("symbols", 0) + 1
 
     conns = list(spec.get("connectors") or [])
+    # what shape stands at each end, so a flow line meets the symbol and
+    # not the box round it (issue #74)
+    shapes = {b["id"]: diagram.shape_of(b) for b in blocks}
     routes = []
     for c in conns:
-        recs, pts = diagram_connector_ink(ctx, layout, c, targets, spec)
+        recs, pts = diagram_connector_ink(ctx, layout, c, targets, spec,
+                                          shapes=shapes)
         ctx.entities += recs
         routes.append((c, pts))
         meta["connectors"] += 1
@@ -10520,6 +10656,14 @@ def build_diagram_sheet(m: dict, spec: dict):
             die(f"{who}: {problem}")
         ctx.entities += recs
         meta["labels"] += len(recs)
+        # the OUTCOME at the branch (issue #74) goes down after the
+        # connector's own label, so the two cannot be placed on top of
+        # each other
+        recs, problem = diagram_outcome_label(ctx, layout, c, pts)
+        if problem:
+            die(f"{who}: {problem}")
+        ctx.entities += recs
+        meta["outcomes"] += len(recs)
 
     notes = spec.get("fab_notes") or []
     if notes:

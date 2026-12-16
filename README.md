@@ -505,6 +505,43 @@ header, and every row the same length as the columns.
 `samples/sample_tables.py` draws a 14-way pin-out and an 8-step state
 table on A3 landscape.
 
+### Flow-chart shapes
+
+```json
+"diagram_sheets": [{
+  "flow": "down",
+  "blocks": [
+    {"id": "start", "shape": "terminator", "label": ["GOODS RECEIVED"]},
+    {"id": "docs",  "shape": "io", "step": "1",
+     "label": ["READ DELIVERY NOTE"]},
+    {"id": "judge", "shape": "decision", "step": "5",
+     "label": ["WITHIN TOLERANCE?"]}
+  ],
+  "connectors": [
+    {"from": "judge", "to": "hold",   "outcome": "NO"},
+    {"from": "judge", "to": "accept", "outcome": "YES"}
+  ]
+}]
+```
+
+A reader of flow charts reads the shape before the words. `shape` is
+`process` (the default rectangle), `terminator` (rounded ends),
+`decision` (a rhombus) or `io` (a parallelogram), drawn to ISO 5807 —
+which fixes the shapes but not their proportions: the terminator's
+semicircular ends and the parallelogram's lean are the usual
+drawing-office figures, from secondary sources, and `src/diagram.py`
+says so where they are stated.
+
+Each symbol is sized from its own label, so a rhombus asking the same
+question is twice the box; the grid is still one cell for every block,
+and every flow line meets the symbol square. A connector out of a
+decision carries an `outcome` placed at the branch, where it says which
+way the reader goes. A block's `step` is the number the written
+procedure refers to it by, standing beside its own symbol. The sheet's
+`flow` is `right` (the default) or `down`, which is how a procedure is
+read. `samples/sample_flowchart.py` draws an eleven-symbol inspection
+procedure with one decision and both branches on A3 portrait.
+
 ### Graphical symbols on a diagram sheet
 
 ```json
@@ -571,7 +608,8 @@ samples/      sample_sheet.py: a sample part sheet through the real
               names and pin-to-pin wires (#70); sample_signals.py:
               signal types and the legend that explains them (#71);
               sample_tables.py: a pin-out and a state table on a diagram
-              sheet (#72).
+              sheet (#72); sample_flowchart.py: ISO 5807 flow-chart
+              shapes with a decision and both branches (#74).
               Each
               writes the PDF it produces
 tools/        musa_plot: headless .musa -> PDF harness (paper, scale,

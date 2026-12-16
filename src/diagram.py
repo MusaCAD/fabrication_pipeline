@@ -97,6 +97,26 @@ LEGEND_HEADING = "SIGNAL TYPES"
 # connectors — a reference designation, a number of ways, the name of
 # every terminal used — and runs each wire from a named terminal to a
 # named terminal, so the reader follows one signal pin to pin.
+# FLOW-CHART SHAPES (issue #74, ISO 5807). A procedure drawn as a flow
+# chart says what KIND of step each box is by its SHAPE, and a reader of
+# flow charts reads the shape before the words: a rhombus is a question,
+# a rounded end is where the chart starts or stops. A diagram sheet had
+# uniform rectangles and nothing else, so a decision could not be drawn
+# as a decision and its branches could not be labelled as outcomes.
+# The GRID stays uniform — boxes of different sizes read as a hierarchy
+# nobody stated — and each shape is drawn to fill its own cell, so the
+# flow lines still meet the symbols square.
+SHAPES = ("process", "terminator", "decision", "io")
+FLOWS = ("right", "down")
+STEP_TEXT_MM = 2.5         # an optional step number, beside its own symbol
+STEP_GAP_MM = 1.2          # between that number and the symbol it numbers
+# ISO 5807 fixes the SHAPES, not their proportions. The terminator is
+# drawn here with semicircular ends (radius = half the symbol's height),
+# and the input/output parallelogram leans right by this fraction of its
+# height — both are the usual drawing-office figures and come from
+# secondary sources, not from the standard's own text (interp.).
+IO_SLANT_FRAC = 0.30
+
 PORT_SIDES = ("left", "right", "top", "bottom")
 PORT_DEPTH_MM = 3.0        # the connector box drawn inside the unit's outline
 PORT_TEXT_MM = 2.2         # a terminal name
@@ -134,13 +154,18 @@ def resolve(m: dict, spec: dict) -> dict:
 
 # ------------------------------------------------------------ the grid
 
-def grid_places(blocks: list[dict]) -> dict:
+def grid_places(blocks: list[dict], flow: str = "right") -> dict:
     """Each block's (row, col) on the diagram's own grid.
 
-    A block states `"at": [row, col]` outright, or `"flow": n` for a place
-    in a left-to-right flow (1-based), or neither — and then it takes the
-    next free cell of the flow, wrapping at FLOW_COLS, so the shortest
-    diagram anybody can state is a list of labels."""
+    A block states `"at": [row, col]` outright, or `"flow": n` for a
+    place in the sheet's own flow (1-based), or neither — and then it
+    takes the next free cell of that flow, so the shortest diagram
+    anybody can state is a list of labels.
+
+    The flow runs LEFT TO RIGHT by default, which is every diagram drawn
+    before issue #74, and TOP TO BOTTOM when the sheet says `"flow":
+    "down"` — which is how a procedure is read."""
+    down = str(flow) == "down"
     out, taken = {}, set()
     for b in blocks:
         at = b.get("at")
@@ -151,17 +176,78 @@ def grid_places(blocks: list[dict]) -> dict:
     for b in blocks:
         if b["id"] in out:
             continue
-        flow = b.get("flow")
-        if flow is not None:
-            cell = (0, int(flow) - 1)
+        step = b.get("flow")
+        if step is not None:
+            cell = (int(step) - 1, 0) if down else (0, int(step) - 1)
         else:
-            while (0, nxt) in taken:
+            while ((nxt, 0) if down else (0, nxt)) in taken:
                 nxt += 1
-            cell = (0, nxt)
+            cell = (nxt, 0) if down else (0, nxt)
             nxt += 1
         out[b["id"]] = cell
         taken.add(cell)
     return out
+
+
+# -------------------------------------------------- the flow-chart shapes
+
+def shape_of(block: dict) -> str:
+    """What KIND of step this block is (issue #74, ISO 5807). Unstated,
+    it is the process rectangle every block has always been."""
+    return str(block.get("shape") or "process")
+
+
+def shape_outer(shape: str, w: float, h: float) -> tuple:
+    """The symbol that holds a label of `w` x `h`.
+
+    A rhombus inscribed in a box has half its width and half its
+    height, so a decision asking the same question needs twice the box
+    — which is why the symbol is sized from the label and not the other
+    way round. The GRID is still one cell for every block."""
+    if shape == "decision":
+        return (2.0 * w, 2.0 * h)
+    if shape == "terminator":     # a semicircular end each side
+        return (w + h, h)
+    if shape == "io":
+        return (w + 2.0 * IO_SLANT_FRAC * h, h)
+    return (w, h)
+
+
+def shape_inner(shape: str, rect) -> tuple:
+    """The room a symbol of this shape leaves for its own label — the
+    biggest upright rectangle inside it."""
+    x0, y0, x1, y1 = rect
+    w, h = x1 - x0, y1 - y0
+    cx, cy = (x0 + x1) / 2.0, (y0 + y1) / 2.0
+    if shape == "decision":
+        return (cx - w / 4.0, cy - h / 4.0, cx + w / 4.0, cy + h / 4.0)
+    if shape == "terminator":
+        return (x0 + h / 2.0, y0, x1 - h / 2.0, y1)
+    if shape == "io":
+        s = IO_SLANT_FRAC * h
+        return (x0 + s, y0, x1 - s, y1)
+    return rect
+
+
+def shape_edge(shape: str, rect, side: str) -> tuple:
+    """Where a flow line meets this symbol on the given side.
+
+    For every shape but one these are the sides' own mid-points: a
+    rhombus's are its four VERTICES, and a terminator's are the extreme
+    of each end arc and the middle of each straight.
+
+    A parallelogram leans, so its SLOPING sides are met half a lean in
+    from the box — a line stopping at the box's edge would stop short of
+    the symbol. Its top and bottom are straight and the box's own centre
+    line crosses both, so a flow line running down the column meets them
+    where it always did, square."""
+    if shape != "io":
+        return _edge_point(rect, side)
+    x0, y0, x1, y1 = rect
+    cx, cy = (x0 + x1) / 2.0, (y0 + y1) / 2.0
+    s = IO_SLANT_FRAC * (y1 - y0) / 2.0
+    return {"left": (x0 + s, cy), "right": (x1 - s, cy),
+            "top": (cx, y1), "bottom": (cx, y0)}[side]
 
 
 def box_lines(block: dict) -> list[str]:
@@ -200,11 +286,19 @@ def plain_size(blocks: list[dict], u, text_mm=BOX_TEXT_MM):
     pad = u(BOX_PAD_MM)
     pitch = h * mw.MTEXT_LINE_SPACING
     plain = [b for b in blocks if not ports(b)]
-    w_text = max((mw.text_w(ln, h) for b in plain for ln in box_lines(b)),
-                 default=0.0)
-    n_lines = max((len(box_lines(b)) for b in plain), default=1)
-    return (max(w_text + 2 * pad, u(MIN_BOX_W_MM)),
-            max(n_lines * pitch + 2 * pad, 2 * pitch))
+    # each block asks for the SYMBOL its own shape needs round its own
+    # words (issue #74) — a rhombus asking the same question is twice
+    # the box — and the cell is the biggest of them, so the grid is
+    # still one size. Where every block is a process rectangle this is
+    # the widest label and the deepest, exactly as it always was.
+    want = [shape_outer(shape_of(b),
+                        max((mw.text_w(ln, h) for ln in box_lines(b)),
+                            default=0.0) + 2 * pad,
+                        max(len(box_lines(b)), 1) * pitch + 2 * pad)
+            for b in plain]
+    w_box = max((w for w, _h in want), default=2 * pad)
+    h_box = max((hh for _w, hh in want), default=pitch + 2 * pad)
+    return (max(w_box, u(MIN_BOX_W_MM)), max(h_box, 2 * pitch))
 
 
 # -------------------------------------------------- connectors on a unit
@@ -310,8 +404,12 @@ def label_rect(block: dict, rect, u):
     outline runs into the terminal names. With no ports this is the box
     itself, to the byte."""
     deep, _run = _side_needs(ports(block), u)
-    return (rect[0] + deep["left"], rect[1] + deep["bottom"],
-            rect[2] - deep["right"], rect[3] - deep["top"])
+    # and what its own SHAPE leaves of it (issue #74): a rhombus holds
+    # half the box each way, and a label centred on the outline would
+    # run out through the slopes
+    inner = shape_inner(shape_of(block), rect)
+    return (inner[0] + deep["left"], inner[1] + deep["bottom"],
+            inner[2] - deep["right"], inner[3] - deep["top"])
 
 
 def port_geom(block: dict, rect, u) -> list[dict]:
@@ -604,7 +702,8 @@ def _on_segment(pt, p, q, tol=1e-6) -> bool:
     return False
 
 
-def group_reserve(blocks, groups, u, caption_mm=CONN_LABEL_MM):
+def group_reserve(blocks, groups, u, caption_mm=CONN_LABEL_MM,
+                  flow="right"):
     """The room the grid has to leave OUTSIDE the outermost boxes, per
     edge, for the group frames drawn round them (issue #68).
 
@@ -617,7 +716,7 @@ def group_reserve(blocks, groups, u, caption_mm=CONN_LABEL_MM):
     out = {k: 0.0 for k in ("left", "right", "top", "bottom")}
     if not blocks:
         return out
-    places = grid_places(blocks)
+    places = grid_places(blocks, flow)
     rows = max(r for r, _c in places.values()) + 1
     cols = max(c for _r, c in places.values()) + 1
     pad = u(GROUP_PAD_MM)
@@ -641,13 +740,14 @@ def group_reserve(blocks, groups, u, caption_mm=CONN_LABEL_MM):
     return out
 
 
-def _grid(blocks, area, u, text_mm=BOX_TEXT_MM, reserve=None, cells=()):
+def _grid(blocks, area, u, text_mm=BOX_TEXT_MM, reserve=None, cells=(),
+          flow="right"):
     """The geometry of the diagram's grid, or (None, problem).
 
     `cells` are further [row, col] places the grid must span — a symbol
     standing in a cell of its own (issue #73) is not a block, but it
     takes a cell, so the grid has to reach it."""
-    places = grid_places(blocks)
+    places = grid_places(blocks, flow)
     rows = max([r for r, _c in places.values()]
                + [int(r) for r, _c in cells] + [0]) + 1
     cols = max([c for _r, c in places.values()]
@@ -719,12 +819,14 @@ def block_rect(block, cell, u, text_mm=BOX_TEXT_MM, plain=None):
     return (cx - bw / 2.0, cy - bh / 2.0, cx + bw / 2.0, cy + bh / 2.0)
 
 
-def grid_geom(blocks, area, u, text_mm=BOX_TEXT_MM, reserve=None, cells=()):
+def grid_geom(blocks, area, u, text_mm=BOX_TEXT_MM, reserve=None, cells=(),
+              flow="right"):
     """The grid itself, for whoever needs a cell rather than a box."""
-    return _grid(blocks, area, u, text_mm, reserve, cells)
+    return _grid(blocks, area, u, text_mm, reserve, cells, flow)
 
 
-def lay_grid(blocks, area, u, text_mm=BOX_TEXT_MM, reserve=None, cells=()):
+def lay_grid(blocks, area, u, text_mm=BOX_TEXT_MM, reserve=None, cells=(),
+             flow="right"):
     """Box rects for every block, centred in `area`, or (None, problem).
 
     The gaps take whatever room the boxes leave, clamped to the range an
@@ -742,7 +844,7 @@ def lay_grid(blocks, area, u, text_mm=BOX_TEXT_MM, reserve=None, cells=()):
     gaps shrink to pay for it."""
     if not blocks and not cells:
         return {}, None
-    geom, problem = _grid(blocks, area, u, text_mm, reserve, cells)
+    geom, problem = _grid(blocks, area, u, text_mm, reserve, cells, flow)
     if problem:
         return None, problem
     plain = plain_size(blocks, u, text_mm)
@@ -763,7 +865,7 @@ def _edge_point(r, side):
             "top": (cx, r[3]), "bottom": (cx, r[1])}[side]
 
 
-def route(a, b, mode="auto", tol=1e-6):
+def route(a, b, mode="auto", tol=1e-6, shapes=("process", "process")):
     """The polyline an arrow from box `a` to box `b` runs along.
 
     Boxes in one row or one column are joined straight, edge to edge.
@@ -771,27 +873,28 @@ def route(a, b, mode="auto", tol=1e-6):
     along to its centre line, then square into its edge — so every arrow
     on the sheet is horizontal or vertical and two of them crossing is
     visible as a crossing."""
+    sa, sb = shapes
     acx, acy = _centre(a)
     bcx, bcy = _centre(b)
     dx, dy = bcx - acx, bcy - acy
     if abs(dy) <= tol and abs(dx) > tol:
         s = "right" if dx > 0 else "left"
         e = "left" if dx > 0 else "right"
-        return [_edge_point(a, s), _edge_point(b, e)]
+        return [shape_edge(sa, a, s), shape_edge(sb, b, e)]
     if abs(dx) <= tol and abs(dy) > tol:
         s = "top" if dy > 0 else "bottom"
         e = "bottom" if dy > 0 else "top"
-        return [_edge_point(a, s), _edge_point(b, e)]
+        return [shape_edge(sa, a, s), shape_edge(sb, b, e)]
     if mode == "vh":
         s = "top" if dy > 0 else "bottom"
-        p0 = _edge_point(a, s)
+        p0 = shape_edge(sa, a, s)
         e = "left" if dx > 0 else "right"
-        p2 = _edge_point(b, e)
+        p2 = shape_edge(sb, b, e)
         return [p0, (p0[0], p2[1]), p2]
     s = "right" if dx > 0 else "left"
-    p0 = _edge_point(a, s)
+    p0 = shape_edge(sa, a, s)
     e = "bottom" if dy > 0 else "top"
-    p2 = _edge_point(b, e)
+    p2 = shape_edge(sb, b, e)
     return [p0, (p2[0], p0[1]), p2]
 
 
@@ -1203,9 +1306,18 @@ def claims(spec: dict) -> list[str]:
     out = []
     for b in spec.get("blocks") or []:
         out += [ln for ln in box_lines(b) if ln.strip()]
+        # a step NUMBER is what the procedure's own text refers to
+        # (issue #74), so a dropped one leaves the reader nothing to
+        # follow and nothing else on the sheet carries it
+        if str(b.get("step") or "").strip():
+            out.append(str(b["step"]).strip())
     for c in spec.get("connectors") or []:
         if c.get("label"):
             out.append(str(c["label"]))
+        # the OUTCOME at a branch: which way the reader goes out of a
+        # question, which the line itself cannot say
+        if str(c.get("outcome") or "").strip():
+            out.append(str(c["outcome"]).strip())
     # a unit's connectors and the terminals a wire reaches (issue #70):
     # the designation and every name printed beside a connection point —
     # on an interconnection diagram they are what the reader follows
@@ -1344,6 +1456,10 @@ def problems(m: dict) -> list[str]:
                        f"{seen[drg]}'s — two sheets cannot share a number")
         elif drg:
             seen[drg] = who
+        flow = str(spec.get("flow") or "right")
+        if flow not in FLOWS:
+            out.append(f'{who}: states "flow": "{flow}" — one of '
+                       f'{", ".join(FLOWS)}')
         blocks = spec.get("blocks") or []
         if not blocks and not (spec.get("symbols") or []):
             out.append(f"{who}: states no blocks — a diagram sheet with no "
@@ -1366,6 +1482,19 @@ def problems(m: dict) -> list[str]:
                                    or len(at) != 2):
                 out.append(f'{who}: block "{bid}" states "at": {at!r} — a '
                            "grid place is [row, col]")
+            shape = shape_of(b)
+            if shape not in SHAPES:
+                out.append(f'{who}: block "{bid}" states "shape": '
+                           f'"{shape}" — one of {", ".join(SHAPES)}')
+            elif shape != "process" and b.get("ports"):
+                out.append(f'{who}: block "{bid}" is a {shape} and has '
+                           "connectors — a connector stands on a unit's "
+                           "own outline, which a flow-chart symbol has "
+                           "not got")
+            if b.get("step") is not None and not str(b["step"]).strip():
+                out.append(f'{who}: block "{bid}" states an empty "step" '
+                           "— a step number is what the procedure's own "
+                           "text refers to")
             if "." in bid and b.get("ports"):
                 out.append(f'{who}: block "{bid}" has connectors and a dot '
                            "in its id — a wire names a terminal "
@@ -1438,6 +1567,20 @@ def problems(m: dict) -> list[str]:
             if rmode not in ROUTES:
                 out.append(f'{who}: a connector states "route": '
                            f'"{rmode}" — one of {", ".join(ROUTES)}')
+            # AN OUTCOME IS A WAY OUT OF A QUESTION (issue #74): on any
+            # other line it names nothing the reader has to choose
+            if str(c.get("outcome") or "").strip():
+                src = next((b for b in blocks
+                            if str(b.get("id") or "") == str(c.get("from"))),
+                           None)
+                if src is None or shape_of(src) != "decision":
+                    out.append(
+                        f'{who}: the connector {c.get("from")} -> '
+                        f'{c.get("to")} states "outcome": '
+                        f'"{c.get("outcome")}" and does not leave a '
+                        "decision — an outcome labels the branch out of a "
+                        "question, and anywhere else it reads as a choice "
+                        "the reader does not have")
         for p in spec.get("panels") or []:
             at = p.get("at", "right")
             if at not in REGIONS:

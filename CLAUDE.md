@@ -1039,6 +1039,49 @@ co-author line to git commits.
   (diagram.table_problems). A sheet that states no tables is the sheet
   it always was, byte for byte. samples/sample_tables.py draws a 14-way
   pin-out and an 8-step state table on A3 landscape.
+  AND A PROCEDURE IS DRAWN WITH THE SHAPES IT IS READ BY (issue #74,
+  ISO 5807): a reader of flow charts reads the SHAPE before the words —
+  a rhombus is a question, a rounded end is where the chart starts or
+  stops — and a diagram sheet had uniform rectangles and nothing else,
+  so a decision could not be drawn as a decision and its branches could
+  not be labelled as outcomes. A block states `"shape"`: `process` (the
+  default, the box every block has always been, to the byte),
+  `terminator`, `decision` or `io`. ISO 5807 fixes the SHAPES and not
+  their proportions: the terminator's semicircular ends and the
+  parallelogram's lean (diagram.IO_SLANT_FRAC) are the usual
+  drawing-office figures, from secondary sources rather than the
+  standard's own text, and the code says so (interp.).
+  The symbol is sized from its own LABEL and not the other way round
+  (diagram.shape_outer / shape_inner): a rhombus inscribed in a box has
+  half its width and half its height, so a decision asking the same
+  question needs twice the box — and the GRID is still ONE cell for
+  every block, which is what keeps the symbols comparable and the flow
+  lines meeting them square. A flow line meets the SYMBOL and not the
+  box round it (diagram.shape_edge): a rhombus's four side mid-points
+  are its own vertices, a terminator's are the extreme of each end arc
+  and the middle of each straight, and a parallelogram's SLOPING sides
+  are met half a lean in — while its top and bottom are met on the
+  column's own centre line, because leaning those would draw every
+  vertical arrow on the sheet as a slope.
+  A connector out of a decision states an `"outcome"` (YES, NO, PASS,
+  HOLD), placed at the BRANCH — beside the leg where it leaves the
+  question, which is where it says which way the reader goes. Out in
+  the middle of a long run it reads as the name of the line, which is
+  what a connector's own `label` is. A block states an optional
+  `"step"`, the number the written procedure refers to it by, standing
+  beside its own symbol (the inside is the label's, and a rhombus has
+  no corner to spare) and claimed like every other annotation; a step
+  number with nowhere clear to stand is a FAULT naming the block. The
+  sheet's own `"flow"` is `right` (every diagram drawn before this) or
+  `down`, which is how a procedure is read.
+  The value check claims every step number and outcome — the manifest
+  IS the drawing — and the lock refuses an unknown shape, a flow-chart
+  symbol with connectors on it (a connector stands on a unit's outline,
+  which a flow-chart symbol has not got), an unknown flow, and an
+  outcome on a line that does not leave a decision. A sheet that states
+  no shapes is the sheet it always was, byte for byte.
+  samples/sample_flowchart.py draws an eleven-symbol inspection
+  procedure with one decision and both branches on A3 portrait.
   /draw asks for no analysis and runs no projection when the manifest
   states nothing but diagrams; one that draws nothing at all says so.
   samples/sample_diagram.py draws and plots a complete one.
