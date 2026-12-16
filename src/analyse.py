@@ -160,7 +160,7 @@ def main() -> None:
         argv = argv[:i]
     if not argv:
         die("usage: analyse.py <model_dir> [assembly.FCStd] "
-            "[--parts f.FCStd ...]")
+            "[--out <name>] [--no-assembly] [--parts f.FCStd ...]")
     model_dir = Path(argv[0]).resolve()
     if not model_dir.is_dir():
         die(f"not a directory: {model_dir}")
@@ -191,7 +191,11 @@ def main() -> None:
     md = to_markdown(data)
     (REPORTS_DIR / "analysis.md").write_text(md)
     print(md)
-    print(f"written: {out_json} and reports/analysis_{stamp}.json")
+    # THE MESSAGE NAMES THE FILE IT WROTE (issue #60): the stamped name was
+    # composed again for the message, so `--out <name>` printed a path that
+    # does not exist — and a drawing set copies that path into each
+    # manifest's `analysis`, which is what /draw and the lock then read.
+    print(f"written: {out_json} and {copy}")
 
 
 if __name__ == "__main__":
