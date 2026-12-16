@@ -1466,6 +1466,28 @@ co-author line to git commits.
   On the project's own set that took four part sheets' crossings of
   their own views from 66, 11, 8 and 1 to 5, 10, 3 and 0, and the
   assembly's from 150 to 126, and changed nothing else.
+  AND OFF ANOTHER LABEL'S LINE (issue #77): the reading gap two labels
+  need to read as TWO — the one layout_check has measured as
+  `labels-read-as-one` since issue #59 — was asked by the callout
+  ladder's LAST RESORT and by nothing else, so a "THRU" note was placed
+  1.87 mm to the right of the `%%c50` beside it, printed "%%c50 THRU" —
+  a bore the part does not have — and /export then refused the sheet
+  with no lever able to move either one. `Layout.reads_as_one` holds
+  that question now (which label standing on this one's LINE it would
+  be read on with, or None) and the ladder asks it of EVERY rung, the
+  DIAMETER LEADER's own fallback included: that fallback drops a
+  stranger into somebody else's callout column and had only
+  `anno_clearance`, which is a DISTANCE and says nothing about
+  direction. A picture is not a word, so the pipeline's own pictorial
+  box is not read on into (Layout.READ_IGNORE; a label UNDER it is
+  `annotation-hidden`, which is a different fault). The LAST RESORT is
+  still the one rung allowed to fail the gap — a callout the vendor
+  never sees is worse than one that is hard to read — so the least-bad
+  rung is chosen twice over, the rungs that KEEP the gap first and only
+  then the ones that do not, and a callout drawn on another label's
+  line is NAMED with its neighbour and its levers (a shorter note, the
+  arrow moved, the other view, a bigger sheet). A sheet with no label
+  on another's line is the sheet it always was, byte for byte.
 - THE LAYOUT CHECK (issue #22, src/layout_check.py, run inside /draw):
   what the manifest states is the value check's business; this one reads
   how the sheet LOOKS, off the finished .musa, because the engine only

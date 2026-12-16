@@ -1959,6 +1959,42 @@ class Layout:
         return any(self._overlap(r, c[:4], pad) for c in self.claims
                    if c[5] not in ignore)
 
+    # what reads_as_one never counts: claims that are not LABELS — the
+    # drawing's own ink, a view, a reservation, a slot kept for a frame,
+    # and the pipeline's own pictorial box, which is a PICTURE: a label
+    # beside it cannot be read on with it, because there are no words
+    # there to read on into (a leader or a label UNDER it is hidden, and
+    # layout_check reports that as leader-hidden / annotation-hidden)
+    READ_IGNORE = ("line", "view", "reserved", "slot", "pictorial")
+
+    def reads_as_one(self, r, h, ignore=()):
+        """Which label standing on this one's LINE it would be read as
+        part of, or None (issues #59, #77).
+
+        Crowding is measured in every direction at the clearance two
+        blocks of text need; along a line the eye runs from one to the
+        next, so the gap there is a READING gap and it scales with the
+        letters (layout_check.READ_GAP_FRAC). A `%%c50` dropped 1.87 mm
+        from the `THRU` of the bore beside it prints as `%%c50 THRU` — a
+        bore the part does not have — and the plain clearance every claim
+        keeps is nowhere near enough to stop it.
+
+        `h` is the text's own height, `ignore` further claim kinds the
+        caller may stand on (a view caption it is allowed to overprint).
+        """
+        read_clear = max(self.ctx.mm(0.8), ANNO_READ_FRAC * h)
+        wide = layout_check.READ_GAP_FRAC * h
+        if wide <= read_clear:
+            return None           # the plain clearance already covers it
+        grown = (r[0] - wide, r[1], r[2] + wide, r[3])
+        skip = tuple(self.READ_IGNORE) + tuple(ignore)
+        for c in self.claims:
+            if c[5] in skip:
+                continue
+            if self._overlap(grown, c[:4], 0.0):
+                return c[4]
+        return None
+
     def hits(self, r, kinds=("line",)) -> bool:
         """Touch test against one class of claims only (no clearance pad) —
         used to keep leaders from running ALONG dimension ink."""
@@ -3248,6 +3284,19 @@ def dim_circles(ctx, layout, job, off, suppress=(), limit=4, lfac=1.0,
                     if strict:
                         if layout.anno_clearance(ink) < ANNO_READ_FRAC * h:
                             continue
+                        # ...and not on the LINE of a label already
+                        # there (issue #77). Clearance is a DISTANCE and
+                        # says nothing about direction: a %%c50 dropped
+                        # 1.87 mm to the right of the THRU of the bore
+                        # beside it stood a comfortable 1.87 mm from
+                        # every claim and printed "%%c50 THRU", a bore
+                        # the part does not have. The ladder asks what
+                        # layout_check asks (labels-read-as-one) — as
+                        # place_callouts has since issue #59, while this
+                        # fallback, which drops a stranger into the
+                        # callout column, did not.
+                        if layout.reads_as_one(ink, h):
+                            continue
                         if geom and view_ink_crossings(ctx, geom, tip,
                                                        (kx, ky)):
                             continue
@@ -3257,6 +3306,9 @@ def dim_circles(ctx, layout, job, off, suppress=(), limit=4, lfac=1.0,
                         # pointed at, on both views of a real sheet.
                         if geom and label_on_geom(ctx, geom, ink):
                             continue
+                    # asked BEFORE the claim is made, or the label
+                    # would be found to read as one with itself
+                    reads = layout.reads_as_one(ink, h)
                     r = layout.place([(ink[0], ink[1])], ink[2] - ink[0],
                                      ink[3] - ink[1], f"dim-{label}")
                     if r is not None:
@@ -3265,6 +3317,19 @@ def dim_circles(ctx, layout, job, off, suppress=(), limit=4, lfac=1.0,
                                 f"dim-label-on-ink: {label} prints over the "
                                 f"view it points into; no knee on this sheet "
                                 f"keeps its value clear of the part")
+                        if reads:
+                            # no rung on this sheet keeps it off the line
+                            # of another label, so it is drawn where it
+                            # reads least badly and the sheet says what
+                            # that costs (issue #77)
+                            layout.faults.append(
+                                f"dim-label-reads-as-one: {label} prints on "
+                                f"the same line as {reads!r}, near enough "
+                                "to read as one callout — dimension this "
+                                "feature with a callout of its own "
+                                "(`callouts` with `suppress_radii`), "
+                                "shorten the note beside it, or give the "
+                                "sheet a bigger paper")
                         recs.append(mw.leader(tip, (kx, ky), label, h,
                                          props=mw.P_ANNO))
                         _claim_leader_ink(ctx, layout, tip, (kx, ky),
@@ -3719,7 +3784,7 @@ def place_callouts(ctx, layout, callouts, view_jobs, offs, reserve=None,
         # never less than the 0.8 mm every claim keeps
         read_clear = max(ctx.mm(0.8), ANNO_READ_FRAC * h)
 
-        def fits(ink, over_caption):
+        def fits(ink, over_caption, reading=True):
             r = (ink[0], ink[1], ink[2], ink[3])
             if not (layout.inside(r) and not layout.collides(
                     r, ignore=("caption",) if over_caption else (),
@@ -3730,14 +3795,17 @@ def place_callouts(ctx, layout, callouts, view_jobs, offs, reserve=None,
             # overlap, and along a LINE the eye needs more — it runs
             # from one label to the next and reads them as a sentence.
             # So the gap is asked for sideways only, which is where a
-            # neighbour sharing this line is.
-            wide = layout_check.READ_GAP_FRAC * h
-            if wide <= read_clear:
-                return True
-            return not layout.collides(
-                (r[0] - wide, r[1], r[2] + wide, r[3]),
-                ignore=("line", "view", "reserved", "slot")
-                + (("caption",) if over_caption else ()), pad=0.0)
+            # neighbour sharing this line is. Layout.reads_as_one holds
+            # that question, because the diameter leader asks it too
+            # (issue #77). `reading` turns it off for the LAST RESORT,
+            # where a callout the vendor never sees would be worse.
+            return not reading or not layout.reads_as_one(
+                r, h, ignore=("caption",) if over_caption else ())
+
+        # the reading-gap neighbour of the rung actually taken, if any:
+        # the ladder refuses one, so this is only ever set on the last
+        # resort, and it is what the fault below names (issue #77)
+        taken: dict = {}
 
         def try_rung(dy, kdx, last_resort=False, over_caption=False,
                      strict=False):
@@ -3758,12 +3826,26 @@ def place_callouts(ctx, layout, callouts, view_jobs, offs, reserve=None,
             first = lines[0]["text"]
             first_sym = lines[0].get("sym")
             ink = stack_ink(lines_, x1, knee)
+            # A LABEL ON THE LINE OF ANOTHER READS AS ONE WITH IT
+            # (issue #77). The ladder asked `layout.place`, which keeps
+            # the clearance two blocks of ink need and says nothing
+            # about DIRECTION, so a note dropped 1.87 mm to the right of
+            # a `%%c50` printed "%%c50 THRU" — a bore the part does not
+            # have — and only the layout check said so. The question
+            # layout_check asks is asked here, and the LAST RESORT is
+            # the one rung allowed to fail it, because a callout the
+            # vendor never sees is worse than one that is hard to read.
+            reads = layout.reads_as_one(
+                ink, h, ignore=("caption",) if over_caption else ())
+            if reads and not last_resort:
+                return None
             r = layout.place([(ink[0], ink[1])], ink[2] - ink[0],
                              ink[3] - ink[1], label,
                              ignore=("caption",) if over_caption else ())
             if r is None:
                 layout.unresolved.pop()
                 return None
+            taken["reads"] = reads
             # a first-line glyph would sit under the leader's own text,
             # so render such a line ourselves (empty leader content)
             recs.append(mw.leader(tip, knee, "" if first_sym else first, h,
@@ -3833,16 +3915,22 @@ def place_callouts(ctx, layout, callouts, view_jobs, offs, reserve=None,
             # vendor never sees is worse than one whose leader crosses
             # another, and the layout check reports it on the finished
             # sheet either way (issue #18)
+            # the rungs that keep the reading gap first, and only then
+            # the ones that do not: the gap is worth a crossing, but it
+            # is not worth losing the callout (issue #77)
             best = None
-            for dy, kdx in rungs:
-                knee, x1, tip, lines_ = rung(dy, kdx)
-                if not _leader_path_clear(ctx, layout, tip, knee):
-                    continue
-                if not fits(stack_ink(lines_, x1, knee), True):
-                    continue
-                score_, along, crosses = harm_of(knee, tip, knee[1])
-                if best is None or score_ < best[0]:
-                    best = (score_, dy, kdx, along, crosses)
+            for reading in (True, False):
+                for dy, kdx in rungs:
+                    knee, x1, tip, lines_ = rung(dy, kdx)
+                    if not _leader_path_clear(ctx, layout, tip, knee):
+                        continue
+                    if not fits(stack_ink(lines_, x1, knee), True, reading):
+                        continue
+                    score_, along, crosses = harm_of(knee, tip, knee[1])
+                    if best is None or score_ < best[0]:
+                        best = (score_, dy, kdx, along, crosses)
+                if best is not None:
+                    break
             if best is not None:
                 _, dy, kdx, along, crosses = best
                 placed = try_rung(dy, kdx, last_resort=True,
@@ -3863,6 +3951,16 @@ def place_callouts(ctx, layout, callouts, view_jobs, offs, reserve=None,
                     f"{label}: its leader {why} — no knee on this sheet "
                     "avoids it. Move the callout's arrow (`at`), put it on "
                     "the other view, or make room beside this one")
+        if taken.get("reads"):
+            # the last resort took a rung on another label's line
+            # (issue #77): drawn, and said out loud, because printed the
+            # two read as one callout
+            layout.faults.append(
+                f"{label}: it prints on the same line as "
+                f"{taken['reads']!r}, near enough to read as one callout "
+                "— no knee on this sheet keeps it off. Shorten the note, "
+                "move its arrow (`at`), put it on the other view, or give "
+                "the sheet a bigger paper")
         if placed is not None:
             knee_x, ky = state["knee"]
             x1 = state["x1"]

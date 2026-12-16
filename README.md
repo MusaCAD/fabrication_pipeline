@@ -169,7 +169,13 @@ detail that the band cannot hold goes there instead of failing the sheet.
   together with the sight arrow beside it; and two labels sharing a line
   need the wider gap two callouts need to read apart, because along a
   line the eye runs from one to the next and a diameter beside a THRU
-  prints as one callout naming a bore the part does not have.
+  prints as one callout naming a bore the part does not have. The
+  callout ladder keeps that gap at every rung and so does the diameter
+  leader's own fallback, which drops a stranger into somebody else's
+  column; a label on another's line is drawn only as a last resort —
+  a callout the vendor never sees is worse than one that is hard to
+  read — and is then named with its neighbour and what can be done
+  about it.
 - A part no view shows — a screw inside a plug and behind the cut plane, a
   pin in a boss, a fastener at an angle the section's one plane misses —
   is cut WHERE IT IS: a local (broken-out) section through a region of the

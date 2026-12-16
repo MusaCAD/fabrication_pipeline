@@ -5,6 +5,35 @@ All notable changes to this project. Versions follow
 when the drawing output or the manifest format gains something, the patch
 number for fixes.
 
+## v0.37.0 — 2026-12-16
+
+A callout keeps off another label's line, and the check stays.
+
+### Fixed
+
+- **A callout placed where it reads as one with its neighbour**
+  ([#77](https://github.com/MusaCAD/fabrication_pipeline/issues/77)).
+  A "THRU" note was placed 1.87 mm to the right of the `%%c50` beside
+  it and printed `%%c50 THRU` — a bore the part does not have. The
+  layout check reported it as `labels-read-as-one` (#59) and /export
+  refused the sheet, with nothing in the manifest able to move either
+  label: the ENGINE asked that question only in the callout ladder's
+  last resort, and the diameter leader's own fallback — which drops a
+  stranger into somebody else's callout column — asked only
+  `anno_clearance`, a distance that says nothing about direction.
+  `Layout.reads_as_one` holds the question now (which label standing on
+  this one's LINE it would be read on with, or None) and every rung of
+  both ladders asks it. A picture is not a word, so the pipeline's own
+  pictorial box is not read on into (`Layout.READ_IGNORE`); a label
+  under it is `annotation-hidden`, which is a different fault. The last
+  resort is still the one rung allowed to fail the gap — a callout the
+  vendor never sees is worse than one that is hard to read — so the
+  least-bad rung is chosen twice over, the rungs that keep the gap
+  first and only then the ones that do not, and a callout drawn on
+  another label's line is named with its neighbour and its levers.
+  A sheet with no label on another's line is the sheet it always was,
+  byte for byte.
+
 ## v0.36.0 — 2026-12-16
 
 A balloon's leader keeps off the sheet's own letters, and does not only
