@@ -69,6 +69,17 @@ the engine's opinion of the sheet does not come into it. What it reports:
                     boundary (issue #55) — a cut area smaller than the
                     pattern's pitch prints as a bare outline, which a
                     reader takes for a hole;
+  annotation-hidden a LABEL or a sight arrow under the pictorial, whose
+                    stamped image is opaque (issue #56): leader-hidden
+                    asked about leaders only, so the cutting plane's
+                    letter printed nowhere and nothing said so. Never
+                    waivable, as leader-hidden is not;
+  label-inside-detail
+                    a label standing inside the boundary circle of a
+                    detail view that is not its own (issue #62) — the
+                    cutting plane's letter inside an enlargement at the
+                    far end of the sheet reads as naming what the detail
+                    shows;
   text-off-sheet    text outside the drawing area altogether;
   leaders-parallel  two leaders closer than 2 mm and running together (a
                     WARNING: it reads badly but says nothing false).
@@ -512,7 +523,7 @@ SYMBOL_KINDS = ("POLYLINE", "CIRCLE", "ARC", "HATCH")
 
 def check_sheet(musa_text: str, draw_area, unit_mm=1.0, table_band=None,
                 where="", boxes=(), blocks=(), furniture=(),
-                cells=()) -> list[dict]:
+                cells=(), details=(), labels=()) -> list[dict]:
     """Every layout fault this sheet carries.
 
     `draw_area` is the sheet's own drawing area and `unit_mm` how many
@@ -536,6 +547,16 @@ def check_sheet(musa_text: str, draw_area, unit_mm=1.0, table_band=None,
     this the band was furniture whole, so a section drawn down through
     the vendor's parts list read as the list's own rules.
 
+    `details` is each detail view's boundary circle as
+    (cx, cy, r, label) and `labels` the pipeline's OWN labels as
+    (ink, text) — the view captions, the cutting plane's letters, a
+    detail's letter on the view it came from. Neither is on the sheet:
+    a circle is a circle, and nothing in the file says which one bounds
+    an enlargement or which text names a view. The engine knows, as it
+    knows its own furniture (issue #47), so it says so — and a letter
+    standing inside somebody else's detail circle is then a fault
+    (issue #62).
+
     `cells` is the parts table's own cells as (column, rect)
     (musa_writer.parts_cell_rects): a cell whose text is wider than its
     column is read back here (issue #48). The writer already knew — it
@@ -556,13 +577,18 @@ def check_sheet(musa_text: str, draw_area, unit_mm=1.0, table_band=None,
                 return name
         return None
 
-    def is_furniture(rect):
+    def is_furniture(rect, with_boxes=True):
         if rect is None:
             return False
         if table_band is not None and overlaps(rect, table_band):
             return True
         if on_block(rect):
             return True
+        if not with_boxes:
+            # the pictorial's own frame and the image inside it are the
+            # pipeline's, but a LABEL that fell in there is not: it is
+            # the drawing's, and it does not print (issue #56)
+            return False
         pad = u(1.5)
         return any(b[0] - pad <= rect[0] and rect[2] <= b[2] + pad
                    and b[1] - pad <= rect[1] and rect[3] <= b[3] + pad
@@ -1037,7 +1063,72 @@ def check_sheet(musa_text: str, draw_area, unit_mm=1.0, table_band=None,
             f"hatch line — its own pattern falls "
             f"{pitch * unit_mm:.1f} mm apart, so it prints as a bare "
             "outline and reads as a hole")
+
+    # 13. an ANNOTATION under the pictorial (issue #56). The stamped
+    #     image is opaque, and `leader-hidden` asks about leaders only —
+    #     so a cutting plane's letter and most of its arrowhead printed
+    #     nowhere at all, and the section's own name was missing from
+    #     the view it is cut from, with every check clean. The box is
+    #     placed before the plane is drawn, which is the engine's half
+    #     of this; here it is read off the finished sheet.
+    for tr in recs:
+        if tr.kind not in TEXT_KINDS:
+            continue
+        ink = text_ink(tr)
+        body = unescape(tr.content).strip()
+        # NOT `texts`: a label that fell inside the pictorial box is read
+        # as the pipeline's own furniture there (it is inside a box the
+        # pipeline drew), which is exactly the text this asks about
+        if ink is None or not body or not in_area(ink) \
+                or is_furniture(ink, with_boxes=False):
+            continue
+        for b in boxes:
+            lost = (min(ink[2], b[2]) - max(ink[0], b[0]),
+                    min(ink[3], b[3]) - max(ink[1], b[1]))
+            if min(lost) <= 0.0:
+                continue
+            frac = (lost[0] * lost[1]) / max(1e-9, (ink[2] - ink[0])
+                                             * (ink[3] - ink[1]))
+            add("annotation-hidden",
+                f"the label {body[:24]!r} is under the pictorial, which "
+                f"is stamped over it: {frac * 100:.0f}% of it is not "
+                "printed at all", waivable=False)
+            break
+    for a, b in arrows:
+        for bx in boxes:
+            if inside_run(a, b, bx) > u(HIDDEN_MM):
+                add("annotation-hidden",
+                    "the cutting plane's sight arrow at "
+                    f"{a[0] * unit_mm:.0f}, {a[1] * unit_mm:.0f} mm runs "
+                    "under the pictorial, which is stamped over it",
+                    waivable=False)
+                break
+
+    # 14. a label standing inside somebody else's DETAIL circle (issue
+    #     #62). The island is placed before the cutting plane is drawn
+    #     too, so the plane's letter ended up inside the boundary circle
+    #     of an enlargement at the other end of the sheet, where it
+    #     reads as naming what the detail shows.
+    for cx, cy, rad, dlabel in details:
+        cap = detail_caption_text(dlabel)
+        for ink, body in labels:
+            body = str(body).strip()
+            if not body or body == dlabel or body.startswith(cap):
+                continue                  # the detail's own letter/caption
+            mid = ((ink[0] + ink[2]) / 2.0, (ink[1] + ink[3]) / 2.0)
+            if math.dist(mid, (cx, cy)) > rad:
+                continue
+            add("label-inside-detail",
+                f"the label {body[:24]!r} stands inside the boundary of "
+                f"detail {dlabel}, so it reads as part of the "
+                "enlargement — and the detail draws nothing it names")
     return out
+
+
+def detail_caption_text(label: str) -> str:
+    """What a detail's own caption starts with, so it is not read as a
+    stranger inside its own circle."""
+    return f"DETAIL {label}"
 
 
 def _text_h(r: Rec) -> float:

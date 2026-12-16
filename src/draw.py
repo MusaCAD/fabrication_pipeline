@@ -1416,6 +1416,12 @@ def place_detail_view(ctx, layout, part, spec, parent_job, parent_off,
     # boundary: the detail is bounded by the same circle that marks it on
     # the parent view (ISO 128-34 continuous thin line)
     recs.append(mw.circle((cx, cy), rk))
+    # the island's own boundary, for the finished sheet to be read against
+    # (issue #62): a label standing inside a circle that is not its own
+    # reads as part of that enlargement, and nothing on the sheet itself
+    # says which circle is a detail's
+    ctx._detail_circles = list(getattr(ctx, "_detail_circles", [])) + [
+        (cx, cy, rk, label)]
     return recs, job, off
 
 
@@ -5454,6 +5460,55 @@ def arrowhead(tip, direction, size, props=mw.P):
     return mw.hatch([[tip, p1, p2]], "SOLID", props=props)
 
 
+class _ClaimProbe:
+    """A stand-in for Layout that records what a routine WOULD claim and
+    draws nothing (issues #56, #62).
+
+    The cutting plane is drawn AFTER the pictorial box and the detail
+    islands are placed, so when they looked for room the plane's
+    overshoot, its sight arrows and its letters were not on the sheet
+    yet: the box went to the top left of the drawing area, over the "A"
+    the plane had yet to draw, and the stamped image — which is opaque —
+    printed over the letter. Running cutting_plane against this probe
+    asks it where its ink will be, without duplicating a line of its
+    geometry."""
+
+    def __init__(self):
+        self.rects: list = []
+        self.keep_off: list = []
+        self.labels: list = []
+
+    def claim(self, r, label, kind="anno"):
+        # the MARKS, not the cut line: the line is ink the sheet draws
+        # across the view and the island has always been placed clear of
+        # the views themselves, while the arrows and the letters stand
+        # OUTSIDE the outline, which is exactly where room is looked for
+        if str(label).startswith(("cutarrow-", "cutlabel-")):
+            self.rects.append((r[0], r[1], r[2], r[3]))
+
+
+def cut_view_frac(spec, front_view, projection) -> float:
+    """Where along the view the cutting plane goes, in the VIEW's own
+    axis: the manifest states it in the world axis, and the view flips it
+    when the shared axis vector points down a negative world direction."""
+    frac = (spec or {}).get("offset_frac", 0.5)
+    d, u = VIEW_DIRS[front_view]
+    axis_vec = u if projection == "below" else cross(d, u)
+    return 1.0 - frac if sum(axis_vec) < 0 else frac
+
+
+def cutting_plane_zones(ctx, front_job, f_off, label="A",
+                        projection="below", frac=0.5) -> list:
+    """The rects cutting_plane will claim — its line band, its sight
+    arrows and its letters — before any of it is drawn (issues #56, #62).
+
+    Handed to pictorial_box and place_detail_view as `zones`, so neither
+    takes a spot the section's own name is about to stand in."""
+    probe = _ClaimProbe()
+    cutting_plane(ctx, probe, front_job, f_off, label, projection, frac)
+    return probe.rects
+
+
 def cutting_plane(ctx, layout, front_job, f_off, label, projection="below",
                   frac=0.5):
     """ISO-style cutting plane: Center-linetype line across the view with
@@ -7616,7 +7671,9 @@ def sheet_quality(ctx, layout):
         boxes=[b for b in (getattr(ctx, "_pictorial_box", None),) if b],
         blocks=getattr(ctx, "blocks", ()),
         furniture=getattr(ctx, "furniture", ()),
-        cells=getattr(ctx, "_table_cells", ()))
+        cells=getattr(ctx, "_table_cells", ()),
+        details=getattr(ctx, "_detail_circles", ()),
+        labels=list(layout.labels))
     return (len(layout_check.faults(found)), leader_quality(layout))
 
 
@@ -7857,6 +7914,15 @@ def _compose_part_sheet(m, part, proj, dx=0.0, reserve=None,
     zones = [view_zone(ctx, part, v, j,
                        offs[v if v in offs else "section"])
              for v, j in view_jobs.items()]
+    # WHAT THE PLANE IS ABOUT TO DRAW (issues #56, #62): the cutting
+    # plane's strokes, sight arrows and letters are drawn further down,
+    # so the pictorial box and the detail island used to look for room
+    # over ink that was not there yet — and the stamp is opaque.
+    if section:
+        zones = zones + cutting_plane_zones(
+            ctx, front, offs["front"], part["section"].get("label", "A"),
+            projection, cut_view_frac(part["section"], part["front_view"],
+                                      projection))
     ctx._stamp_stem = part["part_id"]
     if part.get("pictorial", True):
         box_recs, stamp_rect = pictorial_box(ctx, layout,
@@ -7945,13 +8011,9 @@ def _compose_part_sheet(m, part, proj, dx=0.0, reserve=None,
 
     if section:
         label = part["section"].get("label", "A")
-        frac = part["section"].get("offset_frac", 0.5)
         # world-axis frac -> view frac: flip when the shared axis vector
         # points along a negative world direction
-        d, u = VIEW_DIRS[part["front_view"]]
-        axis_vec = u if projection == "below" else cross(d, u)
-        if sum(axis_vec) < 0:
-            frac = 1.0 - frac
+        frac = cut_view_frac(part["section"], part["front_view"], projection)
         cut_recs, cut_segs, cut_arrows = cutting_plane(
             ctx, layout, front, offs["front"], label, projection, frac)
         ctx.entities += cut_recs
@@ -8145,6 +8207,10 @@ def _compose_part_sheet(m, part, proj, dx=0.0, reserve=None,
         ctx.entities += place_bend_table(ctx, layout, part, rows_h)
     ctx.entities += place_variants_table(ctx, layout, part, rows_h)
     notes = part.get("fab_notes", []) + part.get("extra_notes", [])
+    # the pipeline's OWN labels, as INK: the view captions, the cutting
+    # plane's letters, a detail's letter on the view it came from. The
+    # finished sheet does not say which text names a view (issue #62).
+    ctx._own_labels = list(layout.labels)
     ctx.entities += place_notes(ctx, layout, notes, rows_h)
     return ctx, replaced, layout
 
@@ -8323,6 +8389,7 @@ def continuation_sheet(m, asm, rows, analysis, sheet_of, details=(),
     layout.unresolved.extend(overflow)
     ctx._stamp_rect = None                # a continuation sheet has none
     ctx._stamp_stem = ""
+    ctx._own_labels = list(layout.labels)
     return ctx, replaced, layout.report()
 
 
@@ -8478,6 +8545,17 @@ def build_assembly_sheet(m, proj, asm=None, tag="assembly"):
     ctx._table_cells = mw.parts_cell_rects(
         ctx, round(rows_h / (mw.PARTS_ROW_H * ctx.t)))
     layout.claim(ctx._table_band, "parts-rows", "reserved")
+    # WHAT THE PLANE IS ABOUT TO DRAW (issues #56, #62): the pictorial box
+    # and the detail islands are placed here and the cutting plane is drawn
+    # further down, so both used to look for room over the plane's own
+    # overshoot, sight arrows and letters. The stamp is opaque and the
+    # island carries its own boundary, so either one swallows the letter
+    # that names the section on the view it is cut from.
+    if section is not None:
+        zones = zones + cutting_plane_zones(
+            ctx, front, offs["front"], sec_spec.get("label", "A"),
+            projection, cut_view_frac(sec_spec, asm["front_view"],
+                                      projection))
     # EVERY SHEET OF A SET SHOWS ITS OWN ARTICLE (issue #52): the sheet
     # records the stem it was drawn for, and sheets.json names THAT file,
     # so what /export stamps is what the layout reserved room for.
@@ -8552,11 +8630,7 @@ def build_assembly_sheet(m, proj, asm=None, tag="assembly"):
     hatch_report = {}
     if section is not None:
         label = sec_spec.get("label", "A")
-        frac = sec_spec.get("offset_frac", 0.5)
-        d, u = VIEW_DIRS[asm["front_view"]]
-        axis_vec = u if projection == "below" else cross(d, u)
-        if sum(axis_vec) < 0:
-            frac = 1.0 - frac
+        frac = cut_view_frac(sec_spec, asm["front_view"], projection)
         cut_recs, cut_segs, cut_arrows = cutting_plane(
             ctx, layout, front, offs["front"], label, projection, frac)
         ctx.entities += cut_recs
@@ -8951,6 +9025,7 @@ def build_assembly_sheet(m, proj, asm=None, tag="assembly"):
                                if local_key(sp) in local_src],
             "details": [str(s.get("label", "B")) for s in detail_specs_list],
             "section": section is not None}
+    ctx._own_labels = list(layout.labels)
     sheets = [(ctx, replaced, layout.report(), meta)]
     if rest_rows or later:
         n_sheets = max(2, table_report["sheets"])
@@ -8974,7 +9049,9 @@ def sheet_layout_check(ctx, path: Path, waivers=None):
         boxes=[box] if box else (),
         blocks=getattr(ctx, "blocks", ()),
         furniture=getattr(ctx, "furniture", ()),
-        cells=getattr(ctx, "_table_cells", ()))
+        cells=getattr(ctx, "_table_cells", ()),
+        details=getattr(ctx, "_detail_circles", ()),
+        labels=getattr(ctx, "_own_labels", ()))
     live, waived_ = verify.waived(layout_check.faults(found), waivers)
     return live, waived_, layout_check.warnings(found)
 
