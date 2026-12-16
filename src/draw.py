@@ -30,6 +30,7 @@ import diagram
 import fc_tree
 import layout_check
 import musa_writer as mw
+import symbols as sym
 import verify
 from manifest import VIEW_DIRS
 
@@ -600,7 +601,8 @@ def _prim_key(pr, ox, oy):
                 r3(pr["a0"]), r3(pr["a1"]))
     pts = [(r3(x), r3(y)) for x, y in pr["pts"]]
     rev = list(reversed(pts))
-    return ("poly", tuple(min(pts, rev)))
+    # a FILL is not the outline of the same shape (issue #73)
+    return (pr["t"], tuple(min(pts, rev)))
 
 
 def thread_lines(ctx, threads, view_jobs, offs):
@@ -911,6 +913,36 @@ def place_zones(ctx, layout, specs, offs, ink=(), views=None, view="front"):
     return recs, segs, faults
 
 
+def prim_records(prims, offset=(0.0, 0.0), props=mw.P):
+    """The .musa records that DRAW these primitives, offset into place.
+
+    One place turns a primitive into ink, whether it came off a
+    projection or out of the symbol library (issue #73), so a kind the
+    engine draws is drawn the same way wherever it came from."""
+    ox, oy = offset
+    out = []
+    for pr in prims:
+        if pr["t"] == "seg":
+            out.append(mw.line((pr["a"][0] + ox, pr["a"][1] + oy),
+                               (pr["b"][0] + ox, pr["b"][1] + oy), props))
+        elif pr["t"] == "circle":
+            out.append(mw.circle((pr["c"][0] + ox, pr["c"][1] + oy),
+                                 pr["r"], props))
+        elif pr["t"] == "arc":
+            out.append(mw.arc((pr["c"][0] + ox, pr["c"][1] + oy), pr["r"],
+                              pr["a0"], pr["a1"], props))
+        elif pr["t"] == "poly":
+            out.append(mw.polyline([(x + ox, y + oy) for x, y in pr["pts"]],
+                                   props=props))
+        elif pr["t"] == "fill":
+            # a solid-filled shape: the only thing a graphical symbol
+            # draws filled is small — a connection dot, a plug's heavy
+            # bar (issue #73)
+            out.append(mw.hatch([[(x + ox, y + oy) for x, y in pr["pts"]]],
+                                "SOLID", props=props))
+    return out
+
+
 def emit_prims(ctx: mw.SheetContext, prims, offset, props=mw.P):
     """Emit projected primitives, deduping coincident duplicates (HLR often
     projects a feature's top and bottom edges onto the SAME segment in
@@ -924,21 +956,8 @@ def emit_prims(ctx: mw.SheetContext, prims, offset, props=mw.P):
             continue
         seen.add(k)
         deduped.append(pr)
-    prims = deduped
-    ox, oy = offset
-    for pr in prims:
-        if pr["t"] == "seg":
-            ctx.add(mw.line((pr["a"][0] + ox, pr["a"][1] + oy),
-                            (pr["b"][0] + ox, pr["b"][1] + oy), props))
-        elif pr["t"] == "circle":
-            ctx.add(mw.circle((pr["c"][0] + ox, pr["c"][1] + oy), pr["r"],
-                              props))
-        elif pr["t"] == "arc":
-            ctx.add(mw.arc((pr["c"][0] + ox, pr["c"][1] + oy), pr["r"],
-                           pr["a0"], pr["a1"], props))
-        elif pr["t"] == "poly":
-            ctx.add(mw.polyline([(x + ox, y + oy) for x, y in pr["pts"]],
-                                props=props))
+    for rec in prim_records(deduped, offset, props):
+        ctx.add(rec)
 
 
 def round_outline(job) -> bool:
@@ -6116,8 +6135,10 @@ def prim_segments(prims, off=(0.0, 0.0)):
         if t == "seg":
             segs.append(((pr["a"][0] + ox, pr["a"][1] + oy),
                          (pr["b"][0] + ox, pr["b"][1] + oy)))
-        elif t == "poly":
+        elif t in ("poly", "fill"):
             pts = [(x + ox, y + oy) for x, y in pr["pts"]]
+            if t == "fill" and pts and pts[0] != pts[-1]:
+                pts = pts + [pts[0]]
             segs += list(zip(pts, pts[1:]))
         elif t in ("circle", "arc"):
             a0, a1 = (0.0, 2 * math.pi) if t == "circle" \
@@ -9665,6 +9686,9 @@ def diagram_arrows(ctx, pts, arrow):
 def diagram_connector_ink(ctx, layout, conn, rects):
     """A connector's line and arrowheads, with every leg claimed as ink: a
     label put down later has to stand CLEAR of the lines, not on them."""
+    # an end may name a block, a symbol, or one of a symbol's own
+    # connection points, "<ref>.<port>" (issue #73) — a port is a point,
+    # which routes as a rect of no size
     a, b = rects[conn["from"]], rects[conn["to"]]
     pts = diagram.route(a, b, conn.get("route", "auto"))
     recs = [mw.polyline(pts, props=mw.P)]
@@ -9710,6 +9734,160 @@ def diagram_connector_label(ctx, layout, conn, pts):
     return [], (f"the connector label {text!r} has nowhere clear to sit "
                 f"between {conn['from']} and {conn['to']} — shorten it, or "
                 "give the diagram a bigger paper")
+
+
+# how a placed symbol's own designation and value are drawn (issue #73)
+SYMBOL_TEXT_MM = 2.5
+# rings, in printed mm, the designation and the value are tried in
+SYMBOL_LABEL_RINGS_MM = (1.2, 2.4, 4.0, 6.5, 10.0)
+SYMBOL_LABEL_NAMES = {"ref": "designation", "value": "value",
+                      "note": "note"}
+
+
+def symbol_cells(specs):
+    """The grid cells the symbols stand in, so the grid reaches them: a
+    symbol is not a block, but it takes a cell (issue #73) — and a big
+    one (a matrix) takes the several its `span` states."""
+    out = []
+    for sp in specs or []:
+        if sp.get("at") is None:
+            continue
+        r, c = (int(v) for v in sp["at"])
+        dr, dc = symbol_span(sp)
+        out += [(r, c), (r + dr - 1, c + dc - 1)]
+    return out
+
+
+def symbol_span(spec):
+    """How many cells a symbol takes, [rows, cols]. One by default; a
+    matrix of eleven rows needs more than a box's worth of sheet."""
+    span = spec.get("span") or [1, 1]
+    return max(1, int(span[0])), max(1, int(span[1]))
+
+
+def symbol_origin(ctx, spec, geom, rects):
+    """Where a symbol's own origin goes: the centre of the grid cell it
+    states, or beside the block it names."""
+    if spec.get("at") is not None:
+        row, col = (int(v) for v in spec["at"])
+        dr, dc = symbol_span(spec)
+        a = diagram.cell_rect(geom, row, col)
+        b = diagram.cell_rect(geom, row + dr - 1, col + dc - 1)
+        r = (min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]),
+             max(a[3], b[3]))
+        return ((r[0] + r[2]) / 2.0, (r[1] + r[3]) / 2.0), None
+    of = str(spec.get("of"))
+    if of not in rects:
+        return None, (f"the symbol {spec.get('ref') or spec.get('type')!r} "
+                      f"stands beside {of!r}, which is not a block on this "
+                      "sheet")
+    r = rects[of]
+    gap = ctx.mm(float(spec.get("gap", 10.0)))
+    cx, cy = (r[0] + r[2]) / 2.0, (r[1] + r[3]) / 2.0
+    side = str(spec.get("side", "right"))
+    return {"right": (r[2] + gap, cy), "left": (r[0] - gap, cy),
+            "top": (cx, r[3] + gap), "bottom": (cx, r[1] - gap)}.get(
+                side, (r[2] + gap, cy)), None
+
+
+def symbol_label_spot(ctx, layout, box, lines, h, above=True):
+    """A spot for one of a symbol's own labels.
+
+    Standard practice puts the DESIGNATION above the symbol and the
+    value under it, so that is what is tried first; the other side, and
+    then each side of it, are the fallbacks — a label that cannot stand
+    where it belongs still belongs to its symbol."""
+    w = max(mw.text_w(ln, h) for ln in lines)
+    th = h * mw.MTEXT_LINE_SPACING * len(lines)
+    cx = (box[0] + box[2]) / 2.0
+    cy = (box[1] + box[3]) / 2.0
+    for ring in SYMBOL_LABEL_RINGS_MM:
+        g = ctx.mm(ring)
+        up = (cx - w / 2.0, box[3] + g)
+        down = (cx - w / 2.0, box[1] - g - th)
+        spots = ([up, down] if above else [down, up]) + [
+            (box[2] + g, cy - th / 2.0), (box[0] - g - w, cy - th / 2.0)]
+        for x0, y0 in spots:
+            r = (x0, y0, x0 + w, y0 + th)
+            if layout.inside(r) and not layout.on_block(r) \
+                    and not layout.collides(r):
+                return r
+    return None
+
+
+def diagram_symbol(ctx, layout, spec, geom, rects):
+    """One graphical symbol, drawn to its own figure in the standard
+    (src/symbols.py) and placed where the manifest puts it.
+
+    Returns (records, rect, ports, texts_placed, problem). The symbol's
+    ink is the drawing's own — claimed, so nothing else lands on it —
+    and its designation (IEC 81346-2) and value stand beside it."""
+    kind = str(spec.get("type", ""))
+    ref = str(spec.get("ref") or "")
+    who = ref or kind
+    at, problem = symbol_origin(ctx, spec, geom, rects)
+    if problem:
+        return [], None, {}, [], problem
+    built = sym.build(spec, ctx.mm(sym.M_MM))
+    ox, oy = at
+    box = built["box"]
+    rect = (box[0] + ox, box[1] + oy, box[2] + ox, box[3] + oy)
+    # the names the figure carries stand outside its lines (a matrix's
+    # rows are beside their terminals), so they are part of what it takes
+    for x, y, text, h, attach in built["texts"]:
+        ink = mw.mtext_ink((x + ox, y + oy), [text], h, attach=attach)
+        rect = (min(rect[0], ink[0]), min(rect[1], ink[1]),
+                max(rect[2], ink[2]), max(rect[3], ink[3]))
+    if not layout.inside(rect) or layout.on_block(rect):
+        return [], None, {}, [], (
+            f"the symbol {who!r} ({built['number']}) lands off the drawing "
+            "area — give its cell room, a bigger paper, or stand it beside "
+            "another block")
+    if layout.collides(rect):
+        on = [c[4] for c in layout.claims
+              if Layout._overlap(rect, c[:4], 0.0)]
+        return [], None, {}, [], (
+            f"the symbol {who!r} ({built['number']}) lands on "
+            f"{on[0] if on else 'something already placed'} — give it a "
+            "cell of its own, a `span` of more of them, or a bigger paper")
+    recs = prim_records(built["prims"], (ox, oy))
+    layout.claim(rect, f"symbol-{who}", "anno")
+    segs = prim_segments(built["prims"], (ox, oy))
+    for a, b in segs:
+        layout.keep_off.append((a, b, f"the symbol {who!r}"))
+    # the characters the figure itself carries: a multipole connector's
+    # pole count, a matrix's row and column names
+    placed = []
+    for x, y, text, h, attach in built["texts"]:
+        recs.append(mw.mtext((x + ox, y + oy), text, h, attach=attach,
+                             props=mw.P_ANNO))
+        layout.labels.append((mw.mtext_ink((x + ox, y + oy), [text], h,
+                                           attach=attach), text))
+        placed.append(text)
+    h = ctx.mm(SYMBOL_TEXT_MM)
+    for what in ("ref", "value", "note"):
+        text = str(spec.get(what) or "")
+        if not text:
+            continue
+        lines = text.split("\n")
+        r = symbol_label_spot(ctx, layout, rect, lines, h,
+                              above=(what == "ref"))
+        if r is None:
+            return recs, rect, {}, placed, (
+                f"the symbol {who!r} has nowhere clear beside it for its "
+                f"{SYMBOL_LABEL_NAMES[what]} "
+                f"{text!r} — give it a cell with more room, or a bigger "
+                "paper")
+        layout.claim(r, f"symbol-{what}-{text}", "anno")
+        layout.labels.append((mw.mtext_ink((r[0], r[3]), lines, h,
+                                           attach=0), text))
+        recs.append(mw.mtext((r[0], r[3]), text, h, attach=0,
+                             props=mw.P_ANNO))
+        placed.append(text)
+        rect = (min(rect[0], r[0]), min(rect[1], r[1]),
+                max(rect[2], r[2]), max(rect[3], r[3]))
+    ports = {k: (v[0] + ox, v[1] + oy) for k, v in built["ports"].items()}
+    return recs, rect, ports, placed, None
 
 
 def diagram_group(ctx, layout, group, rects):
@@ -9813,7 +9991,7 @@ def build_diagram_sheet(m: dict, spec: dict):
     ctx.entities += mw.date_records(ctx, today())
     who = str(spec.get("drg_no") or "diagram")
     meta = {"blocks": 0, "connectors": 0, "panels": 0, "groups": 0,
-            "labels": 0}
+            "labels": 0, "symbols": 0}
 
     panels = list(spec.get("panels") or [])
     bands, free = diagram.panel_regions(panels, ctx.draw_area, ctx.mm)
@@ -9825,14 +10003,20 @@ def build_diagram_sheet(m: dict, spec: dict):
         meta["panels"] += 1
 
     blocks = list(spec.get("blocks") or [])
+    syms = list(spec.get("symbols") or [])
     # the grid keeps room for what is drawn OUTSIDE the outermost boxes
     # (issue #68): the margin every box keeps from the border, and the
-    # frame and caption of a group that frames an edge block
-    rects, problem = diagram.lay_grid(
+    # frame and caption of a group that frames an edge block. A symbol
+    # standing in a cell of its own takes one, so the grid reaches it
+    # (issue #73).
+    geom, problem = diagram.grid_geom(
         blocks, free, ctx.mm,
-        reserve=diagram.group_reserve(blocks, spec.get("groups"), ctx.mm))
+        reserve=diagram.group_reserve(blocks, spec.get("groups"), ctx.mm),
+        cells=symbol_cells(syms))
     if problem:
         die(f"{who}: {problem}")
+    rects = {b["id"]: diagram.cell_rect(geom, *geom["places"][b["id"]])
+             for b in blocks}
     for b in blocks:
         r = rects[b["id"]]
         if not layout.inside(r):
@@ -9841,10 +10025,25 @@ def build_diagram_sheet(m: dict, spec: dict):
         ctx.entities += diagram_box(ctx, layout, b, r)
         meta["blocks"] += 1
 
+    # GRAPHICAL SYMBOLS (issue #73): drawn with the boxes and before the
+    # wires, because a wire may end on a symbol's own connection point.
+    targets = dict(rects)
+    for sp in syms:
+        recs, rect, ports, _texts, problem = diagram_symbol(
+            ctx, layout, sp, geom, rects)
+        if problem:
+            die(f"{who}: {problem}")
+        ctx.entities += recs
+        ref = str(sp.get("ref") or sp.get("type"))
+        targets[ref] = rect
+        for name, pt in ports.items():
+            targets[f"{ref}.{name}"] = (pt[0], pt[1], pt[0], pt[1])
+        meta["symbols"] = meta.get("symbols", 0) + 1
+
     conns = list(spec.get("connectors") or [])
     routes = []
     for c in conns:
-        recs, pts = diagram_connector_ink(ctx, layout, c, rects)
+        recs, pts = diagram_connector_ink(ctx, layout, c, targets)
         ctx.entities += recs
         routes.append((c, pts))
         meta["connectors"] += 1

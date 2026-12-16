@@ -227,6 +227,16 @@ detail that the band cannot hold goes there instead of failing the sheet.
   for its frame and caption comes off the area before the grid is laid
   out and the gaps pay for it. The layout check reads it back off the
   finished sheet as `ink-on-border`.
+- A diagram is drawn with the STANDARD GRAPHICAL SYMBOLS, each to the
+  figure of IS 12032 — the Indian adoption of IEC 617, where the symbol
+  number is the same in both — and each cited by that number in the
+  code. A symbol is an item of the sheet like a box: it takes a cell of
+  the same grid, carries its reference designation (IEC 81346-2) and its
+  value, claims its own ink, and names its connection points, so a wire
+  ends on the terminal rather than near it. There is no crosspoint or
+  switching-matrix symbol in the standard, so a switching matrix is
+  drawn as the crossbar selector (09-04-11 / 09-04-12) and the
+  arrangement is documented as the designer's own.
 
 ### A half section
 
@@ -371,6 +381,41 @@ is visible as a crossing. A panel's `at` is `right`, `left`, `top` or
 sheet gives up, never below the legibility floor. `samples/sample_diagram.py`
 draws and plots a complete one.
 
+### Graphical symbols on a diagram sheet
+
+```json
+"symbols": [
+  {"type": "resistor",  "ref": "-R1", "at": [0, 1], "value": "10 kOHM"},
+  {"type": "terminal",  "ref": "-X1", "of": "unit", "side": "right"},
+  {"type": "make_contact", "ref": "-S1", "at": [1, 1], "orientation": 90},
+  {"type": "matrix",    "ref": "-K4", "at": [0, 3], "span": [4, 1],
+   "rows": ["CH1", "CH2", "CH3"], "cols": ["HI", "LO", "GND"]}
+],
+"connectors": [{"from": "unit", "to": "-R1.a", "arrow": "none"}]
+```
+
+`src/symbols.py` holds 26 symbols, each drawn to the figure of its own
+standard and cited by its IS 12032 part and symbol number — which is the
+IEC 617 number as well — and all built on the module of IEC 617-1 clause
+1.8 (M = 2.5 mm). Where a proportion the standard does not fix was
+measured off its figure, the symbol's own comment says `(interp.)`.
+A symbol takes a cell (`at`, with `span` for a big one) or stands beside
+a block (`of` and `side`); `orientation` is a right angle (a mirrored
+standard symbol is a different symbol). Its designation prints above it
+and its value below, a label with nowhere clear to stand fails the sheet
+rather than being dropped, and its connection points are named, so a
+connector may end on `-R1.a` — the point itself.
+
+**The matrix is not a standard symbol.** IEC 617 / IS 12032 define no
+crosspoint and no switching-matrix symbol, so `matrix` draws the nearest
+one the standard has — the crossbar selector, 09-04-11 (general) and
+09-04-12 (one connecting unit) — for N rows by M columns, each line
+ending in a named terminal with its own port (`row:CH1`, `col:HI`). The
+N x M arrangement is the designer's own, not the standard's, and a
+crossing carries no dot: a dot is 03-02-01, a connection of conductors,
+which a matrix does not have until it is operated.
+`samples/sample_symbols.py` draws all 26 and an 11 x 3 matrix.
+
 ## Requirements
 
 | Component | Notes |
@@ -396,7 +441,9 @@ samples/      sample_sheet.py: a sample part sheet through the real
               FreeCAD; sample_zones.py: phantom-outline zones on an
               assembly sheet (#66); sample_half_section.py +
               make_half_model.py: a half section, built and projected
-              from a real model (#65). Each writes the PDF it produces
+              from a real model (#65); sample_symbols.py: the IS 12032 /
+              IEC 617 symbol library and a switching matrix (#73). Each
+              writes the PDF it produces
 tools/        musa_plot: headless .musa -> PDF harness (paper, scale,
               window, raster stamps) derived from MusaCAD's plot_check;
               widen_template.py: an A3/A2 title block from the A4 one

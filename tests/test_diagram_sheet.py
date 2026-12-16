@@ -489,7 +489,10 @@ class WhatTheLockRefusesTest(unittest.TestCase):
         said = " ".join(self.problems(
             connectors=[{"from": "a", "to": "nowhere"}]))
         self.assertIn('"to" is "nowhere"', said)
-        self.assertIn("no block of this sheet", said)
+        # a wire may end on a block, on a symbol, or on one of a
+        # symbol's own connection points (issue #73) — and on nothing
+        # else
+        self.assertIn("no block, symbol or connection point", said)
 
     def test_an_unknown_arrow_kind_is_refused(self):
         said = " ".join(self.problems(

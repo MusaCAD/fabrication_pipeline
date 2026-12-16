@@ -839,6 +839,49 @@ co-author line to git commits.
   asked only of a sheet that states the area its ink was laid out in
   (`ctx._ink_area`, which draw.sheet_layout_check passes) — a part
   sheet's ink is placed view by view, not laid out to an area.
+  AND IT IS DRAWN WITH THE STANDARD SYMBOLS (issue #73): a box with a
+  word in it says what a reader of an electrical or interconnection
+  diagram reads from a SHAPE, so a contact, a link, an earth or a
+  connector had to be spelled out in prose. `symbols` on a diagram
+  sheet is a list of them, each `{type, ref, at|of, orientation,
+  value, note, span}`: src/symbols.py holds the geometry of 26 of
+  them, each drawn to the figure of IS 12032 — the Indian adoption of
+  IEC 617, where the symbol NUMBER is the same in both (IS 12032 Part
+  3 symbol 03-02-02 is IEC 617-3 symbol 03-02-02) — with that number
+  recorded against it in the code. Everything is built on the module
+  of IEC 617-1 clause 1.8 (M = 2.5 mm), so the symbols sit on one grid
+  whatever their size, and where a ratio the standard does not fix was
+  measured off its figure the comment says (interp.).
+  A symbol is an ITEM of the diagram like a block: it takes a cell of
+  the same grid (`at`, or `span` for a big one; `of` stands it beside
+  a block), it is named by its reference designation (IEC 81346-2),
+  its ink is CLAIMED so nothing else lands on it, and its CONNECTION
+  POINTS are named — a wire ends on `-R1.a`, the point itself, rather
+  than near the symbol. The designation stands above it and the value
+  below (a designation printed underneath reads as the value); a
+  label with nowhere clear to stand is a FAULT naming it, never a
+  label dropped in silence. Turning is by right angle only: a
+  mirrored standard symbol is a DIFFERENT symbol (a socket mirrored is
+  not a plug), so the engine never makes one.
+  THE MATRIX IS NOT A STANDARD SYMBOL: IEC 617 / IS 12032 defines no
+  crosspoint and no switching-matrix symbol, so `matrix` draws the
+  CROSSBAR SELECTOR — 09-04-11 the general symbol, 09-04-12 one
+  connecting unit of one — for N `rows` by M `cols`, each line ending
+  in a terminal circle with its own name and its own port
+  (`row:CH1`, `col:HI`). The N x M arrangement is the designer's own
+  and the docs say so; a CROSSING carries no dot, because a dot is
+  03-02-01, a connection of conductors, which a matrix does not have
+  until it is operated. Nothing here invents a number for a shape the
+  standard does not draw.
+  The value check claims every designation, value, note, row and
+  column name and pole count (verify reads them through diagram.claims
+  — the manifest IS the drawing); the lock checks the type, the
+  orientation, the place, the span, and that a wire ends on a block, a
+  symbol or one of its own connection points (symbols.problems,
+  diagram.problems). A diagram sheet that states no symbols is the
+  sheet it always was, byte for byte, and a sheet of symbols alone
+  needs no blocks. samples/sample_symbols.py draws all 26 and an
+  11 x 3 matrix.
   /draw asks for no analysis and runs no projection when the manifest
   states nothing but diagrams; one that draws nothing at all says so.
   samples/sample_diagram.py draws and plots a complete one.
@@ -1365,7 +1408,7 @@ co-author line to git commits.
 | 1 analyse | /analyse <dir> | src/analyse.py (+fc_analyse.py in FreeCAD) | reports/analysis.json+.md |
 | 2 judge | /judge | src/judge.py | reports/judgement.json+.md |
 | 3 finalise | /finalise | src/manifest.py propose/lock (interactive) | manifests/manifest.json (locked) |
-| 4 draw | /draw | src/draw.py (+fc_project.py in FreeCAD, src/diagram.py for diagram sheets) | output/musa/*.musa + sheets.json |
+| 4 draw | /draw | src/draw.py (+fc_project.py in FreeCAD, src/diagram.py + src/symbols.py for diagram sheets) | output/musa/*.musa + sheets.json |
 | 4b values | (inside /draw) | src/verify.py | sheets.json "values" per sheet |
 | 4c layout | (inside /draw) | src/layout_check.py | sheets.json "layout_faults" per sheet |
 | 5 export | /export | src/export.py → tools/bin/musa_plot, pdfunite | output/pdf/*.pdf + print_set.pdf |

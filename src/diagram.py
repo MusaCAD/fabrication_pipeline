@@ -32,6 +32,8 @@ paper.
 from __future__ import annotations
 
 import musa_writer as mw
+import symbols as sym
+from symbols import WAYS as WAYS_SYMBOLS
 
 # ------------------------------------------------------------ constants
 
@@ -157,27 +159,17 @@ def group_reserve(blocks, groups, u, caption_mm=CONN_LABEL_MM):
     return out
 
 
-def lay_grid(blocks, area, u, text_mm=BOX_TEXT_MM, reserve=None):
-    """Box rects for every block, centred in `area`, or (None, problem).
+def _grid(blocks, area, u, text_mm=BOX_TEXT_MM, reserve=None, cells=()):
+    """The geometry of the diagram's grid, or (None, problem).
 
-    The gaps take whatever room the boxes leave, clamped to the range an
-    arrow reads in; a grid that still will not fit says so, naming the
-    paper it would need.
-
-    THE GRID KEEPS OFF THE EDGE (issue #68). The gaps used to take
-    everything the boxes left, so whenever the gap came out under
-    MAX_GAP_MM the grid filled the area exactly and the outermost boxes
-    sat ON its edge — which is the sheet's own border line, so the box
-    merged with the frame and lost the side it is drawn with, and a
-    group frame round such a box could not be placed at all. The room
-    the sheet needs out there — BOX_MARGIN_MM, plus whatever `reserve`
-    states per edge (group_reserve) — comes off the area FIRST, and the
-    gaps shrink to pay for it."""
-    if not blocks:
-        return {}, None
+    `cells` are further [row, col] places the grid must span — a symbol
+    standing in a cell of its own (issue #73) is not a block, but it
+    takes a cell, so the grid has to reach it."""
     places = grid_places(blocks)
-    rows = max(r for r, _c in places.values()) + 1
-    cols = max(c for _r, c in places.values()) + 1
+    rows = max([r for r, _c in places.values()]
+               + [int(r) for r, _c in cells] + [0]) + 1
+    cols = max([c for _r, c in places.values()]
+               + [int(c) for _r, c in cells] + [0]) + 1
     bw, bh = box_size(blocks, u, text_mm)
     ax0, ay0, ax1, ay1 = area
     res = dict(reserve or {})
@@ -209,15 +201,48 @@ def lay_grid(blocks, area, u, text_mm=BOX_TEXT_MM, reserve=None):
             f"the room left for them is {max(aw, 0.0) / u(1.0):.0f} x "
             f"{max(ah, 0.0) / u(1.0):.0f} mm, after {kept} "
             "— use a bigger paper, shorter labels, or fewer blocks a row")
-    x0 = ax0 + (aw - w) / 2.0
-    y1 = ay1 - (ah - h) / 2.0
-    out = {}
-    for b in blocks:
-        r, c = places[b["id"]]
-        bx = x0 + c * (bw + gx)
-        by = y1 - r * (bh + gy)
-        out[b["id"]] = (bx, by - bh, bx + bw, by)
-    return out, None
+    return ({"places": places, "rows": rows, "cols": cols, "bw": bw,
+             "bh": bh, "gx": gx, "gy": gy,
+             "x0": ax0 + (aw - w) / 2.0, "y1": ay1 - (ah - h) / 2.0},
+            None)
+
+
+def cell_rect(geom, row, col):
+    """The rect of one cell of the grid, whether a block stands in it or
+    not: a symbol takes a cell as a block does."""
+    bx = geom["x0"] + int(col) * (geom["bw"] + geom["gx"])
+    by = geom["y1"] - int(row) * (geom["bh"] + geom["gy"])
+    return (bx, by - geom["bh"], bx + geom["bw"], by)
+
+
+def grid_geom(blocks, area, u, text_mm=BOX_TEXT_MM, reserve=None, cells=()):
+    """The grid itself, for whoever needs a cell rather than a box."""
+    return _grid(blocks, area, u, text_mm, reserve, cells)
+
+
+def lay_grid(blocks, area, u, text_mm=BOX_TEXT_MM, reserve=None, cells=()):
+    """Box rects for every block, centred in `area`, or (None, problem).
+
+    The gaps take whatever room the boxes leave, clamped to the range an
+    arrow reads in; a grid that still will not fit says so, naming the
+    paper it would need.
+
+    THE GRID KEEPS OFF THE EDGE (issue #68). The gaps used to take
+    everything the boxes left, so whenever the gap came out under
+    MAX_GAP_MM the grid filled the area exactly and the outermost boxes
+    sat ON its edge — which is the sheet's own border line, so the box
+    merged with the frame and lost the side it is drawn with, and a
+    group frame round such a box could not be placed at all. The room
+    the sheet needs out there — BOX_MARGIN_MM, plus whatever `reserve`
+    states per edge (group_reserve) — comes off the area FIRST, and the
+    gaps shrink to pay for it."""
+    if not blocks and not cells:
+        return {}, None
+    geom, problem = _grid(blocks, area, u, text_mm, reserve, cells)
+    if problem:
+        return None, problem
+    return ({b["id"]: cell_rect(geom, *geom["places"][b["id"]])
+             for b in blocks}, None)
 
 
 # ------------------------------------------------------------ connectors
@@ -389,6 +414,17 @@ def claims(spec: dict) -> list[str]:
     for g in spec.get("groups") or []:
         if g.get("caption"):
             out.append(str(g["caption"]))
+    # a symbol's designation and value, and the names its own figure
+    # carries — a matrix's rows and columns, a multipole's pole count
+    # (issue #73): nothing else on the sheet says which symbol is which
+    for sp in spec.get("symbols") or []:
+        for key in ("ref", "value", "note"):
+            if sp.get(key):
+                out.append(str(sp[key]))
+        out += [str(r) for r in (sp.get("rows") or [])]
+        out += [str(c) for c in (sp.get("cols") or [])]
+        if sp.get("type") in WAYS_SYMBOLS and sp.get("ways") is not None:
+            out.append(str(int(sp["ways"])))
     return out
 
 
@@ -422,7 +458,7 @@ def problems(m: dict) -> list[str]:
         elif drg:
             seen[drg] = who
         blocks = spec.get("blocks") or []
-        if not blocks:
+        if not blocks and not (spec.get("symbols") or []):
             out.append(f"{who}: states no blocks — a diagram sheet with no "
                        "boxes draws nothing")
         ids = set()
@@ -443,12 +479,42 @@ def problems(m: dict) -> list[str]:
                                    or len(at) != 2):
                 out.append(f'{who}: block "{bid}" states "at": {at!r} — a '
                            "grid place is [row, col]")
+        # GRAPHICAL SYMBOLS (issue #73): a symbol is an item of the
+        # diagram like a block, and a wire may end on one, or on one of
+        # its own named connection points
+        ends = set(ids)
+        for j, sp in enumerate(spec.get("symbols") or []):
+            at = f'{who}: symbol {j + 1}'
+            if not isinstance(sp, dict):
+                out.append(f"{at} must be an object")
+                continue
+            ref = str(sp.get("ref") or "")
+            if ref:
+                at = f'{who}: symbol {ref}'
+            probs = sym.problems(sp, at, blocks=ids)
+            out += probs
+            if not ref:
+                out.append(f"{at} states no \"ref\" — a symbol is named by "
+                           "its reference designation (IEC 81346-2), and "
+                           "the wires reach it by that name")
+                continue
+            if ref in ends:
+                out.append(f"{at} is already the name of a block or "
+                           "another symbol on this sheet")
+            ends.add(ref)
+            # the points a wire may end on are the library's own answer,
+            # asked only of a symbol it can draw: a spec it has already
+            # refused is not one it can be asked to build
+            if not probs:
+                for port in sym.build(sp, 1.0)["ports"]:
+                    ends.add(f"{ref}.{port}")
         for c in spec.get("connectors") or []:
             for end in ("from", "to"):
                 ref = str(c.get(end) or "")
-                if ref not in ids:
+                if ref not in ends:
                     out.append(f'{who}: a connector\'s "{end}" is '
-                               f'"{ref}", which is no block of this sheet')
+                               f'"{ref}", which is no block, symbol or '
+                               "connection point of this sheet")
             arrow = c.get("arrow", "one")
             if arrow not in ARROWS:
                 out.append(f'{who}: a connector states "arrow": '
