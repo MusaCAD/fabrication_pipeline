@@ -130,6 +130,16 @@ def render_scene(job: dict) -> dict:
     out_dir = Path(job["out_dir"])
     index = read_json(out_dir / f"{job['key']}.json")["instances"]
     sc = job["scene"]
+    # AN EXPLODED VIEW (issue #84): each part a stated offset away from
+    # where it is assembled; everything after this — the framing, the
+    # labels, the arrows — reads the parts where the picture shows them
+    shifted, index = index, []
+    for inst in shifted:
+        d = render.explode_shift(sc, inst)
+        b = inst["bbox"]
+        index.append(dict(inst, shift=list(d),
+                          bbox=[b[0] + d[0], b[1] + d[1], b[2] + d[2],
+                                b[3] + d[0], b[4] + d[1], b[5] + d[2]]))
     w, h = job["size"]
     pl = pv.Plotter(off_screen=True, window_size=(w, h),
                     lighting="three lights")
@@ -138,6 +148,8 @@ def render_scene(job: dict) -> dict:
     bounds = None
     for inst in index:
         mesh = pv.read(inst["stl"])
+        if any(inst.get("shift") or ()):
+            mesh = mesh.translate(inst["shift"], inplace=False)
         lk = render.look(sc, inst)
         if lk["opacity"] <= 0.0:
             continue
@@ -171,7 +183,7 @@ def render_scene(job: dict) -> dict:
     meta = {"size": [w, h], "frame": fr, "bounds": bounds,
             "instances": [{k: v for k, v in i.items() if k != "stl"}
                           for i in index]}
-    if sc.get("labels"):
+    if sc.get("labels") or sc.get("arrows"):
         meta.update(label_anchors(sc, index, (w, h), fr, span))
     common_write = __import__("common").write_json
     common_write(out_dir / f"{job['key']}.camera.json", meta)
@@ -210,8 +222,10 @@ def _id_pass(sc, index, size, fr, span, see_through: bool):
                                     and not see_through):
             continue
         r, g, b = _id_colour(i)
-        pl.add_mesh(pv.read(inst["stl"]), color=(r / 255.0, g / 255.0,
-                                                 b / 255.0),
+        mesh = pv.read(inst["stl"])
+        if any(inst.get("shift") or ()):
+            mesh = mesh.translate(inst["shift"], inplace=False)
+        pl.add_mesh(mesh, color=(r / 255.0, g / 255.0, b / 255.0),
                     lighting=False, smooth_shading=False)
     pl.enable_parallel_projection()
     cam = pl.camera
@@ -227,6 +241,30 @@ def _id_pass(sc, index, size, fr, span, see_through: bool):
     code = img[:, :, 0] + 256 * img[:, :, 1]
     ids = np.where((img[:, :, 2] == 17) & (code > 0), code - 1, -1)
     return ids, depth
+
+
+def _along_uv(p0, p1, other, size, gap_px=24.0) -> bool:
+    """Whether an arrow from p0 to p1 (picture fractions) would lie along
+    an arrow already placed: parallel, less than `gap_px` apart, and
+    overlapping in extent."""
+    w, h = size
+    a = (p0[0] * w, p0[1] * h)
+    b = (p1[0] * w, p1[1] * h)
+    c = (other["u0"] * w, other["v0"] * h)
+    d = (other["u1"] * w, other["v1"] * h)
+    ux, uy = b[0] - a[0], b[1] - a[1]
+    ln = (ux * ux + uy * uy) ** 0.5
+    vx, vy = d[0] - c[0], d[1] - c[1]
+    lm = (vx * vx + vy * vy) ** 0.5
+    if ln < 1e-9 or lm < 1e-9:
+        return False
+    if abs(ux * vy - uy * vx) / (ln * lm) > 0.05:
+        return False                       # not parallel
+    off = abs((c[0] - a[0]) * uy - (c[1] - a[1]) * ux) / ln
+    if off >= gap_px:
+        return False
+    t = [((q[0] - a[0]) * ux + (q[1] - a[1]) * uy) / ln for q in (c, d)]
+    return min(max(t), ln) - max(min(t), 0.0) > 0.0
 
 
 def label_anchors(sc, index, size, fr, span) -> dict:
@@ -247,7 +285,7 @@ def label_anchors(sc, index, size, fr, span) -> dict:
     all_ids, _d = _id_pass(sc, index, size, fr, span, True)
     eye = tuple(c + span * 4.0 * d for c, d in zip(fr["centre"], fr["dir"]))
     out = []
-    for lb in sc["labels"]:
+    for lb in sc.get("labels") or []:
         rec = {"text": lb["text"], "u": 0.5, "v": 0.5, "visible": False,
                "why": ""}
         if lb.get("at") is not None:
@@ -293,13 +331,71 @@ def label_anchors(sc, index, size, fr, span) -> dict:
         rec.update(u=(cols[k] + 0.5) / w, v=1.0 - (rows[k] + 0.5) / h,
                    visible=True)
         out.append(rec)
+    # THE MOTION ARROWS (issue #84): one stated by its two points is
+    # projected as it stands; one for a part starts ON that part — on
+    # what of it is in sight — and runs as far, and the way, the part
+    # moves to go home: its explode offset, reversed, through the same
+    # camera
+    arrows = []
+    for a in sc.get("arrows") or []:
+        rec = {"u0": 0.5, "v0": 0.5, "u1": 0.5, "v1": 0.5,
+               "visible": True, "why": ""}
+        if a.get("from") is not None:
+            rec["u0"], rec["v0"] = render.image_point(fr, a["from"])
+            rec["u1"], rec["v1"] = render.image_point(fr, a["to"])
+            arrows.append(rec)
+            continue
+        sel = {k: a[k] for k in render.MATCH_KEYS if k in a}
+        mine = [i for i, inst in enumerate(index)
+                if render.matches(sel, inst)]
+        if not mine:
+            rec.update(visible=False, why="it names no part of this scene")
+            arrows.append(rec)
+            continue
+        d = index[mine[0]]["shift"]
+        rows, cols = np.nonzero(np.isin(solid_ids, mine))
+        b = index[mine[0]]["bbox"]
+        cen = ((b[0] + b[3]) / 2.0, (b[1] + b[4]) / 2.0, (b[2] + b[5]) / 2.0)
+        u0, v0 = render.image_point(fr, cen)
+        if len(rows):
+            cr, cc = rows.mean(), cols.mean()
+            k = int(((rows - cr) ** 2 + (cols - cc) ** 2).argmin())
+            u0, v0 = (cols[k] + 0.5) / w, 1.0 - (rows[k] + 0.5) / h
+        else:
+            rec.update(visible=False,
+                       why="no pixel of the part is in sight")
+        home = tuple(c - x for c, x in zip(cen, d))
+        hu, hv = render.image_point(fr, home)
+        cu, cv = render.image_point(fr, cen)
+        du, dv = hu - cu, hv - cv
+        # parts that move along ONE axis — a stack, a pin in a bore —
+        # would put every arrow on the same line, which prints as one
+        # line: an arrow that would lie along one already placed starts
+        # elsewhere on its own part, across its width
+        if len(rows):
+            starts = [(u0, v0)]
+            row = int(round(cr))
+            band = cols[np.abs(rows - row) <= 2]
+            if len(band):
+                lo, hi = band.min(), band.max()
+                for f in (0.3, 0.7, 0.15, 0.85):
+                    starts.append(((lo + f * (hi - lo) + 0.5) / w,
+                                   1.0 - (row + 0.5) / h))
+            for su, sv in starts:
+                if not any(_along_uv((su, sv), (su + du, sv + dv), a2,
+                                     (w, h)) for a2 in arrows):
+                    u0, v0 = su, sv
+                    break
+        rec.update(u0=u0, v0=v0, u1=u0 + du, v1=v0 + dv)
+        arrows.append(rec)
     occ = all_ids >= 0
     grid = []
     for r0 in range(0, h, GRID_PX):
         grid.append("".join("1" if occ[r0:r0 + GRID_PX,
                                        c0:c0 + GRID_PX].any() else "0"
                             for c0 in range(0, w, GRID_PX)))
-    return {"labels": out, "grid": {"cell": GRID_PX, "rows": grid}}
+    return {"labels": out, "arrows": arrows,
+            "grid": {"cell": GRID_PX, "rows": grid}}
 
 
 def render_sheets(m: dict, out_dir: Path = RENDER_DIR) -> list[Path]:

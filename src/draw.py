@@ -11143,7 +11143,7 @@ def build_render_sheet(m: dict, spec: dict, render_dir: Path = None):
         layout.labels.append((ink, marking))
         meta["marking"] = True
     stamps, boxes = [], []
-    extra_faults = []
+    extra_faults, arrow_lines = [], []
     for k, (sc, (box, cap_at)) in enumerate(zip(spec["scenes"],
                                                 geom["boxes"])):
         key = render.stem(spec, k)
@@ -11171,16 +11171,26 @@ def build_render_sheet(m: dict, spec: dict, render_dir: Path = None):
                                 box[3] - box[1]]})
         boxes.append(box)
         meta["scenes"] += 1
-        if sc.get("labels"):
+        if sc.get("labels") or sc.get("arrows"):
             cam = render_dir / f"{key}.camera.json"
-            if not cam.exists():
-                die(f"{who}: scene {k + 1} has labels and no camera — run "
-                    "python3 src/shaded.py again")
-            recs, faults = render_labels(ctx, layout, sc,
-                                         read_json(cam), box)
+            if not cam.exists() or ("arrows" not in read_json(cam)
+                                    and sc.get("arrows")):
+                die(f"{who}: scene {k + 1} has labels or arrows and no "
+                    "camera for them — run python3 src/shaded.py again")
+            camj = read_json(cam)
+            # the MOTION ARROWS first (issue #84): a label then keeps off
+            # them as it keeps off another label's leader
+            recs, faults, lines = render_arrows(ctx, layout, sc, camj, box,
+                                                k)
             ctx.entities += recs
             extra_faults += faults
-            meta["labels"] = meta.get("labels", 0) + len(sc["labels"])
+            arrow_lines += lines
+            meta["arrows"] = meta.get("arrows", 0) + len(lines)
+            if sc.get("labels"):
+                recs, faults = render_labels(ctx, layout, sc, camj, box)
+                ctx.entities += recs
+                extra_faults += faults
+                meta["labels"] = meta.get("labels", 0) + len(sc["labels"])
         # what is not a label's may not stand on the picture: the frame
         # is claimed only once the labels are down
         layout.claim(box, f"render-scene-{k + 1}", "reserved")
@@ -11200,6 +11210,12 @@ def build_render_sheet(m: dict, spec: dict, render_dir: Path = None):
     ctx._boxes = []          # an underlay hides nothing drawn over it
     ctx._render_boxes = boxes
     ctx._extra_faults = extra_faults
+    # the arrows are read back by the layout check as LINES, as a
+    # diagram's wires are: one along another, or through a word, is a
+    # fault (issue #84)
+    if arrow_lines:
+        ctx._wires = arrow_lines
+        ctx._units = []
     ctx._stamp_rect = None
     ctx._own_labels = list(layout.labels)
     return ctx, replaced, layout.report(), meta
@@ -11282,6 +11298,13 @@ def render_labels(ctx, layout, sc, cam, box):
                     if any(segs_cross(tip, knee, p, q)
                            for p, q, _r in placed):
                         continue
+                    # and the motion arrows (issue #84): a leader across
+                    # one, or words on one, read as belonging to it
+                    arrows = getattr(layout, "_render_arrows", [])
+                    if any(segs_cross(tip, knee, p, q) for p, q in arrows):
+                        continue
+                    if diagram.segs_hit_rect(arrows, ink, ctx.mm(1.0)):
+                        continue
                     if any(diagram.segs_hit_rect(seg, r, ctx.mm(1.2))
                            for _p, _q, r in placed):
                         continue
@@ -11310,6 +11333,48 @@ def render_labels(ctx, layout, sc, cam, box):
         layout.keep_off.append((tip, knee, f"the leader of {text!r}"))
         placed.append((tip, knee, ink))
     return recs, faults
+
+
+ARROW_HEAD_MM = 3.5           # a motion arrow's head on a render (#84)
+ARROW_WEIGHT_MM = 0.5
+
+
+def render_arrows(ctx, layout, sc, cam, box, k=0):
+    """A scene's MOTION ARROWS (issue #84), drawn over the picture with
+    the picture's own camera: each from where its part stands in the
+    exploded view, the way and as far as it moves to go home, a filled
+    head at the home end. Claimed as ink, so a label keeps off them.
+
+    Returns (records, faults for the finished sheet, the arrows as lines
+    for the layout check)."""
+    W, H = box[2] - box[0], box[3] - box[1]
+    recs, faults, lines = [], [], []
+    size = ctx.mm(ARROW_HEAD_MM)
+    props = mw.line_props(lineweight=ARROW_WEIGHT_MM * 100.0)
+    arrows = getattr(layout, "_render_arrows", [])
+    layout._render_arrows = arrows
+    for j, a in enumerate(cam.get("arrows") or []):
+        p0 = (box[0] + a["u0"] * W, box[1] + a["v0"] * H)
+        p1 = (box[0] + a["u1"] * W, box[1] + a["v1"] * H)
+        name = f"arrow {j + 1} of scene {k + 1}"
+        if not a.get("visible", True):
+            faults.append({
+                "kind": "arrow-anchor-hidden", "severity": "fail",
+                "what": f"the {name} starts on a part the reader cannot "
+                        f"see — {a.get('why') or 'hidden'}"})
+        if math.dist(p0, p1) < size * 1.5:
+            faults.append({
+                "kind": "arrow-too-short", "severity": "fail",
+                "what": f"the {name} is {math.dist(p0, p1):.1f} mm long on "
+                        "the sheet, too short to read as a motion — explode "
+                        "the part further or turn the camera"})
+            continue
+        recs.append(mw.line(p0, p1, props))
+        recs.append(arrowhead(p1, (p1[0] - p0[0], p1[1] - p0[1]), size))
+        layout.keep_off.append((p0, p1, f"the {name}"))
+        arrows.append((p0, p1))
+        lines.append((name, [p0, p1], (f"{name}-a", f"{name}-b")))
+    return recs, faults, lines
 
 
 def segs_cross(a, b, c, d) -> bool:

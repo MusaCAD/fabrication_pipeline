@@ -137,7 +137,23 @@ def scene(raw: dict) -> dict:
                     if isinstance(c, dict)]
     s["labels"] = [label(lb) for lb in raw.get("labels") or []
                    if isinstance(lb, dict)]
+    # AN EXPLODED VIEW (issue #84): parts moved apart along the way they
+    # go together, and arrows showing that way
+    s["explode"] = [dict(e) for e in raw.get("explode") or []
+                    if isinstance(e, dict)]
+    s["arrows"] = [dict(a) for a in raw.get("arrows") or []
+                   if isinstance(a, dict)]
     return s
+
+
+def explode_shift(sc: dict, inst: dict) -> tuple:
+    """How far this part instance is moved in the exploded view: the
+    offset of the first `explode` entry that names it, else none."""
+    for e in sc.get("explode") or []:
+        if matches(e, inst):
+            off = [float(v) for v in (e.get("offset") or [0, 0, 0])][:3]
+            return tuple(off + [0.0] * (3 - len(off)))
+    return (0.0, 0.0, 0.0)
 
 
 def label(raw: dict) -> dict:
@@ -442,6 +458,43 @@ def scene_problems(m: dict, sc: dict, at: str) -> list[str]:
         if "model" in lb and str(lb["model"]) not in ids:
             out.append(f'{at}: the label {lb.get("text")!r} names model '
                        f'"{lb["model"]}", which this scene has not got')
+    def vec3(v):
+        return (isinstance(v, (list, tuple)) and len(v) == 3
+                and all(isinstance(x, (int, float)) for x in v))
+
+    moved = []
+    for j, e in enumerate(sc.get("explode") or []):
+        if not isinstance(e, dict):
+            out.append(f"{at}: explode entry {j + 1} must be an object")
+            continue
+        if not any(k in e for k in MATCH_KEYS):
+            out.append(f"{at}: explode entry {j + 1} names no part — "
+                       'state "part", "instance" or "model"')
+        if not vec3(e.get("offset")):
+            out.append(f'{at}: explode entry {j + 1} states "offset": '
+                       f'{e.get("offset")!r} — [dx, dy, dz] in millimetres')
+        moved.append(e)
+    for j, a in enumerate(sc.get("arrows") or []):
+        if not isinstance(a, dict):
+            out.append(f"{at}: arrow {j + 1} must be an object")
+            continue
+        named = [k for k in MATCH_KEYS if k in a]
+        if "from" in a or "to" in a:
+            if named:
+                out.append(f"{at}: arrow {j + 1} states points AND a part "
+                           "— one or the other")
+            for k in ("from", "to"):
+                if not vec3(a.get(k)):
+                    out.append(f'{at}: arrow {j + 1} states "{k}": '
+                               f"{a.get(k)!r} — [x, y, z] in millimetres")
+        elif not named:
+            out.append(f'{at}: arrow {j + 1} states neither "from"/"to" '
+                       "nor the part it moves")
+        elif not any(all(e.get(k) == a.get(k) for k in named)
+                     for e in moved):
+            out.append(f"{at}: arrow {j + 1} is for a part no explode "
+                       "entry moves — an arrow from where it is to where "
+                       "it is shows nothing")
     for e in sc.get("colours") or []:
         if isinstance(e, dict) and not any(k in e for k in MATCH_KEYS):
             out.append(f"{at}: a colours entry names no part — state "

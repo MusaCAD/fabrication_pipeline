@@ -936,6 +936,31 @@ co-author line to git commits.
   the layout check as an opaque pictorial. The value check reads the
   marking and every label. samples/sample_render_labels.py puts five
   labels and a marking on a picture of two assemblies.
+  AND AN EXPLODED VIEW (issue #84): a scene's `explode` is
+  [{part|instance|model, offset: [dx, dy, dz]}] — the first entry naming
+  a part moves it (render.explode_shift) — and its `arrows` are
+  [{part|instance|model}] for a moved part, or [{from, to}] stated as
+  two 3D points. The render step moves every named instance's mesh, and
+  frames, anchors and maps the picture from where the parts NOW stand
+  (shaded.render_scene: each index entry carries its `shift`). A part's
+  arrow starts ON the part — the middle of the pixels it shows — and
+  runs the way, and as far, as the part moves to go home: its offset
+  reversed, through the picture's own camera. Parts that move along ONE
+  axis (a stack, a pin in a bore) would put every arrow on one line, so
+  an arrow that would lie along one already placed starts elsewhere
+  across its part's width (shaded._along_uv). /draw (render_arrows)
+  draws each as a line with a filled head at the home end, BEFORE the
+  labels, which then keep off them (a leader may not cross one, and
+  words may not stand on one), and hands them to the layout check as
+  LINES (`ctx._wires`), so two drawn along each other are wire-on-wire
+  and one through a word is wire-through-text; an arrow too short to
+  read (under 1.5 heads) is `arrow-too-short` and one starting on a part
+  nobody can see `arrow-anchor-hidden`. The lock asks every entry to
+  name a part and state an offset, and refuses an arrow for a part no
+  entry moves (an arrow from where it is to where it is shows nothing)
+  and one stating both points and a part.
+  samples/sample_render_explode.py draws a three-part stack assembled
+  and, beside it, exploded along Z with two arrows.
 - A SHEET WITH NO MODEL BEHIND IT (issue #63): a set sometimes has to
   explain a SYSTEM rather than a part — a block diagram for review, a flow
   overview at the front of a set, a wiring scheme. Every sheet this

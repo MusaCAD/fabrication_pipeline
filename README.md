@@ -652,6 +652,13 @@ another part is a fault. A sheet may carry a `marking`, such as
 painted UNDER the sheet's ink (`musa_plot --underlay`), so the labels
 over them stay in sight. `samples/sample_render_labels.py` draws five.
 
+An EXPLODED view moves parts apart: `"explode": [{"part": "cap",
+"offset": [0, 0, 80]}]`, and `"arrows": [{"part": "cap"}]` draws an arrow
+from the part the way, and as far, as it moves to go home (or `{"from":
+[x, y, z], "to": [x, y, z]}` between two stated points). The arrows are
+the sheet's own ink: the labels keep off them and the layout check
+reads them. `samples/sample_render_explode.py` explodes a stack along Z.
+
 ## Requirements
 
 | Component | Notes |
@@ -696,7 +703,8 @@ samples/      sample_sheet.py: a sample part sheet through the real
               region (#81); sample_render.py + make_render_model.py:
               a render sheet built from real assemblies (#83);
               sample_render_labels.py: labels with leaders and a
-              marking (#86).
+              marking (#86); sample_render_explode.py: an exploded
+              view with motion arrows (#84).
               Each
               writes the PDF it produces
 tools/        musa_plot: headless .musa -> PDF harness (paper, scale,

@@ -5,6 +5,27 @@ All notable changes to this project. Versions follow
 when the drawing output or the manifest format gains something, the patch
 number for fixes.
 
+## v0.44.0 — 2026-12-17
+
+Exploded views with motion arrows.
+
+### Added
+
+- **Explode and arrows on a render scene**
+  ([#84](https://github.com/MusaCAD/fabrication_pipeline/issues/84)).
+  `explode` moves a named part a stated offset (first match wins);
+  `arrows` draws, for a moved part, an arrow starting on the part and
+  running the way and as far as it moves to go home, through the
+  picture's own camera — or between two stated 3D points. Arrows that
+  would lie along each other (parts on one axis) start apart across
+  their parts. The arrows are drawn before the labels, which keep off
+  them, and the layout check reads them as lines (wire-on-wire,
+  wire-through-text); an arrow too short to read or starting on a hidden
+  part is a fault. The lock checks every entry and refuses an arrow for
+  a part nothing moves.
+- `samples/sample_render_explode.py`: a three-part stack exploded
+  along Z with two arrows.
+
 ## v0.43.0 — 2026-12-17
 
 Words on a render: labels with leaders, and a sheet marking.

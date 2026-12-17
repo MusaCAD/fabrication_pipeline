@@ -1337,8 +1337,9 @@ def _check_wires(wires, units, texts, u, unit_mm, add):
             if hit:
                 add("wire-on-wire",
                     f"the lines {n1} and {n2} are drawn along each other "
-                    f"near {at(hit)}, so they print as one conductor — "
-                    "which joins what they carry")
+                    f"near {at(hit)}, so they print as one line — one "
+                    "conductor, which joins what they carry, or one "
+                    "motion where there are two")
     # a line through a word
     shrink = u(WIRE_TEXT_MM)
     for name, pts, _e in wires:
