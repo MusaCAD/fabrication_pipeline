@@ -180,7 +180,7 @@ def placed(c, lay, specs, offs, ink=(), **kw):
     (issue #88) — (records, segments, faults) of the two together."""
     recs, segs, faults = draw.place_zones(c, lay, specs, offs, ink, **kw)
     n, m = len(c.entities), len(lay.faults)
-    draw.place_zone_labels(c, lay, ink)
+    draw.place_zone_labels(c, lay, ink, last=True)
     return recs + c.entities[n:], segs, faults + lay.faults[m:]
 
 

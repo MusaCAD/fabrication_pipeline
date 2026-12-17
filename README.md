@@ -381,6 +381,17 @@ value check reads the post together with the value: a pitch circle
 printed as a bare length is reported. `samples/sample_assembly.py` draws
 and plots a complete one.
 
+Callouts and balloons use the room all round the views. Where the plain
+arrangement reads badly the sheet is drawn in others — a callout on the
+side nearest its target, a detail's balloons beside the detail, the
+plan's balloons on one side and the section's on the other — and the one
+that reads best is kept. `"side": "left"` (or `right`, `top`, `bottom`)
+on a callout settles it. A callout on a detail states its `at` in the
+parent view's millimetres, like the detail's centre; one written in the
+detail's own enlarged frame, as older manifests do, is still read that
+way. `samples/sample_assembly_room.py` draws six callouts, seven balloons
+and three zones on an A3 sheet.
+
 ### A diagram sheet
 
 A manifest states them in `diagram_sheets`, and a manifest of nothing but
@@ -750,7 +761,8 @@ samples/      sample_sheet.py: a sample part sheet through the real
               a see-through guard lifted off, seven labels (#91);
               sample_render_column.py: a tall stack in the column beside
               the title block (#90); sample_zone_leaders.py: callouts
-              to features inside zones (#88).
+              to features inside zones (#88); sample_assembly_room.py:
+              callouts and balloons using the room round the views (#89).
               Each
               writes the PDF it produces
 tools/        musa_plot: headless .musa -> PDF harness (paper, scale,

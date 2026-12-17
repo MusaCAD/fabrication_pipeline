@@ -383,7 +383,9 @@ co-author line to git commits.
   extension line and leader; once the overall dimensions are down it is
   asked again, and one a line now crosses is taken up and set down
   clear, or named. THE TIE meets the outline at ZONE_TIE_MIN_DEG or more
-  and away from its corners (draw._tie_segment): it ran up a keep-out's
+  and away from its corners (draw._tie_segment), and is drawn after the
+  callouts and round them (issue #89), since a leader starts at one spot
+  and a tie can end anywhere on its outline: it ran up a keep-out's
   own edge, where it could not be seen, and the layout check reports
   that now as `tie-on-outline`. samples/sample_zone_leaders.py draws
   five callouts out of three zones.
@@ -786,6 +788,61 @@ co-author line to git commits.
     makes the fan cross itself. Nothing is RESERVED for the fan ahead of
     them — a balloon the fan then cannot place is the fault it has
     always been, named with its own number.
+    THE ROOM ROUND THE VIEWS IS USED (issue #89): every callout and every
+    balloon shared the one column right of the views, so a callout to the
+    LEFT edge of a section crossed the whole section, a detail's balloons
+    came up through its own caption, and the fan ran through whatever
+    else stood in the column — with half the sheet empty.
+    build_assembly_sheet draws the sheet as it always was
+    (compose_assembly_sheet), and where that reads badly, or a callout's
+    leader crosses the drawing, draws the other arrangements too
+    (ASSEMBLY_PLANS) and keeps the one that reads best (assembly_mark:
+    what it could not place, then every fault the engine and the finished
+    sheet's check find, then how the callouts' leaders run). A tie keeps
+    the sheet as it was. `near` puts a callout on the side of its view
+    nearest its target ("edge" only those at the view's left edge), with
+    the far side, above and below after it; `beside` gives a detail's
+    balloons a column beside the detail; `lone` stands a one-column fan on
+    the left, or the front view's balloons on one side and the section's
+    on the other; `outboard` moves the column past the callouts' words,
+    lets each run try a few starting heights (best_start, run_mark) and
+    passes a dimension line over as it does a sight arrow; `cut` balloons
+    a part both views show on the SECTION; `dims` puts the overall
+    dimensions nearest the view, before the callouts. The callouts are
+    told where the overall dimensions came out on the first drawing — or,
+    where that one lost them, where they go when placed first — as issue
+    #29's pass does on a part sheet, and go down in fan order where the
+    stated order leaves two crossing. assembly_plans cuts
+    the list to what this sheet has — by what it STATES, never by a
+    clock, so one manifest is always the same drawing.
+    A callout's own `"side": "left"|"right"|"top"|"bottom"` is a decision
+    and the only side tried, on a part sheet too
+    (manifest.callout_side_problems refuses any other). Words left of a
+    knee are drawn line by line, since a LEADER's own label always runs
+    on to its right.
+    A CALLOUT ON A DETAIL STATES ITS `at` IN THE PARENT'S MILLIMETRES, as
+    the detail's centre, radius and dimensions are (draw.detail_callouts).
+    It used to be read in the detail's own enlarged frame, so the arrow
+    landed in the part beside the one named; an `at` that is not in the
+    region read the parent's way is one of those and stays where it is,
+    which is how every manifest before this wrote it.
+    A BALLOON NAMES A CUT PART ON ITS CUT: where the view cuts the part,
+    its arrow lands on that area's edge, or in it with a dot, and not on
+    a corner of the part seen beyond the plane (draw.on_own_cut); and it
+    keeps BALLOON_OFF_ARROW_MM from a callout's arrow. In the other
+    arrangements a part used several times is ballooned at the instance
+    nearest its column (draw.nearest_twin). The layout check
+    reads both back as `arrow-off-target`, from what the engine meant
+    (ctx._targets), and does not ask a callout at a stated spot to move to
+    the near end of its edge because its words quote a diameter.
+    What ink is a part's OWN is worked out once per view
+    (draw.own_ink_points): a fan asks thousands of times, and on a real
+    sheet it was nearly all of the drawing time.
+    An overall dimension whose side the manifest does not state tries the
+    opposite side before it is unresolved, and a ROUND view's height,
+    which is its width over again (draw.round_view), is let go where it
+    has no room. samples/sample_assembly_room.py draws the sheet this was
+    filed for.
     WHAT THE DIMENSION SAYS IT MEASURES (issue #64): a location dim may
     state its own `"post"` — a DIMPOST with "<>" where the measurement
     goes, `"%%c<>"` for a diameter, `"<> PCD"` for a pitch circle,

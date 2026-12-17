@@ -91,8 +91,7 @@ def build(outdir: Path, **over) -> dict:
 
 def main() -> None:
     outdir = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "samples" / "out"
-    # one feature at a time: the balloons are sample_assembly's
-    info = build(outdir, balloons=False)
+    info = build(outdir)
     lay = info["layout"]
     print(f"{info['musa']}  ({len(ZONES)} zones, {len(CALLOUTS)} callouts "
           f"out of them; unresolved={lay['unresolved']})")

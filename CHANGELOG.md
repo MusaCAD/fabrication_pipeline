@@ -5,6 +5,52 @@ All notable changes to this project. Versions follow
 when the drawing output or the manifest format gains something, the patch
 number for fixes.
 
+## v0.52.0 — 2026-12-17
+
+An assembly sheet uses the room round its views.
+
+### Fixed
+
+- **Callouts and balloons crowded one column with half the sheet empty**
+  ([#89](https://github.com/MusaCAD/fabrication_pipeline/issues/89)).
+  A callout's words now try the side of the view nearest their target,
+  a detail's balloons stand beside the detail, and the fan may go left,
+  past the callouts' words, or one side per view. The sheet is drawn in
+  the arrangements that can change it and the one that reads best is
+  kept; a sheet that already reads well is unchanged.
+- **A callout on a detail pointed at the wrong part.** Its `at` is read
+  in the parent view's millimetres, like the detail's centre. One
+  written in the detail's own enlarged frame, which is how it had to be
+  written until now, is recognised and left where it is.
+- **A balloon ended on a stray corner of its part.** Where the view cuts
+  the part, the arrow lands on that cut area, and it keeps off a
+  callout's arrow.
+- An overall dimension with no room on the side the engine chose tries
+  the other side, and a round view's height gives way to its width
+  instead of stopping /export (`dim-h-...`).
+- A thin cut area clipped to a triangle by a detail circle was reported
+  as the cutting plane's arrow, and a note quoting a diameter was told to
+  move its arrow off the spot it was put on.
+- A zone's tie line is drawn after the callouts and goes round them,
+  instead of lying across their way out.
+
+### Added
+
+- `"side"` on a callout: `left`, `right`, `top` or `bottom`.
+- The layout check reports an arrow that does not land where its callout
+  states, or outside the cut area of the part its balloon names
+  (`arrow-off-target`).
+- `samples/sample_assembly_room.py`.
+
+### Upgrading
+
+No manifest change. An assembly sheet with a layout fault, or a callout
+whose leader crosses its view, may come out arranged differently, and one
+that stays faulty takes up to a minute: every arrangement is tried. On a
+small, crowded view `"extent_dims": "none"` gives back the room the
+automatic overall dimensions take, where the sheet states those sizes
+another way.
+
 ## v0.51.0 — 2026-12-17
 
 Callouts out of zones.

@@ -791,8 +791,8 @@ def zone_encloses(spec: dict, pt, off, tol=1e-6) -> bool:
             and min(ys) + tol < y < max(ys) - tol)
 
 
-def zone_label_spot(ctx, layout, rect, lines, h, ink=()):
-    """A spot for a zone's label, tried in rings just outside its own
+def zone_label_spots(ctx, layout, rect, lines, h, ink=()):
+    """The spots for a zone's label, best first, as (ring, rect): tried in rings just outside its own
     outline — right, left, above, below — and only then stepped further
     out. The text names that region, so it belongs beside it.
 
@@ -829,7 +829,13 @@ def zone_label_spot(ctx, layout, rect, lines, h, ink=()):
                 continue
             if zone_label_crossed(ctx, layout, r):
                 continue
-            return r, ring
+            yield ring, r
+
+
+def zone_label_spot(ctx, layout, rect, lines, h, ink=()):
+    """The first of zone_label_spots, as (rect, ring), or (None, 0)."""
+    for ring, r in zone_label_spots(ctx, layout, rect, lines, h, ink):
+        return r, ring
     return None, 0.0
 
 
@@ -901,7 +907,7 @@ def _tie_segment(label_rect, segs, avoid=()):
                            if _segs_cross(st, q, c, e, 0.0)), d)
                 if best is None or key < best[0]:
                     best = (key, st, q)
-    return (best[1], best[2]) if best else None
+    return (best[1], best[2], best[0][0]) if best else None
 
 
 def zone_inside(segs, centre, r, tol=1e-6):
@@ -1014,60 +1020,100 @@ def place_zones(ctx, layout, specs, offs, ink=(), views=None, view="front"):
     return recs, segs, faults
 
 
-def place_zone_labels(ctx, layout, ink=()):
+def place_zone_labels(ctx, layout, ink=(), last=False):
     """Each zone's LABEL beside its own outline (issue #66), and its tie.
 
     Called twice (issue #88): once the feature dimensions are down,
     because a label set before them stood wherever their extension lines
-    would later run; and again when every dimension is, where a label one
-    of THOSE lines crosses is taken up and set down clear. A label with
-    nowhere clear is named, so the sheet says so before its own check
-    does."""
+    would later run; and at the `last`, when every dimension and callout
+    is, where a label one of THOSE lines crosses is taken up and set down
+    clear. A label with nowhere clear is named, so the sheet says so
+    before its own check does.
+
+    THE TIES ARE DRAWN LAST (issue #89). A tie can end anywhere on its
+    outline and a callout's leader starts at one spot, so it is the tie
+    that goes round: drawn first, it lay across a pin's only way out and
+    ran through a note's words. A label whose tie can only cross
+    something is moved where it need not."""
     h = ctx.mm(ZONE_TEXT_MM)
     for z in layout.zone_labels:
         name, zsegs, box = z["name"], z["segs"], z["box"]
         if z.get("lost"):
             continue
-        if z.get("rect") is not None:
-            if zone_label_crossed(ctx, layout, z["rect"]) is None:
-                continue
-            layout.unclaim(z["rect"], f"zone-{name}")
-            for rec in z["recs"]:
-                ctx.entities.remove(rec)
-            layout.labels.remove(z["label"])
-            layout.keep_off = [k for k in layout.keep_off
-                               if k is not z.get("tie")]
-            layout.nudges += 1
         lines = name.split("\n")
-        r, ring = zone_label_spot(ctx, layout, box, lines, h, ink)
-        if r is None:
-            z["lost"] = True
-            layout.faults.append(
-                f"zone-{name}: nowhere clear beside its own outline for "
-                "the label (a bigger sheet, a smaller scale, or a shorter "
-                "name)")
+        moved = False
+        if z.get("rect") is not None:
+            if zone_label_crossed(ctx, layout, z["rect"]) is not None:
+                _lift_zone_label(ctx, layout, z)
+                moved = True
+        if z.get("rect") is None:
+            r, ring = zone_label_spot(ctx, layout, box, lines, h, ink)
+            if r is None:
+                z["lost"] = True
+                layout.faults.append(
+                    f"zone-{name}: nowhere clear beside its own outline "
+                    "for the label (a bigger sheet, a smaller scale, or a "
+                    "shorter name)")
+                continue
+            layout.nudges += moved
+            _set_zone_label(ctx, layout, z, r, ring, lines, h)
+        if not last or z["ring"] <= ZONE_TIE_MM:
             continue
-        layout.claim(r, f"zone-{name}")
-        recs = [mw.mtext((r[0], r[3]), name, h, attach=0, props=mw.P_ANNO)]
-        z["tie"] = None
-        if ring > ZONE_TIE_MM:
-            # far enough out to be read as somebody else's: a thin line
-            # ties it back to the outline it names, as a detail's letter
-            # is tied to its own circle (issue #32)
-            others = [(a, b) for a, b, _w in
-                      list(layout.dim_lines) + list(layout.ext_lines)
-                      + list(layout.leaders)]
-            others += [e for rect, _t in layout.labels
-                       for e in _rect_edges(rect)]
-            tie = _tie_segment(r, zsegs, others)
-            if tie is not None:
-                recs.append(mw.line(tie[0], tie[1], mw.P_ANNO))
-                z["tie"] = (tie[0], tie[1], f"the zone {name!r}")
-                layout.keep_off.append(z["tie"])
-        z["label"] = (mw.mtext_ink((r[0], r[3]), lines, h, attach=0), name)
-        layout.labels.append(z["label"])
-        z["rect"], z["recs"] = r, recs
-        ctx.entities += recs
+        # far enough out to be read as somebody else's: a thin line ties
+        # it back to the outline it names, as a detail's letter is tied
+        # to its own circle (issue #32)
+        tie = _zone_tie(layout, z["rect"], zsegs, name)
+        if tie is None or tie[2]:
+            was = (z["rect"], z["ring"])
+            _lift_zone_label(ctx, layout, z)
+            for ring, r in zone_label_spots(ctx, layout, box, lines, h,
+                                            ink):
+                t = _zone_tie(layout, r, zsegs, name) \
+                    if ring > ZONE_TIE_MM else (None, None, 0)
+                if t is not None and not t[2]:
+                    was, tie = (r, ring), t
+                    break
+            _set_zone_label(ctx, layout, z, *was, lines, h)
+        if tie is not None and tie[0] is not None:
+            ctx.entities.append(mw.line(tie[0], tie[1], mw.P_ANNO))
+            layout.keep_off.append((tie[0], tie[1], f"the zone {name!r}"))
+
+
+def _zone_tie(layout, rect, zsegs, name):
+    """(start, end, what it crosses) of the tie from a label here: every
+    other line on the sheet, and every other label's box."""
+    others = [(a, b) for a, b, _w in
+              list(layout.dim_lines) + list(layout.ext_lines)
+              + list(layout.leaders)]
+    others += [e for r, t in layout.labels if t != name
+               for e in _rect_edges(r)]
+    # ... and every OTHER view: through one, it ties the label to that
+    q = zsegs[0][0]
+    others += [e for c in layout.claims
+               if (str(c[4]).startswith("callout-") and c[5] == "anno")
+               or (c[5] == "view" and not (c[0] <= q[0] <= c[2]
+                                           and c[1] <= q[1] <= c[3]))
+               for e in _rect_edges(c[:4])]
+    return _tie_segment(rect, zsegs, others)
+
+
+def _set_zone_label(ctx, layout, z, r, ring, lines, h):
+    name = z["name"]
+    layout.claim(r, f"zone-{name}")
+    z["recs"] = [mw.mtext((r[0], r[3]), name, h, attach=0,
+                          props=mw.P_ANNO)]
+    z["label"] = (mw.mtext_ink((r[0], r[3]), lines, h, attach=0), name)
+    layout.labels.append(z["label"])
+    z["rect"], z["ring"] = r, ring
+    ctx.entities += z["recs"]
+
+
+def _lift_zone_label(ctx, layout, z):
+    layout.unclaim(z["rect"], f"zone-{z['name']}")
+    for rec in z["recs"]:
+        ctx.entities.remove(rec)
+    layout.labels.remove(z["label"])
+    z["rect"] = None
 
 
 def _rect_edges(r) -> list:
@@ -1140,6 +1186,22 @@ def round_outline(job) -> bool:
         if pr.get("t") == "circle" and abs(2.0 * pr["r"] - w) <= 0.01 * w:
             return True
     return False
+
+
+def round_view(job, tol=0.01) -> bool:
+    """Is this view's outline one circle, drawn as a circle or — as an
+    assembly's projection mostly is — as a ring of short chords?"""
+    if round_outline(job):
+        return True
+    w, h, mn, mx = view_size(job)
+    if w <= 0 or h <= 0 or abs(w - h) > tol * max(w, h):
+        return False
+    c, r = ((mn[0] + mx[0]) / 2.0, (mn[1] + mx[1]) / 2.0), w / 2.0
+    rim = [(a, b) for a, b in prim_segments(job.get("visible", []))
+           if abs(math.dist(a, c) - r) <= tol * r
+           and abs(math.dist(b, c) - r) <= tol * r
+           and math.dist(a, b) < r]
+    return sum(math.dist(a, b) for a, b in rim) > 0.9 * 2 * math.pi * r
 
 
 def view_size(job) -> tuple[float, float, list, list]:
@@ -1996,6 +2058,71 @@ def detail_specs(specs, dspec, k, view="detail"):
         for key in ("a", "b"):
             q[key] = [(sp[key][0] - cen[0]) * k, (sp[key][1] - cen[1]) * k]
         out.append(q)
+    return out
+
+
+def callout_targets(layout, callouts, offs) -> list:
+    """Where the manifest puts each placed callout's arrow, for the
+    finished sheet to be read against (issue #89): (words, point, None).
+    One that names a SIZE may stand on another point of the same feature
+    (feature_edge_anchors), so only a stated spot is asked about."""
+    down = {str(w) for _t, _k, w in layout.leaders}
+    out = []
+    for co in callouts:
+        words = str((co.get("lines") or [co])[0].get("text") or "")
+        off = offs.get(co.get("view"))
+        if "at" not in co or "circle_r" in co or off is None \
+                or f"callout-{words[:18]}" not in down:
+            continue
+        out.append((words, (co["at"][0] + off[0], co["at"][1] + off[1]),
+                    None))
+    return out
+
+
+def balloon_targets(plan, views, offs, skip=(), id_by_path=None) -> list:
+    """The cut areas each balloon's part has in the view it is ballooned
+    in, over every instance of it there, since one balloon stands for them
+    all: (its name on the sheet, None, loops)."""
+    out = []
+    for pid, (view, k) in plan.items():
+        job, off = views.get(view), offs.get(view)
+        if view in skip or job is None or off is None:
+            continue
+        name = job["instances"][k].get("name")
+        mine = (id_by_path or {}).get(name)
+        names = {name} | {i.get("name") for i in job["instances"]
+                          if mine is not None
+                          and id_by_path.get(i.get("name")) == mine}
+        loops = [[(x + off[0], y + off[1]) for x, y in g["outer"]]
+                 for g in job.get("hatch_groups", [])
+                 if g.get("instance") in names]
+        if loops:
+            out.append((f"balloon {disp_no(pid)}", None, loops))
+    return out
+
+
+def detail_callouts(callouts, dspec, k, view="detail"):
+    """A detail view's callouts, with each `at` moved onto the enlarged
+    geometry (issue #89).
+
+    A detail's dimensions, its centre and its radius are all authored in
+    the parent view's own millimetres; a callout's `at` was the one thing
+    on it that was not, and one stated at the edge of a pin landed in the
+    hatch of the part beside it. Read as the parent's it is moved as a
+    dimension's points are. An `at` that is NOT in the region read that
+    way is in the detail's own enlarged frame, measured from its centre,
+    which is how such a callout has had to be written until now: it stays
+    where it is, so a sheet drawn before this is the sheet it was."""
+    cen, r = dspec["center"], float(dspec["radius"])
+    out = []
+    for co in callouts:
+        if co.get("view") != view or "at" not in co:
+            out.append(co)
+            continue
+        x, y = co["at"][0] - cen[0], co["at"][1] - cen[1]
+        if math.hypot(x, y) <= r * (1.0 + 1e-6):
+            co = dict(co, at=[x * k, y * k], at_stated=co["at"])
+        out.append(co)
     return out
 
 
@@ -3266,6 +3393,19 @@ def dim_extents(ctx, layout, job, off, *, width_side="top",
     return recs
 
 
+def view_rects(views: dict, offs: dict) -> list:
+    """Each view's box on the sheet."""
+    return [(j["bounds"][0][0] + offs[v][0], j["bounds"][0][1] + offs[v][1],
+             j["bounds"][1][0] + offs[v][0], j["bounds"][1][1] + offs[v][1])
+            for v, j in views.items()]
+
+
+def side_pinned_one(asm: dict) -> bool:
+    """Does the manifest ask for ONE balloon column? It stands on the
+    right, where that word has always put it."""
+    return asm.get("balloon_sides") == "one"
+
+
 def extent_dims_spec(asm: dict):
     """Where an assembly sheet's overall dimensions go, or None for none
     (issue #30).
@@ -3821,8 +3961,50 @@ def fan_order(ctx, callouts, view_jobs, offs, by_view=True):
     return [callouts[i] for i in order]
 
 
+# which side of its view a callout's words may stand on (issue #89)
+CALLOUT_SIDES = ("left", "right", "top", "bottom")
+CALLOUT_EDGE_FRAC = 0.25       # of the view's width, from its left edge
+CALLOUT_TEXT_GAP_MM = 0.9      # between a left-hand knee and its words
+
+
+def callout_sides(co, job, anchor, off, near=False) -> tuple:
+    """The sides of its view this callout's words are tried on, in order
+    (issue #89).
+
+    A callout's own `side` is a decision and is the only one tried. With
+    none, the RIGHT, where every callout has always stood — or, `near`,
+    the side its target is nearest first: a lid face on the left edge of
+    a section had its words on the right, and its leader ran across the
+    whole section to reach them while the room beside the target stood
+    empty. The opposite side is next, and above and below after that.
+    `near` = "edge" moves only a target in the outer CALLOUT_EDGE_FRAC of
+    its view and leaves every other on the right: one in the middle has
+    as far to go either way, and sent left it takes the column the
+    balloons may need. A DETAIL is an island with room on every side of
+    it, so its callouts take whichever is clear."""
+    own = str(co.get("side") or "")
+    if own in CALLOUT_SIDES:
+        return (own,)
+    if not near:
+        return ("right",)
+    (x0, y0), (x1, y1) = job["bounds"]
+    x, y = anchor[0] - off[0], anchor[1] - off[1]
+    if near == "edge" and not job.get("detail") \
+            and x - x0 > CALLOUT_EDGE_FRAC * (x1 - x0):
+        return ("right",)
+    across = ("left", "right") if x - x0 < x1 - x - 1e-6 \
+        else ("right", "left")
+    over = ("bottom", "top") if y - y0 < y1 - y - 1e-6 \
+        else ("top", "bottom")
+    if job.get("detail"):
+        # the far side is nearer the next view, or the detail's balloons
+        return (across[0], over[0], across[1], over[1])
+    return across + over
+
+
 def place_callouts(ctx, layout, callouts, view_jobs, offs, reserve=None,
-                   limits=None, geom=(), ext_ahead=(), avoid_view_ink=False):
+                   limits=None, geom=(), ext_ahead=(), avoid_view_ink=False,
+                   near=False):
     """Leader callouts (fit specs, hole callouts) landing in the right-hand
     band. A callout carries either a single "text" or a "lines" stack
     (ASME Y14.5 hole note: optional per-line "sym" prefix glyph, cbore /
@@ -3847,7 +4029,9 @@ def place_callouts(ctx, layout, callouts, view_jobs, offs, reserve=None,
     {(view, circle_r): (knee, text_left, arrow)}, anchors) — the landing is
     where a datum on that feature of size attaches, carrying the leader's
     own ARROW point so the datum triangle can be set back ALONG the leader
-    and clear the text (issue #17), and `anchors` lists EVERY callout as
+    and clear the text (issue #17), and `near` lets a callout stand on
+    whichever side of its view is nearest its target (callout_sides,
+    issue #89), and `anchors` lists EVERY callout as
     its own annotation, so two features of one size stay distinguishable
     (issue #7; the dicts keep only the last of them)."""
     h = ctx.mm(3.2)
@@ -3875,6 +4059,8 @@ def place_callouts(ctx, layout, callouts, view_jobs, offs, reserve=None,
         # stated one leaves the leader clean (issue #29)
         here = [anchor]
         mnb, mxb = job["bounds"]
+        sides = callout_sides(co, job, anchor, offs[view], near)
+        face = [sides[0]]                # the side being tried
 
         def own_ink(view=view, job=job):
             """This view's drawn ink, visible and hidden."""
@@ -3890,13 +4076,31 @@ def place_callouts(ctx, layout, callouts, view_jobs, offs, reserve=None,
         arrow = ctx.mm(2.5)              # dimstyle arrow (leader text offset)
         first_sym = lines[0].get("sym")
 
+        def line_x(ln, x1, knee):
+            """Where one line's words START: at the column's left edge,
+            or — on the left of a view — far enough back for them to END
+            beside the knee."""
+            if not leftward(knee):
+                return x1
+            return (x1 - mw.glyph_w(ln["text"], h)
+                    - ((s + gap) if ln.get("sym") else 0.0))
+
+        def leftward(knee):
+            """Do this rung's words run back from the knee, not on from
+            it? On the left of a view; and above or below one where the
+            knee stands left of the arrow."""
+            return face[0] == "left" or (face[0] in ("top", "bottom")
+                                         and knee[0] < here[0][0] - 1e-9)
+
         def stack_ink(lines_, x1, knee):
             """Ink of everything this callout draws right of the knee: the
             LEADER's own label (baseline AT the knee, 0.4*arrow clear of it)
             or a first-line glyph cell, plus the attach=3 stacked lines.
             Takes its lines, so a rung can be MEASURED without taking it."""
             ky = knee[1]
-            sym0 = lines_[0].get("sym")
+            # a LEADER's own label always runs on to the right of its
+            # knee, so words that run back are drawn line by line
+            sym0 = lines_[0].get("sym") or leftward(knee)
             boxes = []
             if not sym0:
                 boxes.append(mw.leader_text_ink(knee, lines_[0]["text"], h,
@@ -3905,10 +4109,10 @@ def place_callouts(ctx, layout, callouts, view_jobs, offs, reserve=None,
                 if k == 0 and not sym0:
                     continue
                 cy_l = ky - k * lh + h / 2.0      # this line's cap middle
-                tx = x1
+                tx = lx = line_x(ln, x1, knee)
                 if ln.get("sym"):
-                    boxes.append((x1, cy_l - s / 2, x1 + s, cy_l + s / 2))
-                    tx = x1 + s + gap
+                    boxes.append((lx, cy_l - s / 2, lx + s, cy_l + s / 2))
+                    tx = lx + s + gap
                 boxes.append(mw.mtext_ink((tx, cy_l), [ln["text"]], h,
                                           attach=3))
             return (min(b[0] for b in boxes), min(b[1] for b in boxes),
@@ -3921,14 +4125,25 @@ def place_callouts(ctx, layout, callouts, view_jobs, offs, reserve=None,
             arrow lands, how the note wraps to the column that knee leaves,
             and the ink it would claim."""
             cx, cy, crad = here[0]
-            knee_x = mxb[0] + ox + ctx.mm(kdx)
-            ky = cy + ctx.mm(dy)         # knee = first-line centre
-            x1 = knee_x + ctx.mm(1.5)    # left edge of every line
+            if face[0] in ("top", "bottom"):
+                # over or under the view: the ladder's steps ALONG the
+                # side move the knee across, its steps outward up or down
+                knee_x = cx + ctx.mm(dy)
+                ky = (mxb[1] + oy + ctx.mm(kdx) if face[0] == "top"
+                      else mnb[1] + oy - ctx.mm(kdx) - h)
+            else:
+                knee_x = (mnb[0] + ox - ctx.mm(kdx) if face[0] == "left"
+                          else mxb[0] + ox + ctx.mm(kdx))
+                ky = cy + ctx.mm(dy)         # knee = first-line centre
+            back = leftward((knee_x, ky))
+            x1 = (knee_x - ctx.mm(CALLOUT_TEXT_GAP_MM) if back
+                  else knee_x + ctx.mm(1.5))    # left edge of every line
             # re-flow to the column this knee actually leaves: a band too
             # narrow for the note makes it two or three lines, never a
             # dropped callout (round-8: the 3X %%c27 bore note on sheet 03)
-            avail = (limits or {}).get(view, ctx.draw_area[2]) \
-                - x1 - ctx.mm(1.0)
+            avail = (x1 - ctx.draw_area[0] if back
+                     else (limits or {}).get(view, ctx.draw_area[2])
+                     - x1) - ctx.mm(1.0)
             lines_ = []
             for ln in spec_lines:
                 room = avail - ((s + gap) if ln.get("sym") else 0.0)
@@ -3944,7 +4159,10 @@ def place_callouts(ctx, layout, callouts, view_jobs, offs, reserve=None,
             crossing another leader or running along an outline, then
             parked beside another view altogether (issue #18)."""
             beside = (mnb[1] + oy - ctx.mm(KNEE_BESIDE_MM) <= ky
-                      <= mxb[1] + oy + ctx.mm(KNEE_BESIDE_MM))
+                      <= mxb[1] + oy + ctx.mm(KNEE_BESIDE_MM)
+                      if face[0] in ("left", "right")
+                      else mnb[0] + ox - ctx.mm(KNEE_BESIDE_MM) <= knee[0]
+                      <= mxb[0] + ox + ctx.mm(KNEE_BESIDE_MM))
             along = leader_runs_along(ctx, geom, tip, knee) if geom else 0.0
             crossed = layout.leader_crossings(tip, knee)
             # a dimension line, a sight arrow or the pictorial box is ink
@@ -4012,7 +4230,7 @@ def place_callouts(ctx, layout, callouts, view_jobs, offs, reserve=None,
         taken: dict = {}
 
         def try_rung(dy, kdx, last_resort=False, over_caption=False,
-                     strict=False):
+                     strict=False, off_dims=False):
             """Place this callout with its knee at (kdx, dy) from the
             feature, unless its leader would be unreadable there.
             `strict` also turns down a rung that would cross an extension
@@ -4028,8 +4246,12 @@ def place_callouts(ctx, layout, callouts, view_jobs, offs, reserve=None,
                 return None
             lines = lines_
             first = lines[0]["text"]
-            first_sym = lines[0].get("sym")
+            first_sym = lines[0].get("sym") or leftward(knee)
             ink = stack_ink(lines_, x1, knee)
+            if (strict or off_dims) and any(
+                    _seg_rect_dist(a, b, ink) <= ctx.mm(0.8)
+                    for a, b in ext_ahead):
+                return None          # under a dimension still to come
             # A LABEL ON THE LINE OF ANOTHER READS AS ONE WITH IT
             # (issue #77). The ladder asked `layout.place`, which keeps
             # the clearance two blocks of ink need and says nothing
@@ -4064,12 +4286,12 @@ def place_callouts(ctx, layout, callouts, view_jobs, offs, reserve=None,
                 # the middle of its caps, and the symbol cell is centred
                 # there with it (issue #87)
                 cy_l = knee[1] - k * lh + h / 2.0
-                tx = x1
+                tx = lx = line_x(ln, x1, knee)
                 if ln.get("sym"):
                     recs.extend(mw.callout_sym(ln["sym"],
-                                               (x1, cy_l - s / 2), s,
+                                               (lx, cy_l - s / 2), s,
                                                props=mw.P_ANNO))
-                    tx = x1 + s + gap
+                    tx = lx + s + gap
                 recs.append(mw.mtext((tx, cy_l), ln["text"], h, attach=3,
                                      props=mw.P_ANNO))
             state["knee"] = knee
@@ -4092,32 +4314,35 @@ def place_callouts(ctx, layout, callouts, view_jobs, offs, reserve=None,
         # the ones that had to cross a length dimension's extension line
         # that now step, or move the arrow to the feature's other edge
         # (issue #29).
-        for dy, kdx in rungs:
-            placed = try_rung(dy, kdx, strict=True)
-            if placed is not None:
-                break
+        def ladder(**kw):
+            """The first rung that places this callout, over its sides in
+            order (one side, for a callout that stands where every
+            callout always has)."""
+            for sd in sides:
+                face[0] = sd
+                for dy, kdx in rungs:
+                    r = try_rung(dy, kdx, **kw)
+                    if r is not None:
+                        return r
+            return None
+
+        placed = ladder(strict=True)
         if placed is None:
             for alt in feature_edge_anchors(co, job, offs[view], anchor):
                 here[0] = alt
-                for dy, kdx in rungs:
-                    placed = try_rung(dy, kdx, strict=True)
-                    if placed is not None:
-                        break
+                placed = ladder(strict=True)
                 if placed is not None:
                     break
                 here[0] = anchor
-        for dy, kdx in rungs:
-            if placed is not None:
-                break
-            placed = try_rung(dy, kdx)
+        if placed is None and ext_ahead:
+            placed = ladder(off_dims=True)
+        if placed is None:
+            placed = ladder()
         if placed is None:
             # nowhere left: a detail view's caption band is a reservation
             # that yields — a caption has a ladder of its own to fall back
             # on, a leader note has not
-            for dy, kdx in rungs:
-                placed = try_rung(dy, kdx, over_caption=True)
-                if placed is not None:
-                    break
+            placed = ladder(over_caption=True)
         if placed is None:
             # no rung leaves this leader clear. Take the LEAST BAD of the
             # ones that fit and say what is wrong with it: a callout the
@@ -4129,7 +4354,9 @@ def place_callouts(ctx, layout, callouts, view_jobs, offs, reserve=None,
             # is not worth losing the callout (issue #77)
             best = None
             for reading in (True, False):
-                for dy, kdx in rungs:
+                for sd, dy, kdx in [(sd, dy, kdx) for sd in sides
+                                    for dy, kdx in rungs]:
+                    face[0] = sd
                     knee, x1, tip, lines_ = rung(dy, kdx)
                     if not _leader_path_clear(ctx, layout, tip, knee):
                         continue
@@ -4137,11 +4364,11 @@ def place_callouts(ctx, layout, callouts, view_jobs, offs, reserve=None,
                         continue
                     score_, along, crosses = harm_of(knee, tip, knee[1])
                     if best is None or score_ < best[0]:
-                        best = (score_, dy, kdx, along, crosses)
+                        best = (score_, dy, kdx, along, crosses, sd)
                 if best is not None:
                     break
             if best is not None:
-                _, dy, kdx, along, crosses = best
+                _, dy, kdx, along, crosses, face[0] = best
                 placed = try_rung(dy, kdx, last_resort=True,
                                   over_caption=True)
             if placed is not None:
@@ -4196,7 +4423,8 @@ def place_callouts(ctx, layout, callouts, view_jobs, offs, reserve=None,
                 anchors.append(feature_anchor(
                     view, co["circle_r"], placed, lands[key],
                     cid=co.get("id"),
-                    at=co.get("at") or (anchor[0] - ox, anchor[1] - oy)))
+                    at=co.get("at_stated") or co.get("at")
+                    or (anchor[0] - ox, anchor[1] - oy)))
                 extra = (reserve or {}).get(key)
                 if extra:
                     # keep the slot under this callout free for the datum or
@@ -6622,39 +6850,78 @@ BALLOON_FINE_CELL_MM = 0.25     # not this part's alone; the second pass
                                 # millimetre at a time
 
 
+# how far a balloon's arrow lands from an arrow already on the sheet
+BALLOON_OFF_ARROW_MM = 4.0
+
+
 def own_ink_spot(ctx, asm_job, off, k, knee, cell_mm):
-    """The point nearest `knee` on ASSEMBLY-VISIBLE ink that lies on
-    instance k's own projected edges and NOT within a cell of any other
-    instance's — the ink that is this part and nothing else, to the
-    tolerance `cell_mm` states. None when it draws no such ink."""
+    """own_ink_near, keeping off the arrows already down (issue #89): the
+    part's nearest corner is often the very spot a callout names, and two
+    arrows in one place say nothing about which is which. `_busy` on the
+    view is where those land; a part with no ink anywhere else keeps the
+    spot it had."""
+    busy = asm_job.get("_busy") or ()
+    if busy:
+        spot = own_ink_near(ctx, asm_job, off, k, knee, cell_mm, busy)
+        if spot is not None:
+            return spot
+    return own_ink_near(ctx, asm_job, off, k, knee, cell_mm)
+
+
+def own_ink_points(ctx, asm_job, off, k, cell_mm) -> list:
+    """The points of ASSEMBLY-VISIBLE ink that lie on instance k's own
+    projected edges and NOT within a cell of any other instance's — the
+    ink that is this part and nothing else, to the tolerance `cell_mm`
+    states. Worked out once per view and kept on the job, as
+    cut_area_spots is: it does not depend on the knee, and a fan asks for
+    a landing thousands of times over (issue #89)."""
+    cache = asm_job.setdefault("_own_ink", {})
+    key = (k, round(off[0], 6), round(off[1], 6), cell_mm, ctx.mm(1.0))
+    if key in cache:
+        return cache[key]
     insts = asm_job.get("instances", [])
+    out: list = []
     own = prim_segments(insts[k].get("edges", []), off)
-    if not own:
-        return None
-    cell = ctx.mm(cell_mm)
-    own_cells = _cells_of(own, cell)
-    other_cells = set()
-    for j, inst in enumerate(insts):
-        if j != k:
-            other_cells |= _cells_of(prim_segments(inst.get("edges", []),
-                                                   off), cell)
+    if own:
+        cell = ctx.mm(cell_mm)
+        own_cells = _cells_of(own, cell)
+        other_cells = set()
+        for j, inst in enumerate(insts):
+            if j != k:
+                other_cells |= _cells_of(prim_segments(
+                    inst.get("edges", []), off), cell)
+        for a, b in prim_segments(asm_job["visible"], off):
+            n = max(1, int(math.hypot(b[0] - a[0], b[1] - a[1]) / cell))
+            for i in range(n + 1):
+                f = i / n
+                p = (a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f)
+                c = (int(p[0] // cell), int(p[1] // cell))
+                if c not in own_cells:
+                    continue
+                if any((c[0] + dx, c[1] + dy) in other_cells
+                       for dx in (-1, 0, 1) for dy in (-1, 0, 1)):
+                    continue                # shared/coincident edge
+                out.append(p)
+    cache[key] = out
+    return out
+
+
+def own_ink_near(ctx, asm_job, off, k, knee, cell_mm, busy=()):
+    """The one of own_ink_points nearest `knee`, snapped onto the edge it
+    is of, and clear of the arrows in `busy`. None when the part draws no
+    such ink."""
     best, bestd = None, None
-    for a, b in prim_segments(asm_job["visible"], off):
-        n = max(1, int(math.hypot(b[0] - a[0], b[1] - a[1]) / cell))
-        for i in range(n + 1):
-            f = i / n
-            p = (a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f)
-            c = (int(p[0] // cell), int(p[1] // cell))
-            if c not in own_cells:
-                continue
-            if any((c[0] + dx, c[1] + dy) in other_cells
-                   for dx in (-1, 0, 1) for dy in (-1, 0, 1)):
-                continue                    # shared/coincident edge
-            d = math.hypot(p[0] - knee[0], p[1] - knee[1])
-            if bestd is None or d < bestd:
-                best, bestd = p, d
+    for p in own_ink_points(ctx, asm_job, off, k, cell_mm):
+        d = math.hypot(p[0] - knee[0], p[1] - knee[1])
+        if bestd is not None and d >= bestd:
+            continue
+        if any(math.dist(p, q) < ctx.mm(BALLOON_OFF_ARROW_MM)
+               for q in busy):
+            continue                        # another arrow lands here
+        best, bestd = p, d
     if best is None:
         return None
+    own = prim_segments(asm_job["instances"][k].get("edges", []), off)
     # snap exactly onto the owning edge
     snap, sd = best, None
     for a, b in own:
@@ -6698,9 +6965,15 @@ def balloons_land(ctx, asm_job, off, k, knee):
         c = insts[k]["center"]
         return (c[0] + off[0], c[1] + off[1]), "centre"
     spot = own_ink_spot(ctx, asm_job, off, k, knee, BALLOON_INK_CELL_MM)
-    if spot is not None:
-        return spot, "edge"
     spots = cut_area_spots(ctx, asm_job, off, insts[k].get("name"))
+    # A PART THE VIEW CUTS IS NAMED ON ITS CUT (issue #89): its own ink
+    # beyond the plane — the corner of a step seen inside a bore — is
+    # nobody else's, and a balloon that ended there named whatever the
+    # reader took that corner for, with the part's own hatch beside it
+    if spot is not None and (not spots or on_own_cut(
+            asm_job, off, insts[k].get("name"), spot,
+            ctx.mm(BALLOON_ON_CUT_MM))):
+        return spot, "edge"
     if spots:
         return min(spots, key=lambda p: math.hypot(p[0] - knee[0],
                                                    p[1] - knee[1])), "area"
@@ -6938,6 +7211,38 @@ def fan_trouble(layout, base) -> list:
 # a fan that needs more than this of it has a column problem no side
 # can answer
 FAN_SIDE_TRIES = 5
+
+
+# the starts a run of balloons tries in a free column, in quarter rows up
+# (+) or down (-) from level with its view, nearest first
+BALLOON_STARTS = (0, -1, 1, -2, 2, -3, 3, -4, 4, -5, -6, -7, -8, -10, -12)
+
+
+def run_mark(layout, base, spoilt=None) -> tuple:
+    """How a run of balloons reads beside everything ALREADY down (issue
+    #89): what it could not place, its faults, the leaders that cross
+    another, a dimension's lines or a label, near misses, and length."""
+    n0, u0, f0 = base
+    mine = layout.leaders[n0:]
+    hard = near = 0
+    for i, (t, k, _w) in enumerate(mine):
+        others = layout.leaders[:n0] + mine[i + 1:]
+        hard += sum(1 for t2, k2, _l in others
+                    if _proper_crossing(t, k, t2, k2, 0.0))
+        hard += bool(layout.crossing_ink(t, k)) \
+            + bool(layout.crosses_extension(t, k))
+        size = layout.ctx.mm(DIM_ARROW_MM)
+        hard += sum(1 for t2, k2, _l in layout.leaders
+                    if (t2, k2) != (t, k) and (
+                        math.dist(t, t2) <= size or _seg_meets_tri(
+                            t, k, dim_arrow_tri(t2, k2, size))))
+        why = spoilt(t, k) if spoilt else None
+        if knee_near_miss(why):
+            near += 1
+        elif why:
+            hard += 1
+    return (len(layout.unresolved) - u0, len(layout.faults) - f0 + hard,
+            near, round(sum(math.dist(t, k) for t, k, _w in mine), 6))
 
 
 def fan_improves(trial, best) -> bool:
@@ -7212,9 +7517,10 @@ def knee_spoilt(ctx, tip, knee, step_off=(), hide=(), labels=(), marks=(),
     for r in hide:
         if inside_run(tip, knee, r) > ctx.mm(0.5):
             return "hidden under the pictorial"
-    for a, b in step_off:
+    for a, b, *what in step_off:
         if _segs_cross(tip, knee, a, b, 0.0):
-            return "across the cutting plane's sight arrow"
+            return "across " + (what[0] if what
+                                else "the cutting plane's sight arrow")
     near = ctx.mm(layout_check.LEADER_TEXT_CLEAR_MM)
     for r, name in labels:
         if inside_run(tip, knee, r) > ctx.mm(LABEL_RUN_MM):
@@ -7721,6 +8027,28 @@ def detail_hatches(ctx, job, off, styles=None):
 LANDING_RANK = {"edge": 0, "area": 1, "shared": 2, "centre": 3}
 
 
+# how near its part's own cut area a balloon's arrow has to land, where
+# the view cuts that part
+BALLOON_ON_CUT_MM = 1.0
+
+
+def on_own_cut(job, off, name, pt, tol) -> bool:
+    """Is this point in, or within `tol` of, the area `name` is cut to in
+    this view?"""
+    for g in job.get("hatch_groups", []):
+        if g.get("instance") != name:
+            continue
+        loops = [[(x + off[0], y + off[1]) for x, y in lp]
+                 for lp in [g["outer"]] + list(g.get("holes", []))]
+        if any(_seg_pt_dist(a, b, pt) <= tol for lp in loops
+               for a, b in zip(lp, lp[1:] + lp[:1])):
+            return True
+        if _point_in_poly(loops[0], pt) and not any(
+                _point_in_poly(h, pt) for h in loops[1:]):
+            return True
+    return False
+
+
 def landing_kind(ctx, job, off, k):
     """What kind of terminator instance k can have in this view — ink of
     its own ("edge"), its own cut area ("area"), a shared edge, or
@@ -7793,6 +8121,35 @@ def balloon_plan(m, views, id_by_path, ctx=None, offs=None, items=None):
             _kind, _rank, view, k = min(cands)
             plan[pid] = (view, k)
     return plan
+
+
+def nearest_twin(ctx, job, off, k, knee, id_by_path) -> int:
+    """Which instance of balloon k's part to point at: the one whose arrow
+    has the shortest way to come (issue #89).
+
+    A part used several times has ONE balloon, and it pointed at the first
+    instance the model lists. With the column on the left, that sent a
+    leader right across the plan to the far bolt of six, past an identical
+    one on its own side. Only a twin the view can point at as well is
+    taken, and a tie keeps the one it had."""
+    if not id_by_path:
+        return k
+    insts = job.get("instances", [])
+    mine = id_by_path.get(insts[k]["name"])
+    if mine is None:
+        return k
+
+    def cost(j):
+        pt, kind = balloons_land(ctx, job, off, j, knee)
+        return (LANDING_RANK.get(kind, 0), round(abs(pt[0] - knee[0]), 3))
+
+    best, least = k, cost(k)
+    for j, inst in enumerate(insts):
+        if j != k and id_by_path.get(inst["name"]) == mine:
+            c = cost(j)
+            if c < least:
+                best, least = j, c
+    return best
 
 
 def instance_index(job, part_id, id_by_path):
@@ -8842,6 +9199,9 @@ def _compose_part_sheet(m, part, proj, dx=0.0, reserve=None,
         projection = "below"
     gdt = part.get("gdt", {"datums": [], "frames": []})
     callouts = part.get("callouts", [])
+    if part.get("detail_view"):
+        callouts = detail_callouts(callouts, part["detail_view"],
+                                   detail_factor(part, part["detail_view"]))
     right_band = bool(callouts) or bool(gdt.get("frames"))
     rows_h_pre = mw.PARTS_ROW_H * ctx.t
     second = "section" if section else ("aux" if aux else "flat")
@@ -9188,7 +9548,7 @@ def _compose_part_sheet(m, part, proj, dx=0.0, reserve=None,
                                     {"flat": "FLAT PATTERN"}[lone])
     # every dimension is down now: a zone's label one of them crosses is
     # set down again, clear of it (issue #88)
-    place_zone_labels(ctx, layout, geom)
+    place_zone_labels(ctx, layout, geom, last=True)
     # datums/FCFs before the notes: every one of them is ANCHORED to a view
     # edge or a callout and has a handful of legal spots, while the notes
     # block searches the whole sheet for a free rectangle. Placing the block
@@ -9405,10 +9765,155 @@ def continuation_sheet(m, asm, rows, analysis, sheet_of, details=(),
     ctx._stamp_rect = None                # a continuation sheet has none
     ctx._stamp_stem = ""
     ctx._own_labels = list(layout.labels)
+    ctx._layout = layout
     return ctx, replaced, layout.report()
 
 
+# WHERE THE WORDS AND THE BALLOONS MAY STAND (issue #89). Everything on an
+# assembly sheet used to share the one column right of the views: every
+# callout, whichever edge of its view it named, and every balloon, a
+# detail's included. Each entry is another way to use the room round the
+# views, tried where the sheet reads badly:
+#   near     callouts on the side of their view nearest their target:
+#            "edge" for those at its left edge, True for all of them
+#   beside   a detail's balloons in a column beside the detail
+#   dims     the overall dimensions before the callouts, nearest the view
+#   lone     the side a fan of ONE column stands on; a pair is the front
+#            view's balloons on the first and the section's on the second
+#   outboard that column past the callouts' own words
+#   cut      a part both views show is ballooned on the SECTION, where its
+#            own cut area says which part it is
+_ROOMS = tuple(dict(r, beside=True) for r in (
+    {"outboard": True},
+    {"outboard": True, "lone": "left"},
+    {"outboard": True, "cut": True, "lone": ("left", "right")},
+    {"outboard": True, "cut": True, "lone": ("right", "left")},
+    {"outboard": True, "cut": True},
+    {"outboard": True, "cut": True, "lone": "left"}))
+ASSEMBLY_PLANS = tuple(
+    dict(words, **room)
+    for words, rooms in (
+        ({"near": "edge"}, ({}, {"beside": True},
+                            {"beside": True, "lone": "left"}) + _ROOMS),
+        ({"near": True}, _ROOMS
+         + tuple(dict(r, dims=True) for r in _ROOMS if "lone" not in r)),
+        # a sheet with no callouts: the balloons alone
+        ({}, ({"beside": True}, {"beside": True, "lone": "left"}) + _ROOMS))
+    for room in rooms)
+
+
+def assembly_plans(asm: dict, one_column: bool, clean: bool) -> list:
+    """The arrangements that can change THIS sheet, each once (issue #89).
+
+    Half of ASSEMBLY_PLANS draw the same sheet again where it has nothing
+    for them to move: no callout to send to the other side, no balloons on
+    a detail, no section to cut a part in, or a fan that needs both
+    columns whatever side it would rather stand on. Those are dropped by
+    what the sheet states, never by how long it takes, so one manifest is
+    always the same drawing. A sheet with nothing wrong but a callout's
+    long way round tries only the few that move the words."""
+    words = bool(asm.get("callouts"))
+    balloons = bool(asm.get("balloons", True))
+    details = balloons and (
+        any(d.get("balloons") for d in asm.get("detail_views") or [])
+        or any(str(v).startswith("detail:")
+               for v in (asm.get("balloon_in") or {}).values()))
+    cut = balloons and bool((asm.get("section") or {}).get("enabled"))
+    dims = words and extent_dims_spec(asm) is not None
+    out = []
+    for p in ASSEMBLY_PLANS:
+        if words and not p.get("near"):
+            continue              # "edge" leaves every other where it was
+        q = dict(p)
+        for key, live in (("near", words), ("outboard", words),
+                          ("dims", dims), ("beside", details), ("cut", cut),
+                          ("lone", balloons and one_column)):
+            if not live:
+                q.pop(key, None)
+        if isinstance(q.get("lone"), tuple) and not cut:
+            q["lone"] = q["lone"][0]
+        if q.get("lone") == "right":
+            del q["lone"]
+        if clean and not (q.get("near") and "lone" not in q
+                          and "cut" not in q and "dims" not in q):
+            continue
+        if q and q not in out:
+            out.append(q)
+    return out
+
+
+def assembly_mark(sheets) -> tuple:
+    """How an assembly sheet reads, smallest best (issue #89): what it
+    could not place, then everything wrong with it — by the engine's own
+    account and by the finished sheet's check — then how its callouts'
+    leaders run, then how far its leaders reach."""
+    lost = wrong = 0
+    quality, reach = (), 0.0
+    for ctx, _rep, lay, _meta in sheets:
+        layout = ctx._layout
+        lost += len(lay["unresolved"])
+        wrong += len(lay.get("faults") or []) + len(layout_check.faults(
+            layout_check_found(ctx, ctx.render())))
+        quality += leader_quality(layout)
+        reach += sum(math.dist(t, k) for t, k, _w in layout.leaders)
+    return (lost, wrong, quality, round(reach, 6))
+
+
 def build_assembly_sheet(m, proj, asm=None, tag="assembly"):
+    """The assembly sheet(s) (compose_assembly_sheet), in the arrangement
+    that reads best.
+
+    The sheet is drawn as it always was. Where that one reads badly, or a
+    callout's leader crosses the drawing to reach its words, the other
+    arrangements (ASSEMBLY_PLANS) are drawn too and the best is kept, as a
+    part sheet's compositions and a balloon fan's are (issue #89). A tie
+    keeps the sheet as it always was, so one nothing improves is that
+    sheet, byte for byte."""
+    words = bool((asm if asm is not None
+                  else m["assembly_sheet"]).get("callouts"))
+    best = compose_assembly_sheet(m, proj, asm, tag)
+    mark = assembly_mark(best)
+    if not any(mark[:2]) and not any(mark[2]):
+        return best
+
+    def better(got):
+        # how far the leaders reach is told apart only between sheets with
+        # something wrong: a clean sheet is not redrawn for a shorter fan
+        return got[:3] < mark[:3] or (any(mark[:2]) and got < mark)
+
+    def done(plan):
+        # a clean sheet whose callouts stand by their targets; with none to
+        # move, a clean sheet
+        return not any(mark[:2]) and bool(plan.get("near") or not words)
+
+    # THE INK THAT WAS NOT THERE YET (issue #29's pass, for an assembly):
+    # the callouts go down before the overall dimensions, so every other
+    # arrangement is told where those came out on this one
+    layout = best[0][0]._layout
+    if words and any(u.startswith(("dim-w-", "dim-h-"))
+                     for u in layout.unresolved):
+        # ... and where this one had no room left for them, where they go
+        # when they are placed first
+        layout = compose_assembly_sheet(m, proj, asm, tag,
+                                        {"dims": True})[0][0]._layout
+    ahead = [(a, b) for a, b, _w in
+             list(layout.dim_lines) + list(layout.ext_lines)]
+    spec = asm if asm is not None else m["assembly_sheet"]
+    for plan in assembly_plans(
+            spec, best[0][3].get("balloons", {}).get("one_holds", True),
+            not any(mark[:2])):
+        if words and not plan.get("dims"):
+            plan = dict(plan, ahead=ahead)
+        trial = compose_assembly_sheet(m, proj, asm, tag, plan)
+        got = assembly_mark(trial)
+        if better(got):
+            best, mark = trial, got
+            if done(plan):
+                break
+    return best
+
+
+def compose_assembly_sheet(m, proj, asm=None, tag="assembly", plan=None):
     """The assembly sheet(s): front view, an optional section, any number of
     detail views, one balloon per part number across them all, and the
     parts table grouped by sub-assembly.
@@ -9423,6 +9928,7 @@ def build_assembly_sheet(m, proj, asm=None, tag="assembly"):
     document uses; the GA may list and balloon its sub-assemblies as whole
     ITEMS instead of their parts (`items: "sub_assembly"`)."""
     asm = asm if asm is not None else m["assembly_sheet"]
+    how = dict(plan or {})                 # one of ASSEMBLY_PLANS
     num, den = parse_scale(asm["scale"])
     ctx = sheet_context(m, asm, num, den)
     analysis = sheet_analysis(m, asm)
@@ -9753,6 +10259,55 @@ def build_assembly_sheet(m, proj, asm=None, tag="assembly"):
         if key in asm_views:
             asm_locs = detail_specs(asm_locs, sp, detail_factor(asm, sp),
                                     key)
+            asm_cos = detail_callouts(asm_cos, sp, detail_factor(asm, sp),
+                                      key)
+    def overall_dims():
+        """The sheet's overall dimensions, where the manifest puts them —
+        after the callouts, or nearest the view before them (issue #89)."""
+        if iso or not extent_dims_spec(asm):
+            return
+        spec = extent_dims_spec(asm)
+        # the sides the manifest itself decided (issue #89)
+        said = asm.get("extent_dims")
+        said = said if isinstance(said, dict) else {}
+        job = section if spec["view"] == "section" else front
+        if job is None:
+            layout.unresolved.append(
+                "extent_dims names the section view, which this sheet "
+                "does not draw — put them on the front view or enable "
+                "the section")
+        else:
+            width_down = False
+            for ax in ("w", "h"):
+                if ax not in spec["which"]:
+                    continue
+                key = "width_side" if ax == "w" else "height_side"
+                tried = [spec[key]]
+                if not said.get(key):
+                    # the engine chose this side, not the manifest, so one
+                    # with no room on it is not the end of it (issue #89)
+                    tried.append({"top": "bottom", "bottom": "top",
+                                  "left": "right",
+                                  "right": "left"}[tried[0]])
+                before = list(layout.unresolved)
+                for sd in tried:
+                    got = dim_extents(
+                        ctx, layout, job, offs[spec["view"]], which=(ax,),
+                        ref=spec["ref"], tol=spec.get("tol"), **{key: sd})
+                    if got:
+                        layout.unresolved[:] = before
+                        ctx.entities += got
+                        width_down = width_down or ax == "w"
+                        break
+                else:
+                    if ax == "h" and width_down and round_view(job) \
+                            and not said.get(key):
+                        # a ROUND view's height is its width over again:
+                        # the sheet has that diameter, and one the engine
+                        # added by itself and cannot place is not a
+                        # dimension anybody is missing (issue #89)
+                        layout.unresolved[:] = before
+
     if asm_cos or asm_locs:
         # they go down BEFORE the balloons and claim what they take, so
         # the fan is ordered against their ink and steps round it — and
@@ -9769,27 +10324,46 @@ def build_assembly_sheet(m, proj, asm=None, tag="assembly"):
             cut_arrows, lfacs=asm_lfacs)
         ctx.entities += loc_recs
         place_zone_labels(ctx, layout, asm_geom)        # issue #88
-        co_recs, _rects, _sup, _lands, _ca = place_callouts(
-            ctx, layout, asm_cos, asm_views, asm_offs, geom=asm_geom)
+        if how.get("dims"):
+            overall_dims()
+        before = layout.snapshot()
+
+        def callouts(cos):
+            return place_callouts(
+                ctx, layout, cos, asm_views, asm_offs, geom=asm_geom,
+                ext_ahead=how.get("ahead") or (),
+                near=how.get("near") or False)[0]
+
+        def said():
+            return (sum(1 for u in layout.unresolved
+                        if u.startswith("callout-")),
+                    sum(1 for f in layout.faults
+                        if f.startswith("callout-")))
+
+        co_recs = callouts(asm_cos)
+        if how and any(said()):
+            # in the order their arrows are seen in, as a part sheet's are
+            # when the stated order leaves two of them crossing (#18, #89)
+            got, kept = said(), asm_cos
+            known = [c for c in asm_cos if c.get("view") in asm_views]
+            rest = [c for c in asm_cos if c.get("view") not in asm_views]
+            for by_view in (True, False):
+                order = fan_order(ctx, known, asm_views, asm_offs,
+                                  by_view=by_view) + rest
+                layout.restore(before)
+                callouts(order)
+                if said() < got:
+                    got, kept = said(), order
+            layout.restore(before)
+            co_recs = callouts(kept)
         ctx.entities += co_recs
+        ctx._targets = callout_targets(layout, asm_cos, asm_offs)
     ctx.entities += thread_lines(ctx, asm.get("threads", []), views, offs)
     if iso and section is None:
         ctx.entities += _view_label(ctx, layout, front, offs["front"],
                                     "ISOMETRIC VIEW")
-    elif not iso and extent_dims_spec(asm):
-        spec = extent_dims_spec(asm)
-        job = section if spec["view"] == "section" else front
-        if job is None:
-            layout.unresolved.append(
-                "extent_dims names the section view, which this sheet "
-                "does not draw — put them on the front view or enable "
-                "the section")
-        else:
-            ctx.entities += dim_extents(
-                ctx, layout, job, offs[spec["view"]],
-                which=spec["which"], width_side=spec["width_side"],
-                height_side=spec["height_side"], ref=spec["ref"],
-                tol=spec.get("tol"))
+    elif not (how.get("dims") and (asm_cos or asm_locs)):
+        overall_dims()
     if section is not None:
         ctx.entities += _view_label(
             ctx, layout, section, offs["section"],
@@ -9799,7 +10373,7 @@ def build_assembly_sheet(m, proj, asm=None, tag="assembly"):
     # every dimension is down now: a zone's label that has none yet, or
     # that one of them crosses, goes where it is clear (issue #88)
     place_zone_labels(ctx, layout, view_geometry(
-        ctx, asm_views, asm_offs, cut_segs + zone_segs))
+        ctx, asm_views, asm_offs, cut_segs + zone_segs), last=True)
 
     balloon_report = {}
     later_balloons: dict = {}
@@ -9812,11 +10386,27 @@ def build_assembly_sheet(m, proj, asm=None, tag="assembly"):
                           analysis["assembly"]["instances"])}
         all_views = dict(views, **detail_jobs, **local_jobs)
         all_offs = dict(offs, **detail_offs, **local_offs)
+        for job in all_views.values():
+            # where the callouts' arrows land, for the balloons' to keep
+            # off (issue #89)
+            job["_busy"] = [t for t, _k, _w in layout.leaders]
         # on a general arrangement the paths ARE the item numbers: the
         # view's instances were collapsed to them (issue #46)
         plan = balloon_plan(m, all_views, id_by_path if items is None
                             else {i: i for i in items},
                             ctx, all_offs, items=items)
+        if how.get("cut") and "section" in all_views:
+            # the engine's own choice only: a part the manifest put in a
+            # view, or that a detail or a local section lists, stays there
+            stated = {str(k) for k in (asm.get("balloon_in") or {})}
+            ids = id_by_path if items is None else {i: i for i in items}
+            for pid, (view, _k) in list(plan.items()):
+                k2 = instance_index(all_views["section"], pid, ids)
+                if view == "front" and pid not in stated \
+                        and k2 is not None and landing_kind(
+                            ctx, all_views["section"], all_offs["section"],
+                            k2) in ("edge", "area"):
+                    plan[pid] = ("section", k2)
         # a balloon on a detail that is drawn on sheet 2 is drawn THERE
         elsewhere = {f"detail:{str(sp.get('label', 'B'))}"
                      for sp, _of, _p, _j in later}
@@ -9833,6 +10423,40 @@ def build_assembly_sheet(m, proj, asm=None, tag="assembly"):
         left_x = min(j["bounds"][0][0] + offs[v][0]
                      for v, j in views.items()) - ctx.mm(16.0) - left_dim
         columns = {"right": band_x, "left": left_x}
+        lone = how.get("lone") or "right"
+        if side_pinned_one(asm):
+            lone = "right"
+
+        def lone_of(view):
+            """The side this view's balloons take where the fan is not
+            split balloon by balloon."""
+            if isinstance(lone, str):
+                return lone
+            return lone[1 if view == "section" else 0]
+        if how.get("outboard"):
+            # past the callouts' own words, so a leader passes between
+            # them and no balloon stands in their column (issue #89)
+            words = [c for c in layout.claims
+                     if str(c[4]).startswith("callout-") and c[5] == "anno"]
+            columns = {
+                "right": max([band_x] + [c[2] + ctx.mm(6.0)
+                                         for c in words if c[0] > left_x]),
+                "left": min([left_x] + [c[0] - ctx.mm(6.0)
+                                        for c in words if c[2] < band_x])}
+        # a DETAIL's balloons beside the detail (issue #89): it is an
+        # island in the sheet's free room, and from the views' own column
+        # its leaders came up through its caption
+        beside: dict = {}
+        if how.get("beside"):
+            mid = (min(z[0] for z in view_rects(views, offs))
+                   + max(z[2] for z in view_rects(views, offs))) / 2.0
+            for key, off in detail_offs.items():
+                (dx0, _y0), (dx1, dy1) = detail_jobs[key]["bounds"]
+                sd = "left" if off[0] < mid else "right"
+                beside[key] = (sd, off[0] + (dx0 - ctx.mm(10.0)
+                                             if sd == "left"
+                                             else dx1 + ctx.mm(10.0)),
+                               off[1] + dy1)
         inks = view_ink([(v, j, offs[v]) for v, j in views.items()]
                         + [(v, j, local_offs[v])
                            for v, j in local_jobs.items()])
@@ -9877,6 +10501,45 @@ def build_assembly_sheet(m, proj, asm=None, tag="assembly"):
             return knee_spoilt(ctx, tip, knee, sight_arrows, stamped,
                                labels, marks)
 
+        # in the free column there is room to pass a DIMENSION LINE over as
+        # a sight arrow is passed over: it stands between the view and the
+        # column too, at a height no reordering moves (issue #89)
+        row_off = sight_arrows + (
+            [(a, b, w) for a, b, w in layout.dim_lines]
+            if how.get("outboard") else [])
+        # on a general arrangement an instance IS an item, so it has no twin
+        item_ids = items
+
+        started: dict = {}
+
+        def best_start(key, fan, level, above=None):
+            """A run of balloons started where it reads best: level with
+            its view, or a few steps up or down the free column from there
+            (issue #89). The rows of a fan hang from its first one, so a
+            run whose top balloon looks through a callout's words is a
+            half row out, and no reordering mends that. `above` is the row
+            a run over this one left free."""
+            if key in started:
+                return fan(started[key])       # the same run, asked again
+            snap, best = layout.snapshot(), None
+            step = balloon_pitch(ctx) / 4.0
+            for n in BALLOON_STARTS:
+                start = level + n * step
+                if above is not None and start > above + 1e-9:
+                    continue
+                layout.restore(snap)
+                base = (len(layout.leaders), len(layout.unresolved),
+                        len(layout.faults))
+                fan(start)
+                got = run_mark(layout, base, spoilt_leader)
+                if best is None or got < best[0]:
+                    best = (got, start)
+                if not any(got[:3]):
+                    break
+            layout.restore(snap)
+            started[key] = best[1]
+            return fan(best[1])
+
         side_mode, pinned_sides = balloon_side_mode(asm)
 
         # the columns the ENGINE itself chose, for the balloons their
@@ -9898,7 +10561,7 @@ def build_assembly_sheet(m, proj, asm=None, tag="assembly"):
             whatever it is asked."""
             by_view: dict = {}
             for pid, (view, k) in plan.items():
-                if view in elsewhere:
+                if view in elsewhere or view in beside:
                     continue
                 by_view.setdefault(view, []).append((k, disp_no(pid)))
             sides = balloon_sides(ctx, all_views, all_offs, by_view,
@@ -9933,21 +10596,66 @@ def build_assembly_sheet(m, proj, asm=None, tag="assembly"):
                 # every view's balloons on this side are ONE fan: ordered
                 # in two runs, one view after the other, their leaders
                 # cross between the views (issue #18)
-                items = [(all_views[view], all_offs[view], k, pid)
-                         for view in sorted(by_view,
-                                            key=lambda v: (v != "front", v))
-                         for (k, pid) in by_view[view]
-                         if sides.get((view, k), "right") == sd]
-                if not items:
-                    continue
-                got, next_y[sd] = balloons_fan(
-                    ctx, layout, None, None, items, start_y=next_y[sd],
-                    knee_x=columns[sd], side=sd, dense=bool(sides),
-                    inks=inks, other=other, in_the_way=blocked,
-                    step_off=sight_arrows, hide=stamped, floor=floor,
-                    settle=bool(sides) or settle, labels=labels,
-                    settle_rows=rows, marks=marks)
-                recs += got
+                order_v = sorted(by_view, key=lambda v: (v != "front", v))
+                runs = [order_v]
+                if how.get("outboard") and projection == "below" \
+                        and "section" in by_view:
+                    # past the callouts' words the column is long and
+                    # free, so the section's balloons start LEVEL with the
+                    # section under the front view's, and their leaders
+                    # run straight in instead of back down across every
+                    # word between (issue #89). The views stand one over
+                    # the other, so the two runs cannot cross.
+                    runs = [[v for v in order_v if v != "section"],
+                            ["section"]]
+                for views_ in runs:
+                    items = [(all_views[view], all_offs[view], k, pid)
+                             for view in views_
+                             for (k, pid) in by_view[view]
+                             if sides.get((view, k),
+                                          lone_of(view)) == sd]
+                    if not items:
+                        continue
+                    if how:
+                        items = [(j, o, nearest_twin(
+                            ctx, j, o, k, (columns[sd], o[1]),
+                            id_by_path if item_ids is None else None), pid)
+                            for j, o, k, pid in items]
+
+                    def fan(start, items=items, sd=sd):
+                        return balloons_fan(
+                            ctx, layout, None, None, items, start_y=start,
+                            knee_x=columns[sd], side=sd, dense=bool(sides),
+                            inks=inks, other=other, in_the_way=blocked,
+                            step_off=row_off, hide=stamped,
+                            floor=floor, settle=bool(sides) or settle,
+                            labels=labels, settle_rows=rows, marks=marks)
+
+                    start = next_y[sd]
+                    if len(runs) > 1 and not sides:
+                        view = "section" if views_ == ["section"] \
+                            else "front"
+                        level = (all_views[view]["bounds"][1][1]
+                                 + all_offs[view][1])
+                        key = (sd, view, bool(sides) or settle, rows, start,
+                               tuple((i[2], i[3]) for i in items))
+                        got, next_y[sd] = best_start(
+                            key, fan, level if start is None
+                            else min(start, level), start)
+                    else:
+                        got, next_y[sd] = fan(start)
+                    recs += got
+            for view, (sd, kx, y) in sorted(beside.items()):
+                items = [(all_views[view], all_offs[view], k, disp_no(pid))
+                         for pid, (v, k) in plan.items() if v == view]
+                if items:
+                    got, _y = balloons_fan(
+                        ctx, layout, None, None, items, start_y=y,
+                        knee_x=kx, side=sd, inks=inks, other=other,
+                        in_the_way=blocked, step_off=sight_arrows,
+                        hide=stamped, floor=floor, settle=True,
+                        labels=labels, settle_rows=rows, marks=marks)
+                    recs += got
             return recs, blocked, sides, full
 
         snap = layout.snapshot()
@@ -10111,6 +10819,9 @@ def build_assembly_sheet(m, proj, asm=None, tag="assembly"):
         # sheet says which one and why.
         layout.faults += stray_pin_faults(pinned_sides, plan, elsewhere,
                                           sides)
+        ctx._targets = list(getattr(ctx, "_targets", [])) \
+            + balloon_targets(plan, all_views, all_offs, elsewhere,
+                              id_by_path if items is None else None)
         if full:
             side_name, per = full
             layout.unresolved.append(
@@ -10129,6 +10840,8 @@ def build_assembly_sheet(m, proj, asm=None, tag="assembly"):
         listed = not_shown_ids(m)
         balloon_report = {"ballooned": {k: v[0] for k, v in plan.items()},
                           "columns": 2 if sides else 1,
+                          "one_holds": len(plan) <= balloon_capacity(
+                              ctx, top, floor),
                           "capacity_per_column": cap,
                           "not_shown": missing,
                           "listed_only": sorted(listed)}
@@ -10200,6 +10913,7 @@ def build_assembly_sheet(m, proj, asm=None, tag="assembly"):
             "details": [str(s.get("label", "B")) for s in detail_specs_list],
             "section": section is not None}
     ctx._own_labels = list(layout.labels)
+    ctx._layout = layout
     sheets = [(ctx, replaced, layout.report(), meta)]
     if rest_rows or later:
         n_sheets = max(2, table_report["sheets"])
@@ -11732,12 +12446,12 @@ def segs_cross(a, b, c, d) -> bool:
     return o1 * o2 < 0 and o3 * o4 < 0
 
 
-def sheet_layout_check(ctx, path: Path, waivers=None):
-    """Read a finished sheet back and report what it LOOKS like (issue
-    #22). Returns (live faults, waived, warnings)."""
+def layout_check_found(ctx, text: str) -> list:
+    """Everything layout_check finds on a sheet, with all the engine can
+    tell it about that sheet."""
     box = getattr(ctx, "_pictorial_box", None)
     found = layout_check.check_sheet(
-        path.read_text(), ctx.sheet_area, ctx.num / ctx.den,
+        text, ctx.sheet_area, ctx.num / ctx.den,
         table_band=getattr(ctx, "_table_band", None),
         boxes=list(getattr(ctx, "_boxes", None) or ([box] if box else ())),
         blocks=getattr(ctx, "blocks", ()),
@@ -11748,10 +12462,18 @@ def sheet_layout_check(ctx, path: Path, waivers=None):
         ink_area=getattr(ctx, "_ink_area", None),
         fields=getattr(ctx, "field_cells", ()),
         wires=getattr(ctx, "_wires", None),
-        units=getattr(ctx, "_units", ()))
+        units=getattr(ctx, "_units", ()),
+        targets=getattr(ctx, "_targets", ()))
     # what the ENGINE knows about the sheet and the file cannot say: a
     # render label whose anchor the reader cannot see (issue #86)
     found = list(found) + list(getattr(ctx, "_extra_faults", []) or [])
+    return found
+
+
+def sheet_layout_check(ctx, path: Path, waivers=None):
+    """Read a finished sheet back and report what it LOOKS like (issue
+    #22). Returns (live faults, waived, warnings)."""
+    found = layout_check_found(ctx, path.read_text())
     live, waived_ = verify.waived(layout_check.faults(found), waivers)
     return live, waived_, layout_check.warnings(found)
 

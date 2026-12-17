@@ -287,6 +287,22 @@ def unescape(s: str) -> str:
 
 # ------------------------------------------------------------------ ink
 
+# how far from where it was meant an arrow may land: from a stated point,
+# and from its part's own cut area
+TARGET_MM = 0.5
+TARGET_AREA_MM = 1.5
+
+
+def _in_loop(loop, p) -> bool:
+    """Is this point inside a closed loop of points?"""
+    inside = False
+    for (x0, y0), (x1, y1) in zip(loop, loop[1:] + loop[:1]):
+        if (y0 > p[1]) != (y1 > p[1]) and \
+                p[0] < x0 + (p[1] - y0) * (x1 - x0) / (y1 - y0):
+            inside = not inside
+    return inside
+
+
 def loaded_linetype(r: Rec) -> bool:
     """Is this record drawn in a linetype the sheet LOADED (an LTYPEDEF,
     numbered from 4 up) rather than one of MusaCAD's own four?"""
@@ -561,15 +577,21 @@ def balloon_numbers(recs, texts):
     return out
 
 
-def leader_name(content: str, knee, balloons) -> str:
+def leader_name(content: str, knee, balloons, texts=(), near=0.0) -> str:
     """What to call this leader in a finding: its own label, else the
-    NUMBER of the balloon its knee carries (issue #30)."""
+    NUMBER of the balloon its knee carries (issue #30), else the words
+    that END at its knee — a callout left of its view is drawn with its
+    words running back, and those are a text of their own (issue #89)."""
     lab = mw.esc(unescape(content))[:18]
     if lab:
         return lab
     for c, rad, num in balloons:
         if math.dist(knee, c) <= rad * 1.2:
             return f"balloon {num}"
+    for r, ink in texts:
+        if r.kind == "MTEXT" and 0.0 <= knee[0] - ink[2] <= near \
+                and ink[1] - near <= knee[1] <= ink[3]:
+            return mw.esc(unescape(r.content))[:18]
     return ""
 
 
@@ -582,7 +604,7 @@ def check_sheet(musa_text: str, draw_area, unit_mm=1.0, table_band=None,
                 where="", boxes=(), blocks=(), furniture=(),
                 cells=(), details=(), labels=(),
                 ink_area=None, wires=None, units=(),
-                fields=()) -> list[dict]:
+                fields=(), targets=()) -> list[dict]:
     """Every layout fault this sheet carries.
 
     `draw_area` is the sheet's own drawing area and `unit_mm` how many
@@ -630,6 +652,12 @@ def check_sheet(musa_text: str, draw_area, unit_mm=1.0, table_band=None,
     own border line, and a box that merges with the frame has lost the
     side it is drawn with; a .musa does not say where the edge is, so
     the engine states it.
+
+    `targets` is where the engine MEANT each arrow to land (issue #89), as
+    (name, point, areas): a callout's stated point, or the cut areas of
+    the part a balloon names. A sheet does not say which ink is which
+    part, so an arrow that ended in the part beside the one its words
+    name read as right to every other test here.
 
     `wires` is every LINE of a diagram sheet — its wires and connectors
     — as (name, points, (from, to)), and `units` its units and symbols
@@ -695,7 +723,8 @@ def check_sheet(musa_text: str, draw_area, unit_mm=1.0, table_band=None,
         style = int(r.nums[5]) if len(r.nums) > 5 else 0
         size = arrow_mm[style] if 0 <= style < len(arrow_mm) else u(ARROW_MM)
         kind = arrow_type[style] if 0 <= style < len(arrow_type) else 0
-        leaders.append((tip, knee, leader_name(r.content, knee, balloons),
+        leaders.append((tip, knee, leader_name(r.content, knee, balloons,
+                                             texts, u(2.0)),
                         arrowhead(tip, knee, size, kind)))
     dims, exts = dim_ink(recs, u(0.72), u(1.5), lfacs,
                          dim_posts(musa_text))
@@ -1025,8 +1054,14 @@ def check_sheet(musa_text: str, draw_area, unit_mm=1.0, table_band=None,
     #     same drawn edge is the same feature and crosses nothing. Only a
     #     leader that names a SIZE is asked: a note's arrow means the
     #     spot it was put on.
+    stated = [q for _n, q, _a in targets if q is not None]
     for t, k, lab, _h in leaders:
         if "%%c" not in (lab or ""):
+            continue
+        if any(math.dist(t, q) <= u(TARGET_MM) for q in stated):
+            # the manifest put this arrow HERE and names no feature of
+            # size, so its words are a note that happens to quote a
+            # diameter: no other point says the same thing (issue #89)
             continue
         home = None
         for r in recs:
@@ -1225,6 +1260,29 @@ def check_sheet(musa_text: str, draw_area, unit_mm=1.0, table_band=None,
                 f"the leader of {who(l1, t1)} runs through the arrowhead "
                 f"of {who(l2, t2)}, where the two arrows meet and neither "
                 "reads as an arrow any more")
+
+    # 10b. an arrow that is not where its words say (issue #89)
+    for name, point, areas in targets:
+        if point is not None:
+            if not any(math.dist(t, point) <= u(TARGET_MM)
+                       for t, _k, _l, _h in leaders):
+                add("arrow-off-target",
+                    f"no arrow lands at {point[0] * unit_mm:.0f}, "
+                    f"{point[1] * unit_mm:.0f} mm, where the manifest puts "
+                    f"the one of {name!r}, so those words name something "
+                    "else")
+            continue
+        for t, _k, lab, _h in leaders:
+            if lab != name or not areas:
+                continue
+            if not any(_in_loop(lp, t) or min(
+                    _seg_dist(a, b, t) for a, b in zip(lp, lp[1:] + lp[:1]))
+                    <= u(TARGET_AREA_MM) for lp in areas):
+                add("arrow-off-target",
+                    f"the arrow of {name!r} lands at {t[0] * unit_mm:.0f}, "
+                    f"{t[1] * unit_mm:.0f} mm, outside the area that part "
+                    "is cut to in this view, so it reads as naming the "
+                    "part it does touch")
 
     # 11. two annotations too close to read apart (issue #29): a
     #     diameter dim's label that fell into a callout column lands
@@ -1682,6 +1740,14 @@ def cut_arrows(recs):
         tri = r.nums[0]
         tip = tri[0]
         base = ((tri[1][0] + tri[2][0]) / 2.0, (tri[1][1] + tri[2][1]) / 2.0)
+        # AN ARROW IS SYMMETRIC ABOUT ITS SHAFT (issue #89). A thin
+        # cut area is filled solid too, and one a detail's circle clips to
+        # three corners was read as a sight arrow: the balloon pointing at
+        # it was reported for crossing the cutting plane's
+        ln = math.dist(tip, base)
+        if ln <= 0.0 or abs(math.dist(tip, tri[1])
+                            - math.dist(tip, tri[2])) > 0.05 * ln:
+            continue
         heads.append((tip, base))
     shafts = [seg for r in recs if r.kind == "LINE" and not r.anno
               for seg in segments(r)]

@@ -94,7 +94,7 @@ class TheLabelAndTheDimensionsTest(unittest.TestCase):
         draw.place_zone_labels(ctx, lay)
         was = lay.zone_labels[0]["rect"]
         lay.ext_lines += [(a, b, "an extension line") for a, b in then]
-        draw.place_zone_labels(ctx, lay)
+        draw.place_zone_labels(ctx, lay, last=True)
         return ctx, lay, was, lay.zone_labels[0]["rect"]
 
     def test_it_is_set_down_clear_of_a_line_already_there(self):
@@ -131,7 +131,7 @@ class TheTieTest(unittest.TestCase):
                ((20, 60), (0, 60)), ((0, 60), (0, 0))]
 
     def angle(self, tie, segs):
-        (st, q) = tie
+        (st, q) = tie[:2]
         best = min(segs, key=lambda sg: draw._seg_pt_dist(sg[0], sg[1], q))
         (a, b) = best
         d, ln = math.dist(st, q), math.dist(a, b)
@@ -151,6 +151,33 @@ class TheTieTest(unittest.TestCase):
                 # it ends away from every corner
                 for c in ((0, 0), (20, 0), (20, 60), (0, 60)):
                     self.assertGreater(math.dist(tie[1], c), 1.0)
+
+    def test_it_goes_round_a_leader_already_down(self):
+        """Issue #89: the tie is drawn after the callouts, so it is the
+        tie that keeps off their leaders and their words."""
+        ctx, lay = layout()
+        draw.place_zones(ctx, lay, [dict(CIRCLE, r=6.0, label="KEEP-OUT")],
+                         {"front": OFF})
+        # a ring of claims leaves nothing near, so the label needs a tie
+        lay.claim((OFF[0] - 20, OFF[1] - 20, OFF[0] + 20, OFF[1] + 20),
+                  "crowd")
+        draw.place_zone_labels(ctx, lay)
+        self.assertEqual([e for e in ctx.entities if e.startswith("LINE ")
+                          and e.endswith(mw.P_ANNO)], [])
+        r = lay.zone_labels[0]["rect"]
+        mid = ((r[0] + r[2]) / 2.0, (r[1] + r[3]) / 2.0)
+        half = ((mid[0] + OFF[0]) / 2.0, (mid[1] + OFF[1]) / 2.0)
+        dx, dy = mid[0] - OFF[0], mid[1] - OFF[1]
+        ln = math.hypot(dx, dy)
+        nx, ny = -dy / ln, dx / ln
+        wall = ((half[0] - 9 * nx, half[1] - 9 * ny),
+                (half[0] + 9 * nx, half[1] + 9 * ny))
+        lay.leaders.append((*wall, "callout-X"))
+        draw.place_zone_labels(ctx, lay, last=True)
+        tie, = [e.split() for e in ctx.entities if e.startswith("LINE ")
+                and e.endswith(mw.P_ANNO)]
+        a, b = (float(tie[1]), float(tie[2])), (float(tie[3]), float(tie[4]))
+        self.assertFalse(draw._segs_cross(a, b, *wall, 0.0))
 
     def test_the_check_reads_one_that_lies_along_it(self):
         def found(a, b):
@@ -185,7 +212,7 @@ class TheSheetTest(unittest.TestCase):
         import sample_zone_leaders as s
         import sample_zones as sz
         with tempfile.TemporaryDirectory() as d:
-            cls.info = s.build(Path(d), balloons=False)
+            cls.info = s.build(Path(d))
             cls.values, cls.faults = sz.check(cls.info)
             cls.text = cls.info["musa"].read_text()
 

@@ -508,6 +508,17 @@ def _extent_tol_problems(src: dict, who: str) -> list[str]:
 LOCDIM_SIDES = {"v": ("left", "right"), "h": ("top", "bottom")}
 
 
+def callout_side_problems(co: dict, at: str) -> list[str]:
+    """A callout's `side` is a decision (issue #89), so one the engine does
+    not know is refused and not quietly drawn somewhere else."""
+    import draw
+    if co.get("side") in (None,) + draw.CALLOUT_SIDES:
+        return []
+    return [f"{at} has side = {co['side']!r} — which side of its view the "
+            f"words stand on: {', '.join(draw.CALLOUT_SIDES)}, or leave it "
+            "out and they go where they read best"]
+
+
 def location_dim_problems(part: dict, who: str, views=None) -> list[str]:
     """What a location dim must STATE for the sheet to draw it (issue #58).
 
@@ -942,6 +953,7 @@ def assembly_sheet_problems(m: dict, asm=None, who=None) -> list[str]:
             out.append(f"{at} has at = {pt!r} (want [x, y] in the view's "
                        "own coordinates: a callout's arrow means the spot "
                        "it was put on)")
+        out += callout_side_problems(co, at)
     out += location_dim_problems(asm, who, views=sheet_views)
     out += zone_problems(asm, who, views=sheet_views)
     out += reference_problems(asm, who)
@@ -1454,6 +1466,9 @@ def lock(draft_path: Path) -> None:
         problems += detail_problems(part)
         problems += suppress_problems(part, str(part.get("file")))
         problems += location_dim_problems(part, str(part.get("file")))
+        for i, co in enumerate(part.get("callouts") or []):
+            problems += callout_side_problems(
+                co, f"{part.get('file')}: callout {i + 1}")
         problems += zone_problems(part, str(part.get("file")))
         problems += reference_problems(part, str(part.get("file")))
         problems += cell_problems(part, str(part.get("file")))
