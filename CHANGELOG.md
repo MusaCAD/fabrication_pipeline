@@ -5,6 +5,31 @@ All notable changes to this project. Versions follow
 when the drawing output or the manifest format gains something, the patch
 number for fixes.
 
+## v0.41.0 — 2026-12-17
+
+A zone inside a broken-out region can be drawn.
+
+### Fixed
+
+- **A zone inside a local section could be placed in neither view**
+  ([#81](https://github.com/MusaCAD/fabrication_pipeline/issues/81)).
+  A local (broken-out) section is drawn in place inside its own freehand
+  boundary, but the zone check took it for a view beside the front view,
+  so a zone in the region "reached into" the other view whichever one it
+  was stated on. The local section is now a region of its parent
+  (`nested_in`, `region_r`): a zone on `local:<label>` is refused only
+  where it reaches out past the boundary, a zone on the front view only
+  where its outline crosses it (`draw.zone_inside`, read off the
+  outline's segments, so a rectangle crossing with every corner outside
+  is caught too), and a zone wholly inside may be stated on either.
+- `samples/sample_local_zones.py`: a contact circle and a seal ring
+  inside a broken-out region of radius 21.
+
+### Upgrading
+
+No manifest change. A zone that was dropped or moved to dodge the fault
+can be stated where it belongs.
+
 ## v0.40.0 — 2026-12-17
 
 A diagram's wires keep lanes of their own, off every word, and the

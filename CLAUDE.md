@@ -337,7 +337,20 @@ co-author line to git commits.
   ZONE_TIE_MM, where it would otherwise read as somebody else's. A zone
   whose outline reaches into ANOTHER view is a fault naming it: it
   belongs to one view, and over the next one it reads as a feature of
-  that view. The value check claims every label (verify._zone_claims —
+  that view. EXCEPT A LOCAL SECTION (issue #81), which is drawn IN
+  PLACE inside its own freehand boundary — a region of the front view,
+  not a view beside it — so the two always overlapped and a zone in the
+  broken-out region (the plan of a face hidden under a cover, where a
+  zone is most often wanted) was refused whichever view it was stated
+  on. The local job is marked `nested_in` its parent with its
+  `region_r`, and draw.zone_inside reads the zone's outline SEGMENTS
+  against the boundary circle: a zone on the front view is refused only
+  where its outline CROSSES the boundary (half would read as the cut,
+  half as the outside), and a zone on `local:<label>` only where it
+  reaches out past it. A zone wholly inside the region may be stated on
+  either. samples/sample_local_zones.py draws a contact circle on a
+  local section and a seal ring on the front view inside it.
+  The value check claims every label (verify._zone_claims —
   with no row and no balloon, the label is the only thing on the sheet
   that says what the region is) and the lock asks for a view this sheet
   draws, a shape the engine knows and the numbers that shape needs

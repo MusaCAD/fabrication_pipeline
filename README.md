@@ -330,7 +330,10 @@ label stands beside its own outline — over the view, clear of its ink,
 when there is nothing free beside it, and tied back by a thin line when
 it has to stand far off. A zone whose outline reaches into another view
 is a fault naming it: it belongs to one view, and over the next one it
-reads as a feature of that one. The value check claims every label (a
+reads as a feature of that one. A local (broken-out) section is drawn in
+place inside the front view, so a zone inside its boundary may be stated
+on either view; only one whose outline crosses the boundary is refused
+(`samples/sample_local_zones.py`). The value check claims every label (a
 zone takes no row and no balloon, so the label is the only thing on the
 sheet that says what the region is), and the lock asks for a view this
 sheet draws, a shape the engine knows and the numbers that shape needs.
@@ -647,7 +650,9 @@ samples/      sample_sheet.py: a sample part sheet through the real
               sample_multisheet.py: one diagram drawing over four
               sheets, locked, drawn and exported (#79);
               sample_wire_lanes.py: wires to a matrix's rows, each in
-              a lane of its own, read by the layout check (#82).
+              a lane of its own, read by the layout check (#82);
+              sample_local_zones.py: zones inside a broken-out
+              region (#81).
               Each
               writes the PDF it produces
 tools/        musa_plot: headless .musa -> PDF harness (paper, scale,

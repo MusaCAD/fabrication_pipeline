@@ -96,7 +96,7 @@ def local_job(screw=SCREW):
 
 
 def manifest(tmp: Path, local=None, not_shown=None, notes=None,
-             with_screw=True):
+             with_screw=True, zones=None):
     parts = [{"part_id": "01", "file": "/m/plug.FCStd",
               "description": "END PLUG", "drg_no": "FX-01",
               "material": "POM-C", "qty": 1},
@@ -124,6 +124,8 @@ def manifest(tmp: Path, local=None, not_shown=None, notes=None,
            "front_extent_dims": False, "pictorial": False}
     if local is not None:
         asm["local_sections"] = local
+    if zones is not None:
+        asm["zones"] = zones
     if not_shown is not None:
         asm["not_shown"] = not_shown
     if notes is not None:
@@ -482,6 +484,87 @@ class NoViewAtAllTest(unittest.TestCase):
                             mf.assembly_sheet_problems(m)))
         m["assembly_sheet"]["fab_notes"] = ["IT GOES IN THE PLUG."]
         self.assertEqual(mf.assembly_sheet_problems(m), [])
+
+
+# ------------------------------------------- a zone inside the region
+
+class AZoneInsideTheRegionTest(unittest.TestCase):
+    """A zone in the broken-out region (issue #81): the plan of a face
+    hidden under another part, drawn with the cover broken away. A local
+    section is drawn IN PLACE, inside its own freehand boundary, so it is
+    a region of the front view and not a view beside it — a zone inside
+    it was refused whichever view it was stated on."""
+
+    CIRCLE = {"shape": "circle", "center": [0.0, 0.0], "r": 3.0,
+              "label": "CONTACT"}
+    RING = {"shape": "annulus", "center": [0.0, 0.0], "r": 5.5,
+            "r2": 7.0, "label": "SEAL FACE"}
+
+    def faults(self, zones):
+        ctx, lay, _meta, text, tmp = build(local=[SPEC], zones=zones)
+        tmp.cleanup()
+        return [f for f in lay.get("faults") or [] if f.startswith("zone-")]
+
+    def test_stated_on_the_local_section_it_is_drawn_there(self):
+        zones = [dict(self.CIRCLE, view="local:S1"),
+                 dict(self.RING, view="local:S1")]
+        self.assertEqual(self.faults(zones), [])
+
+    def test_stated_on_the_front_view_inside_the_region_too(self):
+        c = REGION[0]
+        zones = [dict(self.CIRCLE, view="front", center=c),
+                 dict(self.RING, view="front", center=c)]
+        self.assertEqual(self.faults(zones), [])
+
+    def test_it_is_really_drawn_where_the_region_is(self):
+        zones = [dict(self.CIRCLE, view="local:S1")]
+        ctx, _lay, _meta, text, tmp = build(local=[SPEC], zones=zones)
+        tmp.cleanup()
+        ox, oy = view_offset(text)
+        want = (ox + REGION[0][0], oy + REGION[0][1], 3.0)
+        circles = [tuple(float(v) for v in ln.split()[1:4])
+                   for ln in text.splitlines() if ln.startswith("CIRCLE ")]
+        self.assertTrue(any(abs(c[0] - want[0]) < 1e-6
+                            and abs(c[1] - want[1]) < 1e-6
+                            and abs(c[2] - want[2]) < 1e-6
+                            for c in circles), circles)
+
+    def test_one_crossing_the_boundary_from_the_front_still_fails(self):
+        c = [REGION[0][0] + 8.0, REGION[0][1]]
+        said = " ".join(self.faults([dict(self.CIRCLE, view="front",
+                                          center=c)]))
+        self.assertIn("crosses the boundary of local:S1", said)
+
+    def test_and_one_reaching_out_of_the_region(self):
+        said = " ".join(self.faults([dict(self.CIRCLE, view="local:S1",
+                                          r=REGION[1] + 2.0)]))
+        self.assertIn("reaches out of local:S1 into the front view", said)
+
+    def test_a_front_zone_clear_of_the_region_is_the_front_view_s(self):
+        zones = [{"view": "front", "shape": "rect", "a": [40.0, 2.0],
+                  "b": [56.0, 10.0], "label": "KEEP OUT"}]
+        self.assertEqual(self.faults(zones), [])
+
+
+class ZoneInsideTest(unittest.TestCase):
+    def ring(self, c, r, n=48):
+        pts = [(c[0] + r * math.cos(2 * math.pi * i / n),
+                c[1] + r * math.sin(2 * math.pi * i / n))
+               for i in range(n + 1)]
+        return list(zip(pts, pts[1:]))
+
+    def test_inside_outside_and_across(self):
+        self.assertIs(draw.zone_inside(self.ring((0, 0), 3), (0, 0), 10),
+                      True)
+        self.assertIs(draw.zone_inside(self.ring((30, 0), 3), (0, 0), 10),
+                      False)
+        self.assertIsNone(draw.zone_inside(self.ring((9, 0), 3), (0, 0),
+                                           10))
+
+    def test_a_rect_crossing_with_every_corner_outside(self):
+        segs = [((-20, -2), (20, -2)), ((20, -2), (20, 2)),
+                ((20, 2), (-20, 2)), ((-20, 2), (-20, -2))]
+        self.assertIsNone(draw.zone_inside(segs, (0, 0), 10))
 
 
 if __name__ == "__main__":

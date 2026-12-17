@@ -833,6 +833,29 @@ def _tie_segment(label_rect, box, segs):
     return start, best
 
 
+def zone_inside(segs, centre, r, tol=1e-6):
+    """True when a zone's whole outline lies inside the circle, False
+    when none of it does, None when it crosses the circle (issue #81).
+
+    Read off the SEGMENTS, not only their ends: a rectangle can cross a
+    circle with every corner outside it."""
+    def near(a, b):
+        ax, ay = a[0] - centre[0], a[1] - centre[1]
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        ll = dx * dx + dy * dy
+        t = 0.0 if ll < 1e-18 else max(0.0, min(1.0, -(ax * dx + ay * dy)
+                                                / ll))
+        return math.hypot(ax + t * dx, ay + t * dy)
+
+    far = [max(math.dist(a, centre), math.dist(b, centre)) for a, b in segs]
+    close = [near(a, b) for a, b in segs]
+    if all(f <= r + tol for f in far):
+        return True
+    if all(c >= r - tol for c in close):
+        return False
+    return None
+
+
 def place_zones(ctx, layout, specs, offs, ink=(), views=None, view="front"):
     """(records, segments, faults) — the zones of one sheet.
 
@@ -866,14 +889,40 @@ def place_zones(ctx, layout, specs, offs, ink=(), views=None, view="front"):
         xs0 = [q[0] for sg in zsegs for q in sg]
         ys0 = [q[1] for sg in zsegs for q in sg]
         zbox = (min(xs0), min(ys0), max(xs0), max(ys0))
+        mine = (views or {}).get(v) or {}
+        nm = str(spec.get("label") or f"#{i + 1}")
         for other, job in (views or {}).items():
             if other == v or other not in offs:
+                continue
+            # A LOCAL SECTION IS A REGION OF ITS VIEW (issue #81), drawn
+            # in place inside its freehand boundary, so the two are not
+            # neighbours and their boxes always overlap. A zone on the
+            # front view is refused only where its outline CROSSES that
+            # boundary — half of it would read as the cut and half as
+            # the outside — and a zone on the local section only where
+            # it reaches out past it.
+            if job.get("nested_in") == v and "region_r" in job:
+                inside = zone_inside(zsegs, offs[other], job["region_r"])
+                if inside not in (True, False):
+                    faults.append(
+                        f"zone-{nm}: its outline crosses the boundary of "
+                        f"{other}, so part of it reads as the cut and part "
+                        "as the outside (state it inside the region, on "
+                        f"{other}, or wholly outside it)")
+                    break
+                continue
+            if mine.get("nested_in") == other and "region_r" in mine:
+                if zone_inside(zsegs, offs[v], mine["region_r"]) is not True:
+                    faults.append(
+                        f"zone-{nm}: its outline reaches out of {v} into "
+                        f"the {other} view (state it smaller, or on the "
+                        f"{other} view)")
+                    break
                 continue
             mn, mx = job["bounds"]
             o = offs[other]
             rect = (mn[0] + o[0], mn[1] + o[1], mx[0] + o[0], mx[1] + o[1])
             if Layout._overlap(zbox, rect, 0.0):
-                nm = str(spec.get("label") or f"#{i + 1}")
                 faults.append(f"zone-{nm}: its outline reaches into the "
                               f"{other} view, where it reads as a feature "
                               "of that view (state it smaller, or on that "
@@ -9456,6 +9505,10 @@ def build_assembly_sheet(m, proj, asm=None, tag="assembly"):
         # to reach past it (issue #45)
         job["of_view"] = front
         (cen, r) = local_region(spec)
+        # drawn IN PLACE, inside the front view: a region of that view,
+        # not a view beside it (issue #81)
+        job["nested_in"] = "front"
+        job["region_r"] = r
         off = (offs["front"][0] + cen[0], offs["front"][1] + cen[1])
         emit_prims(ctx, job["visible"], off)
         hrecs, lrep = detail_hatches(ctx, job, off, styles=sec_styles)
