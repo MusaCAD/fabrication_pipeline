@@ -1588,6 +1588,92 @@ def port_problems(block: dict, who: str) -> list[str]:
 
 # ------------------------------------------------------------ the lock
 
+def sheet_of_pair(of):
+    """A sheet's own "sheet_of" as (i, n), or None when it is not one:
+    two whole numbers, 1 <= i <= n."""
+    if not isinstance(of, (list, tuple)) or len(of) != 2:
+        return None
+    try:
+        i, n = (int(v) for v in of)
+    except (TypeError, ValueError):
+        return None
+    if any(isinstance(v, bool) or float(v) != int(v) for v in of):
+        return None
+    return (i, n) if 1 <= i <= n else None
+
+
+def _model_drgs(m: dict) -> set:
+    """The drawing numbers the model sheets of this manifest carry: the
+    parts drawn on a sheet of their own and every assembly sheet."""
+    out = {str(p.get("drg_no")) for p in m.get("parts") or []
+           if p.get("sheet", True) and p.get("drg_no")}
+    asm = m.get("assembly_sheet") or {}
+    if asm.get("drg_no") and asm.get("enabled", True):
+        out.add(str(asm["drg_no"]))
+    out |= {str(s.get("drg_no")) for s in m.get("sub_assembly_sheets") or []
+            if isinstance(s, dict) and s.get("drg_no")}
+    return out
+
+
+def _shared_number_problems(seen: dict) -> list[str]:
+    """What is wrong with the diagram sheets that share a drawing number
+    (issue #79).
+
+    One drawing may run to several sheets — a system interconnection
+    diagram on two, a switching concept and its arrangement — and then
+    it is ONE document: one number, SHEET 1 OF n to SHEET n OF n. So the
+    number is shared only when every sheet of it says which sheet it is,
+    all of them agree how many there are, and the manifest draws each of
+    them once. A sheet that stands alone may say "sheet_of" too, and
+    then it has to be [1, 1]: a drawing whose other sheets are drawn
+    nowhere prints a number the set does not carry."""
+    out = []
+    for drg, mates in seen.items():
+        pairs = [p for _w, p in mates]
+        names = ", ".join(w for w, _p in mates)
+        if len(mates) == 1:
+            p = pairs[0]
+            if p is not None and p != (1, 1):
+                out.append(f"{names}: states SHEET {p[0]} OF {p[1]} and is "
+                           f"the only sheet of DRG NO. {drg} — state the "
+                           f"other sheets under the same number, or "
+                           '"sheet_of": [1, 1]')
+            continue
+        if all(p is None for p in pairs):
+            out.append(f"{names}: all are DRG NO. {drg} — two drawings "
+                       "cannot share a number, and the sheets of ONE "
+                       'drawing each state "sheet_of": [i, n]')
+            continue
+        if any(p is None for p in pairs):
+            bare = ", ".join(w for w, p in mates if p is None)
+            out.append(f"DRG NO. {drg} is shared by {names}: {bare} "
+                       'states no valid "sheet_of" — sheets of one drawing '
+                       "say which sheet each is, [i, n]; different "
+                       "drawings take different numbers")
+            continue
+        ns = sorted({n for _i, n in pairs})
+        if len(ns) > 1:
+            out.append(f"DRG NO. {drg}: its sheets disagree how many "
+                       f"sheets it has ({', '.join(map(str, ns))}) — "
+                       f"every sheet of {names} states the same n")
+            continue
+        n = ns[0]
+        got = sorted(i for i, _n in pairs)
+        if got != list(range(1, n + 1)):
+            dup = sorted({i for i in got if got.count(i) > 1})
+            gone = [i for i in range(1, n + 1) if i not in got]
+            why = []
+            if dup:
+                why.append("SHEET " + ", ".join(map(str, dup))
+                           + " is stated twice")
+            if gone:
+                why.append("SHEET " + ", ".join(map(str, gone))
+                           + " is drawn nowhere")
+            out.append(f"DRG NO. {drg} runs to {n} sheets and "
+                       f"{'; '.join(why)} — each of 1 to {n} once")
+    return out
+
+
 def problems(m: dict) -> list[str]:
     """What is wrong with the manifest's diagram sheets, in the words the
     lock prints. A diagram has no model to check it against, so the
@@ -1595,6 +1681,7 @@ def problems(m: dict) -> list[str]:
     number cannot be caught anywhere else."""
     out = []
     seen = {}
+    model_drgs = _model_drgs(m)
     for i, raw in enumerate(m.get("diagram_sheets") or []):
         who = f'diagram sheet {i + 1} ({raw.get("drg_no", "no drg_no")})' \
             if isinstance(raw, dict) else f"diagram sheet {i + 1}"
@@ -1614,11 +1701,20 @@ def problems(m: dict) -> list[str]:
                            "its own number and description in the title "
                            "block")
         drg = str(spec.get("drg_no") or "")
-        if drg and drg in seen:
-            out.append(f"{who}: DRG NO. {drg} is already "
-                       f"{seen[drg]}'s — two sheets cannot share a number")
-        elif drg:
-            seen[drg] = who
+        # ONE DRAWING OVER SEVERAL SHEETS (issue #79): sheets that share
+        # a number are read together once every sheet has been seen
+        of = spec.get("sheet_of")
+        if of is not None and sheet_of_pair(of) is None:
+            out.append(f'{who}: states "sheet_of": {of!r} — [i, n], this '
+                       "sheet's number and how many sheets the drawing "
+                       "has, 1 <= i <= n")
+        if drg and spec.get("enabled", True):
+            seen.setdefault(drg, []).append((who, sheet_of_pair(of)
+                                             if of is not None else None))
+            if drg in model_drgs:
+                out.append(f"{who}: DRG NO. {drg} is also a model sheet's "
+                           "— a diagram sheet and a drawing of a part or "
+                           "an assembly cannot be one drawing")
         flow = str(spec.get("flow") or "right")
         if flow not in FLOWS:
             out.append(f'{who}: states "flow": "{flow}" — one of '
@@ -1762,4 +1858,5 @@ def problems(m: dict) -> list[str]:
                 if bid not in ids:
                     out.append(f'{who}: a group frames "{bid}", which is no '
                                "block of this sheet")
+    out += _shared_number_problems(seen)
     return out

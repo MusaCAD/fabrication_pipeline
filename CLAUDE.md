@@ -26,7 +26,8 @@ co-author line to git commits.
   entries in sheets.json under ONE drawing number, so each is plotted to
   its own file — `<DRG>_SH1.pdf`, `<DRG>_SH2.pdf` (export.sheet_pdf_name,
   by the sheet's own `sheet_of` when it states one, else by order) — and
-  the drawing's `<DRG>.pdf` is those merged in sheet order. The print set
+  the drawing's `<DRG>.pdf` is those merged in sheet order (by
+  `sheet_of`, whatever order sheets.json lists them in — issue #79). The print set
   carries every SHEET once in sheets.json order; delivery takes the
   DRAWINGS and the print set, not the loose sheets. A one-sheet drawing
   keeps its plain `<DRG>.pdf` exactly as before.
@@ -880,7 +881,8 @@ co-author line to git commits.
   There is no scale (there is no model), so the sheet is plotted 1:1 and
   the title block's SCALE reads NTS (`sheet["scale_label"]`). The lock
   checks the whole list (diagram.problems: every sheet's own number and
-  description, no two sharing a number, no two blocks sharing an id, a
+  description, no two sharing a number unless they are sheets of one
+  drawing (issue #79, below), no two blocks sharing an id, a
   connector naming a block the sheet does not have, an unknown arrow,
   route or region, a group framing a stranger) and paper_problems checks
   its paper and template like any other sheet's. The value check reads
@@ -1154,7 +1156,31 @@ co-author line to git commits.
   it, on A3 landscape — 264 x 126 mm of boxes where one cell for all
   would need 321 x 236 mm, which that sheet does not have.
   /draw asks for no analysis and runs no projection when the manifest
-  states nothing but diagrams; one that draws nothing at all says so.
+  states nothing but diagrams — an assembly sheet switched off
+  (`"enabled": false`) asks for no model either, which it used to — and
+  one that draws nothing at all says so.
+  AND ONE DRAWING MAY RUN TO SEVERAL SHEETS (issue #79): a system
+  interconnection diagram on two sheets, a switching concept and its
+  arrangement, an overview and the detail sheets it points to, is ONE
+  document — one drawing number, SHEET 1 OF n to SHEET n OF n, as a part
+  or an assembly could be since issue #24. Each diagram sheet of it
+  states `"sheet_of": [i, n]` under the one `drg_no`. The lock accepts
+  the shared number only when EVERY sheet of it states sheet_of, all
+  agree on n and each i from 1 to n is drawn once
+  (diagram._shared_number_problems, naming the sheet stated twice or
+  drawn nowhere); a sheet that stands alone may state [1, 1] and
+  nothing else, a switched-off sheet is not one of them, and a diagram
+  still cannot take a part's or an assembly's number (a model sheet and
+  a diagram are not one drawing). The title block prints SHEET i OF n
+  and the value check claims it (verify.stated_diagram_values), /draw
+  writes `<DRG>.musa`, `<DRG>_2.musa`, ... with `sheet_of` in each
+  sheets.json entry and names every finding `<DRG> SH<i>`, and /export
+  plots `<DRG>_SH<i>.pdf` and merges them into `<DRG>.pdf` in SHEET
+  order whatever order the manifest listed them in. A cross-reference
+  between the sheets ("SEE SHEET 2", "FROM SHEET 1") is a block's or a
+  panel's own words, read by the value check like any other.
+  samples/sample_multisheet.py locks, draws and exports a four-sheet
+  system diagram, the whole way a project does.
   samples/sample_diagram.py draws and plots a complete one.
 - THREADS: model the REAL helix in the .FCStd (PartDesign::SubtractiveHelix,
   ISO 60%%d V truncated to d3 = d - 1.2269*P) so the model and the shaded
@@ -1337,7 +1363,8 @@ co-author line to git commits.
   1". Revisions are PER SHEET: part-level "rev" + "revisions" (up to 3
   rows) override the manifest-level defaults; dia of round features uses a
   circumference LEADER with %%c (vendor style), not a linear width dim. "i OF n" ONLY when one part splits across sheets under a single DRG
-  NO. (manifest "sheet_of": [i, n]). NEVER numbered across the print set.
+  NO. (manifest "sheet_of": [i, n]), or one DIAGRAM drawing runs to
+  several sheets (issue #79). NEVER numbered across the print set.
 - Front-view choice, section positions, DRG NO. numbering, GD&T callouts,
   and fabrication notes are per-part USER DECISIONS at /finalise, elicited
   ONE question at a time conversationally (never batch-blocked) —

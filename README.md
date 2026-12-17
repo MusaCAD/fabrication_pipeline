@@ -413,6 +413,15 @@ drawing area), one above or below as tall as it needs, and panels that
 share a band share it by what each needs. `samples/sample_diagram.py`
 draws and plots a complete one.
 
+One drawing may run to several diagram sheets — an overview and the
+sheets it points to, an interconnection diagram on two — under one
+`drg_no`, each stating `"sheet_of": [i, n]`. The title block then reads
+SHEET i OF n, /export writes `<DRG>_SH<i>.pdf` for each sheet and merges
+them into `<DRG>.pdf` in sheet order, and the lock refuses the shared
+number unless every sheet of it states which sheet it is, all agree on
+n and each sheet from 1 to n is drawn once. `samples/sample_multisheet.py`
+locks, draws and exports a four-sheet one.
+
 ### Units, terminals and pin-to-pin wires
 
 ```json
@@ -625,7 +634,9 @@ samples/      sample_sheet.py: a sample part sheet through the real
               shapes with a decision and both branches (#74);
               sample_grid.py: one big unit among small boxes, each grid
               column and row sized to its own items, with a pin-out and
-              the legend beside the diagram (#78).
+              the legend beside the diagram (#78);
+              sample_multisheet.py: one diagram drawing over four
+              sheets, locked, drawn and exported (#79).
               Each
               writes the PDF it produces
 tools/        musa_plot: headless .musa -> PDF harness (paper, scale,

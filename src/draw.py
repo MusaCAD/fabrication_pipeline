@@ -10925,8 +10925,12 @@ def main() -> None:
     # states parts or an assembly is read exactly as before.
     m.setdefault("parts", [])
     diagrams = diagram.sheets(m)
-    has_model = bool(m["parts"] or m.get("assembly_sheet")
-                     or m.get("sub_assembly_sheets"))
+    # an assembly sheet switched off draws nothing, so it asks for no
+    # model either: a manifest of diagrams that carries one is still a
+    # manifest of diagrams
+    asm_on = (m.get("assembly_sheet") or {}).get("enabled", True) \
+        if m.get("assembly_sheet") else False
+    has_model = bool(m["parts"] or asm_on or m.get("sub_assembly_sheets"))
     if not (has_model or diagrams):
         die("the manifest draws nothing: no parts, no assembly sheet and no "
             "diagram sheets")
@@ -11123,19 +11127,27 @@ def main() -> None:
     for spec in diagrams:
         ctx, replaced, lay, meta = build_diagram_sheet(m, spec)
         drg = spec["drg_no"]
-        out = OUTPUT_MUSA_DIR / f"{drg}.musa"
+        # ONE DRAWING OVER SEVERAL SHEETS (issue #79): each sheet of it is
+        # a file of its own — the first keeps the drawing number, as a
+        # split part's does — and every finding names the sheet it is on,
+        # since the drawing number alone no longer says which
+        si, sn = diagram.sheet_of_pair(spec.get("sheet_of")) or (1, 1)
+        stem = drg if si == 1 else f"{drg}_{si}"
+        shown = drg if sn == 1 else f"{drg} SH{si}"
+        out = OUTPUT_MUSA_DIR / f"{stem}.musa"
         out.write_text(ctx.render())
         lay_live, lay_waived, lay_warn = sheet_layout_check(
             ctx, out, spec.get("layout_waivers") or m.get("layout_waivers"))
-        layout_findings += [f"{drg}: {ln}"
+        layout_findings += [f"{shown}: {ln}"
                             for ln in layout_check.report(lay_live)]
-        layout_warnings += [f"{drg}: {ln}"
+        layout_warnings += [f"{shown}: {ln}"
                             for ln in layout_check.report(lay_warn)]
         values = verify.check_diagram(spec, out.read_text(), tpl_texts)
         live, done = verify.waived(
             values, spec.get("value_waivers") or m.get("value_waivers"))
-        value_findings += [f"{drg}: {ln}" for ln in verify.report(live)]
+        value_findings += [f"{shown}: {ln}" for ln in verify.report(live)]
         sheets.append({
+            **({"sheet_of": [si, sn]} if sn > 1 else {}),
             "file": str(out), "drg_no": drg, "kind": "diagram",
             "description": spec["description"],
             "scale": "1:1", "scale_label": "NTS",
@@ -11148,11 +11160,13 @@ def main() -> None:
             "values": live, "values_waived": done,
             "diagram_report": meta, "logo": ctx.logo_stamp()})
         if lay["unresolved"]:
-            problems.append(f"{drg}: {lay['unresolved']}")
-        engine_faults += [f"{drg}: {f}" for f in lay.get("faults") or []]
+            problems.append(f"{shown}: {lay['unresolved']}")
+        engine_faults += [f"{shown}: {f}" for f in lay.get("faults") or []]
         print(f"diagram: {out.name}  {ctx.paper} {ctx.orientation}  "
-              f"({meta['blocks']} blocks, {meta['connectors']} connectors, "
-              f"{meta['panels']} panels, {meta['groups']} groups)")
+              + (f"SHEET {si} OF {sn}  " if sn > 1 else "")
+              + f"({meta['blocks']} blocks, {meta['connectors']} "
+                f"connectors, {meta['panels']} panels, "
+                f"{meta['groups']} groups)")
     # the value check, per assembly DRAWING: each sheet of the set states
     # its own values and is read against them (issue #46), its own
     # continuation sheets read together with it

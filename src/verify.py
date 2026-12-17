@@ -397,6 +397,11 @@ def stated_diagram_values(spec: dict) -> list[dict]:
     add("title block", spec.get("description"), "description")
     add("title block", spec.get("drg_no"), "drg_no")
     add("title block", "SCALE : NTS", "scale")
+    # which sheet of its drawing this is (issue #79): one drawing may run
+    # to several sheets, and a sheet printing the wrong number sends the
+    # reader to a page that is not there
+    of = diagram.sheet_of_pair(spec.get("sheet_of")) or (1, 1)
+    add("title block", f"SHEET {of[0]} OF {of[1]}", "sheet")
     return out
 
 

@@ -5,6 +5,42 @@ All notable changes to this project. Versions follow
 when the drawing output or the manifest format gains something, the patch
 number for fixes.
 
+## v0.39.0 — 2026-12-17
+
+One diagram drawing may run to several sheets.
+
+### Added
+
+- **SHEET i OF n on diagram sheets**
+  ([#79](https://github.com/MusaCAD/fabrication_pipeline/issues/79)).
+  A set of diagram sheets that belong together is one document, but the
+  lock refused two diagram sheets sharing a drawing number, so such a
+  drawing could only be drawn as separate drawings, each SHEET 1 OF 1.
+  Each sheet of it now states `"sheet_of": [i, n]` under the one
+  `drg_no`, as a part or an assembly could since #24. The lock accepts
+  the shared number only when every sheet states it, all agree on n and
+  each sheet from 1 to n is drawn once, and names the sheet that is
+  stated twice or drawn nowhere; a diagram still cannot share a part's
+  or an assembly's number. The title block prints SHEET i OF n and the
+  value check reads it back; /draw writes `<DRG>.musa`, `<DRG>_2.musa`,
+  ... and names each finding by its sheet; /export plots
+  `<DRG>_SH<i>.pdf` and merges them into `<DRG>.pdf`.
+- `samples/sample_multisheet.py`: a four-sheet system diagram, run
+  through the real lock, /draw and /export.
+
+### Fixed
+
+- A drawing's merged `<DRG>.pdf` follows each sheet's own `sheet_of`,
+  so a sheet 2 listed before sheet 1 is still page 2.
+- A manifest of diagram sheets that also carried a switched-off
+  assembly sheet (`"enabled": false`) went looking for a model analysis
+  it had no use for, and /draw died. It draws now.
+
+### Upgrading
+
+Nothing to change in a manifest. A drawing drawn as separate one-sheet
+drawings can now take one number with `"sheet_of"` on each sheet.
+
 ## v0.38.0 — 2026-12-17
 
 A diagram's grid is as big as what stands in it, and a table or legend

@@ -196,7 +196,11 @@ def main() -> None:
     # goes to the vendor, and a two-sheet drawing is two pages of it
     delivered = []
     for drg, mates in sheets_of.items():
-        pdfs = [s["pdf"] for s in exported if s["drg_no"] == drg]
+        # in SHEET order, whatever order the manifest listed them in
+        # (issue #79): sheet 2 stated before sheet 1 is still page 2
+        mine = [s for s in exported if s["drg_no"] == drg]
+        mine.sort(key=lambda s: int((s.get("sheet_of") or [0])[0]))
+        pdfs = [s["pdf"] for s in mine]
         if len(pdfs) < 2:
             delivered += pdfs
             continue
