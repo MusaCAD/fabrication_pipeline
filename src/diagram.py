@@ -103,9 +103,9 @@ LEGEND_HEADING = "SIGNAL TYPES"
 # a rounded end is where the chart starts or stops. A diagram sheet had
 # uniform rectangles and nothing else, so a decision could not be drawn
 # as a decision and its branches could not be labelled as outcomes.
-# The GRID stays uniform — boxes of different sizes read as a hierarchy
-# nobody stated — and each shape is drawn to fill its own cell, so the
-# flow lines still meet the symbols square.
+# Every plain box stays ONE size — boxes of different sizes read as a
+# hierarchy nobody stated — and each shape is drawn to fill its own
+# cell, so the flow lines still meet the symbols square.
 SHAPES = ("process", "terminator", "decision", "io")
 FLOWS = ("right", "down")
 STEP_TEXT_MM = 2.5         # an optional step number, beside its own symbol
@@ -203,7 +203,7 @@ def shape_outer(shape: str, w: float, h: float) -> tuple:
     A rhombus inscribed in a box has half its width and half its
     height, so a decision asking the same question needs twice the box
     — which is why the symbol is sized from the label and not the other
-    way round. The GRID is still one cell for every block."""
+    way round. Every plain box is still one size."""
     if shape == "decision":
         return (2.0 * w, 2.0 * h)
     if shape == "terminator":     # a semicircular end each side
@@ -259,16 +259,15 @@ def box_lines(block: dict) -> list[str]:
 
 
 def box_size(blocks: list[dict], u, text_mm=BOX_TEXT_MM):
-    """ONE CELL for every box: the biggest any of them needs.
+    """The biggest size any block on the sheet needs.
 
-    Boxes of different sizes in one diagram read as a hierarchy that the
-    manifest never stated, so the grid is uniform — which is also what
-    makes the arrows meet the edges square. A unit with CONNECTORS has to
-    break that rule, because a 14-way connector cannot be drawn in the
-    box a two-line label needs (issue #70): the CELL grows to the biggest
-    block, and a block with no ports is drawn at the uniform size inside
-    its own cell, so a diagram with no ports is the diagram it always
-    was, byte for byte."""
+    This WAS every cell of the grid: boxes of different sizes read as a
+    hierarchy the manifest never stated, so the grid was uniform, and a
+    unit with CONNECTORS (issue #70) made the one cell grow to hold it —
+    every cell, its neighbours' included. Since issue #78 each column
+    and row is sized to its own items (item_needs) and this is only the
+    biggest of them: what a diagram with no connectors still has
+    everywhere, and what the fit message names when every cell is it."""
     w, ht = plain_size(blocks, u, text_mm)
     for b in blocks:
         if ports(b):
@@ -740,19 +739,55 @@ def group_reserve(blocks, groups, u, caption_mm=CONN_LABEL_MM,
     return out
 
 
+def item_needs(blocks, u, text_mm=BOX_TEXT_MM, flow="right"):
+    """What each grid COLUMN and each grid ROW has to hold (issue #78):
+    {col: width} and {row: height}, from the blocks standing in them.
+
+    A unit with CONNECTORS asks for its own size (block_size), and every
+    block without them for the one uniform `plain` size — boxes of
+    different sizes read as a hierarchy nobody stated, so that rule
+    still holds among the plain boxes. What changed is that the unit's
+    size is asked of ITS OWN column and ITS OWN row, and nowhere else."""
+    places = grid_places(blocks, flow)
+    pw, ph = plain_size(blocks, u, text_mm)
+    cols, rows = {}, {}
+    for b in blocks:
+        r, c = places[b["id"]]
+        w, h = block_size(b, u, text_mm) if ports(b) else (pw, ph)
+        cols[c] = max(cols.get(c, 0.0), w)
+        rows[r] = max(rows.get(r, 0.0), h)
+    return cols, rows
+
+
 def _grid(blocks, area, u, text_mm=BOX_TEXT_MM, reserve=None, cells=(),
           flow="right"):
     """The geometry of the diagram's grid, or (None, problem).
 
     `cells` are further [row, col] places the grid must span — a symbol
     standing in a cell of its own (issue #73) is not a block, but it
-    takes a cell, so the grid has to reach it."""
+    takes a cell, so the grid has to reach it.
+
+    EACH COLUMN AS WIDE AS ITS WIDEST ITEM, EACH ROW AS TALL AS ITS
+    TALLEST (issue #78). The grid used to be one cell size for the whole
+    sheet — the biggest unit's — so one unit with a 16-way connector made
+    every cell 67 x 70 mm, the cell holding a two-line box or a single
+    terminal symbol included, and a seven-column diagram asked for 542
+    mm of width its contents did not need. A column or row with no unit
+    in it is the plain box's size, which is every column and row of a
+    diagram that states no connectors: such a diagram is the diagram it
+    always was, byte for byte. Each item stays centred in its own cell,
+    so two items in one row share a centre line and the arrows between
+    them still meet the edges square."""
     places = grid_places(blocks, flow)
     rows = max([r for r, _c in places.values()]
                + [int(r) for r, _c in cells] + [0]) + 1
     cols = max([c for _r, c in places.values()]
                + [int(c) for _r, c in cells] + [0]) + 1
-    bw, bh = box_size(blocks, u, text_mm)
+    pw, ph = plain_size(blocks, u, text_mm)
+    need_c, need_r = item_needs(blocks, u, text_mm, flow)
+    cw = [max(pw, need_c.get(c, 0.0)) for c in range(cols)]
+    rh = [max(ph, need_r.get(r, 0.0)) for r in range(rows)]
+    bw, bh = max(cw), max(rh)
     ax0, ay0, ax1, ay1 = area
     res = dict(reserve or {})
     m = u(BOX_MARGIN_MM)
@@ -762,39 +797,70 @@ def _grid(blocks, area, u, text_mm=BOX_TEXT_MM, reserve=None, cells=(),
     ay1 -= m + res.get("top", 0.0)
     aw, ah = ax1 - ax0, ay1 - ay0
 
-    def gap(span, n, box):
+    def total(sizes):
+        # one size everywhere is summed as it always was, so a uniform
+        # grid lands on the same digits
+        if all(abs(v - sizes[0]) < 1e-12 for v in sizes):
+            return len(sizes) * sizes[0]
+        return sum(sizes)
+
+    def gap(span, sizes):
+        n = len(sizes)
         if n < 2:
             return u(MIN_GAP_MM)
-        free = (span - n * box) / (n - 1)
+        free = (span - total(sizes)) / (n - 1)
         return max(u(MIN_GAP_MM), min(u(MAX_GAP_MM), free))
 
-    gx = gap(aw, cols, bw)
-    gy = gap(ah, rows, bh)
-    w = cols * bw + (cols - 1) * gx
-    h = rows * bh + (rows - 1) * gy
+    gx = gap(aw, cw)
+    gy = gap(ah, rh)
+    w = total(cw) + (cols - 1) * gx
+    h = total(rh) + (rows - 1) * gy
     if w > aw + 1e-6 or h > ah + 1e-6:
         kept = ("the margin the boxes keep from the border"
                 + (" and the group frames round them"
                    if any(res.values()) else ""))
+        mm = u(1.0)
+        if total(cw) == cols * bw and total(rh) == rows * bh:
+            what = (f"{cols} x {rows} boxes of {bw / mm:.0f} x "
+                    f"{bh / mm:.0f} mm")
+        else:
+            what = (f"{cols} columns of "
+                    f"{', '.join(f'{v / mm:.0f}' for v in cw)} mm and "
+                    f"{rows} rows of "
+                    f"{', '.join(f'{v / mm:.0f}' for v in rh)} mm")
         return None, (
-            f"the diagram does not fit: {cols} x {rows} boxes of "
-            f"{bw / u(1.0):.0f} x {bh / u(1.0):.0f} mm with the arrows "
-            f"between them need {w / u(1.0):.0f} x {h / u(1.0):.0f} mm and "
-            f"the room left for them is {max(aw, 0.0) / u(1.0):.0f} x "
-            f"{max(ah, 0.0) / u(1.0):.0f} mm, after {kept} "
+            f"the diagram does not fit: {what} with the arrows "
+            f"between them need {w / mm:.0f} x {h / mm:.0f} mm and "
+            f"the room left for them is {max(aw, 0.0) / mm:.0f} x "
+            f"{max(ah, 0.0) / mm:.0f} mm, after {kept} "
             "— use a bigger paper, shorter labels, or fewer blocks a row")
     return ({"places": places, "rows": rows, "cols": cols, "bw": bw,
-             "bh": bh, "gx": gx, "gy": gy,
+             "bh": bh, "gx": gx, "gy": gy, "cw": cw, "rh": rh,
              "x0": ax0 + (aw - w) / 2.0, "y1": ay1 - (ah - h) / 2.0},
             None)
 
 
 def cell_rect(geom, row, col):
     """The rect of one cell of the grid, whether a block stands in it or
-    not: a symbol takes a cell as a block does."""
-    bx = geom["x0"] + int(col) * (geom["bw"] + geom["gx"])
-    by = geom["y1"] - int(row) * (geom["bh"] + geom["gy"])
-    return (bx, by - geom["bh"], bx + geom["bw"], by)
+    not: a symbol takes a cell as a block does. Each column has its own
+    width and each row its own height (issue #78); a cell past the ones
+    the grid was sized for is a plain one."""
+    row, col = int(row), int(col)
+    cw = list(geom.get("cw") or [geom["bw"]])
+    rh = list(geom.get("rh") or [geom["bh"]])
+    cw += [min(cw)] * (col + 1 - len(cw))
+    rh += [min(rh)] * (row + 1 - len(rh))
+    # one size everywhere is placed by the old arithmetic, so a uniform
+    # grid lands on the same digits it always did
+    if all(abs(v - geom["bw"]) < 1e-12 for v in cw):
+        bx = geom["x0"] + col * (geom["bw"] + geom["gx"])
+    else:
+        bx = geom["x0"] + sum(cw[:col]) + col * geom["gx"]
+    if all(abs(v - geom["bh"]) < 1e-12 for v in rh):
+        by = geom["y1"] - row * (geom["bh"] + geom["gy"])
+    else:
+        by = geom["y1"] - sum(rh[:row]) - row * geom["gy"]
+    return (bx, by - rh[row], bx + cw[col], by)
 
 
 def block_rect(block, cell, u, text_mm=BOX_TEXT_MM, plain=None):
@@ -964,13 +1030,104 @@ def panel_block(panel, width, u, text_mm=PANEL_TEXT_MM):
     return None, 0.0, 0.0
 
 
+SIDE_MAX_FRAC = 0.60       # the most of the drawing area's width a band
+                           # beside the diagram may take: the boxes keep
+                           # the rest (issue #78)
+
+
+def band_need(panel, width, u):
+    """(width, height) this panel, legend or table asks of its band at
+    `width` across, its padding included — or None for the width when its
+    words wrap to whatever they are given (issue #78).
+
+    A text panel's items wrap, so it is as wide as its band makes it and
+    as tall as its wrapped lines. A TABLE and a LEGEND cannot wrap their
+    way out: a table's columns are as wide as their contents and a
+    legend's row is a line sample and a name, so each has a natural
+    width, and a band narrower than that shrinks its text towards the
+    floor or fails the sheet. The height is None when nothing down to
+    the legibility floor fits the width at all."""
+    pad = u(PANEL_PAD_MM)
+    room = width - 2 * pad
+    if panel.get("_table"):
+        nat = table_block(panel, float("inf"), u)
+        grid, _c, _h, need, _t = table_block(panel, room, u)
+        return (nat[3][0] + 2 * pad,
+                need[1] + 2 * pad if grid is not None else None)
+    if panel.get("_legend"):
+        entries = list(panel.get("items") or [])
+        heading = panel.get("heading")
+        h = u(PANEL_TEXT_MM)
+        nat = max([u(LEGEND_SAMPLE_MM) + u(LEGEND_GAP_MM)
+                   + max((mw.text_w(str(e), h) for e in entries),
+                         default=0.0),
+                   mw.text_w(str(heading or ""), h)])
+        rows, height, _h = legend_block(entries, heading, room, u)
+        return (nat + 2 * pad,
+                height + 2 * pad if rows is not None else None)
+    lines, height, _h = panel_block(panel, room, u)
+    return (None, height + 2 * pad if lines is not None else None)
+
+
+def _stack(mine, band, u, grow=False):
+    """The share of `band` each panel in one region takes, top down.
+
+    Equal shares, as they always were, wherever every panel FITS its
+    equal share — so a sheet that fitted is the sheet it always was. A
+    tall table and a short legend in one region do not both fit half of
+    it, though the two together fit the whole: then each takes what it
+    needs and the room left over is shared out evenly (issue #78). With
+    `grow` — a band above or below the diagram — the band itself grows
+    to what its panels need. Returns (shares, the band as it now is)."""
+    x0, y0, x1, y1 = band
+    n = len(mine)
+    step = (y1 - y0) / n
+    needs = [band_need(p, x1 - x0, u)[1] for p in mine]
+
+    def equal():
+        out, top = [], y1
+        for _p in mine:             # the old arithmetic, to the digit
+            out.append((x0, top - step, x1, top))
+            top -= step
+        return out, band
+
+    if any(nd is None for nd in needs) \
+            or all(nd <= step + 1e-6 for nd in needs):
+        return equal()
+    total = sum(needs)
+    if total > (y1 - y0) + 1e-6:
+        if not grow:
+            return equal()
+        if grow == "top":
+            y0 = y1 - total
+        else:
+            y1 = y0 + total
+    spare = ((y1 - y0) - total) / n
+    out, top = [], y1
+    for nd in needs:
+        out.append((x0, top - nd - spare, x1, top))
+        top -= nd + spare
+    return out, (x0, y0, x1, y1)
+
+
 def panel_regions(panels, area, u):
     """The band each panel takes and what is left for the boxes.
 
     A panel names a REGION of the sheet ("right", "left", "top",
     "bottom"); panels sharing one stack along it. The boxes get what the
     bands leave, which is why a diagram with a tall list on the right is
-    drawn narrower rather than over the words."""
+    drawn narrower rather than over the words.
+
+    BESIDE THE DIAGRAM AS WELL AS ABOVE AND BELOW IT (issue #78). A band
+    at the side was PANEL_FRAC of the width whatever stood in it, so a
+    table wider than that stepped its text down or failed the sheet, and
+    the only place left for it was above or below the boxes. A band at
+    the side is now as wide as its widest TABLE or LEGEND needs —
+    up to SIDE_MAX_FRAC of the area, so the boxes keep the rest — and a
+    band above or below as tall as its panels need. Panels stacked in
+    one band share it by what each needs wherever equal shares would
+    not hold them. A band whose contents fitted the old one keeps it,
+    to the byte."""
     ax0, ay0, ax1, ay1 = area
     pad = u(PANEL_PAD_MM)
     bands, rest = [], [ax0, ay0, ax1, ay1]
@@ -980,26 +1137,32 @@ def panel_regions(panels, area, u):
             continue
         if region in ("right", "left"):
             w = max(u(40.0), (ax1 - ax0) * PANEL_FRAC)
+            natural = [nw for nw, _h in (band_need(p, w, u) for p in mine)
+                       if nw is not None]
+            if natural and max(natural) > w + 1e-6:
+                w = min(max(natural), (ax1 - ax0) * SIDE_MAX_FRAC)
             if region == "right":
                 band = (rest[2] - w, rest[1], rest[2], rest[3])
-                rest[2] -= w + pad
             else:
                 band = (rest[0], rest[1], rest[0] + w, rest[3])
+            shares, band = _stack(mine, band, u)
+            if region == "right":
+                rest[2] -= w + pad
+            else:
                 rest[0] += w + pad
         else:
             hh = (ay1 - ay0) * PANEL_FRAC
             if region == "top":
                 band = (rest[0], rest[3] - hh, rest[2], rest[3])
-                rest[3] -= hh + pad
             else:
                 band = (rest[0], rest[1], rest[2], rest[1] + hh)
+            shares, grown = _stack(mine, band, u, grow=region)
+            hh += (grown[3] - grown[1]) - (band[3] - band[1])
+            if region == "top":
+                rest[3] -= hh + pad
+            else:
                 rest[1] += hh + pad
-        n = len(mine)
-        y1 = band[3]
-        step = (band[3] - band[1]) / n
-        for p in mine:
-            bands.append((p, (band[0], y1 - step, band[2], y1)))
-            y1 -= step
+        bands += list(zip(mine, shares))
     return bands, tuple(rest)
 
 

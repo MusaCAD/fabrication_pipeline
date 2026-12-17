@@ -398,14 +398,19 @@ diagrams needs no analysis and no model at all:
 ```
 
 A block states `at` ([row, col]) or `flow` (a place in a left-to-right
-row) or neither, and then takes the next free cell. Every box is one
-size, so the grid states no hierarchy nobody asked for. A connector's
+row) or neither, and then takes the next free cell. Every plain box is
+one size, so the grid states no hierarchy nobody asked for; each column
+is as wide as its widest item and each row as tall as its tallest, so a
+unit with connectors widens its own column and row and nothing else. A connector's
 `arrow` is `one`, `two` or `none` and its `route` is `auto`, `hv` or
 `vh`; boxes in one row or column are joined straight, anything else takes
 one elbow, so every leg is horizontal or vertical and two arrows crossing
 is visible as a crossing. A panel's `at` is `right`, `left`, `top` or
 `bottom`; its words wrap to the band and step down in size before the
-sheet gives up, never below the legibility floor. `samples/sample_diagram.py`
+sheet gives up, never below the legibility floor. A table or the legend
+beside the diagram gets a band as wide as it needs (up to 60 % of the
+drawing area), one above or below as tall as it needs, and panels that
+share a band share it by what each needs. `samples/sample_diagram.py`
 draws and plots a complete one.
 
 ### Units, terminals and pin-to-pin wires
@@ -617,7 +622,10 @@ samples/      sample_sheet.py: a sample part sheet through the real
               signal types and the legend that explains them (#71);
               sample_tables.py: a pin-out and a state table on a diagram
               sheet (#72); sample_flowchart.py: ISO 5807 flow-chart
-              shapes with a decision and both branches (#74).
+              shapes with a decision and both branches (#74);
+              sample_grid.py: one big unit among small boxes, each grid
+              column and row sized to its own items, with a pin-out and
+              the legend beside the diagram (#78).
               Each
               writes the PDF it produces
 tools/        musa_plot: headless .musa -> PDF harness (paper, scale,

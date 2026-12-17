@@ -5,6 +5,50 @@ All notable changes to this project. Versions follow
 when the drawing output or the manifest format gains something, the patch
 number for fixes.
 
+## v0.38.0 — 2026-12-17
+
+A diagram's grid is as big as what stands in it, and a table or legend
+can stand beside the diagram at its own size.
+
+### Changed
+
+- **Each grid column and row sized to its own items**
+  ([#78](https://github.com/MusaCAD/fabrication_pipeline/issues/78)).
+  Every cell of a diagram's grid was the size of the biggest unit on
+  the sheet, so one unit with a 16-way and an 11-way connector made
+  every cell 67 x 70 mm, the cells holding a two-line box or one
+  terminal symbol included, and a seven-column diagram needed 542 mm of
+  width its contents did not. Each column is now as wide as its widest
+  item and each row as tall as its tallest (`diagram.item_needs`); a
+  unit with connectors widens its own column and row and nothing else,
+  every plain box is still one size, every item stays centred in its
+  cell so the arrows still meet the edges square, and the #68 margin
+  still comes off the area first. A diagram that does not fit names its
+  columns and rows in millimetres. A diagram with no connectors is the
+  diagram it always was, byte for byte.
+- **A table or the legend beside the diagram.** A band at the side was
+  30 % of the drawing area's width whatever stood in it, so a pin-out
+  wider than that stepped its text down to the floor or failed, and
+  could only go above or below the boxes. A side band now widens to the
+  natural width of its widest table or legend (`diagram.band_need`, up
+  to `SIDE_MAX_FRAC` = 60 % of the area), a band above or below grows to
+  the height its panels need, and panels stacked in one band share it
+  by what each needs wherever equal shares would not hold them
+  (`diagram._stack`). A band whose contents fitted at full text size
+  keeps its old size, to the byte; a table that had stepped its text
+  down now prints at full size.
+- `samples/sample_grid.py`: a controller with a 16-way and an 11-way
+  connector among nine plain boxes, its pin-out and the legend beside
+  it, on A3 landscape — 264 x 126 mm of boxes where one cell for all
+  would need 321 x 236 mm.
+
+### Upgrading
+
+Nothing to change in a manifest. Redraw a diagram sheet that carries
+units with connectors (its grid comes out smaller), or a table that
+printed below 2.5 mm (it now prints at full size). Every other sheet redraws
+byte for byte.
+
 ## v0.37.0 — 2026-12-16
 
 A callout keeps off another label's line, and the check stays.

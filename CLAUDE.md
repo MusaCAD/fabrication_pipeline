@@ -851,11 +851,12 @@ co-author line to git commits.
   - BLOCKS carry an id and a label of one to four lines, and state `at`
     ([row, col]) or `flow` (a place in a left-to-right row) or neither,
     and then take the next free cell — the shortest diagram anybody can
-    state is a list of labels. Every box is ONE size (diagram.box_size):
-    boxes of different sizes read as a hierarchy the manifest never
-    stated, and a uniform grid is also what makes the arrows meet the
-    edges square. A unit with CONNECTORS is the one thing that breaks
-    that rule, and only because it must (issue #70, below).
+    state is a list of labels. Every plain box is ONE size
+    (diagram.plain_size): boxes of different sizes read as a hierarchy
+    the manifest never stated. A unit with CONNECTORS is the one thing
+    that breaks that rule, and only because it must (issue #70, below),
+    and it widens ITS OWN column and row of the grid and nothing else
+    (issue #78, below).
   - CONNECTORS state from, to, `arrow` (one | two | none) and `route`
     (auto | hv | vh), with an optional short label. Boxes in one row or
     one column are joined straight edge to edge; anything else takes ONE
@@ -1118,6 +1119,40 @@ co-author line to git commits.
   no shapes is the sheet it always was, byte for byte.
   samples/sample_flowchart.py draws an eleven-symbol inspection
   procedure with one decision and both branches on A3 portrait.
+  AND EACH COLUMN AND ROW IS AS BIG AS ITS OWN ITEMS (issue #78): the
+  grid was one cell size for the whole sheet, the biggest unit's, so
+  one unit with a 16-way and an 11-way connector made every cell 67 x
+  70 mm — the cells holding a two-line box or one terminal symbol
+  included — and a seven-column diagram asked for 542 mm of width its
+  contents did not need. Each column is now as wide as its widest item
+  and each row as tall as its tallest (diagram.item_needs: a unit with
+  connectors asks for block_size, every plain box for the one
+  plain_size), a column or row with no item in it — or one past the
+  items, that only a symbol reaches — is a plain one, and the gaps take
+  what the columns leave exactly as before (diagram._grid's `cw`/`rh`,
+  read by cell_rect). Each item stays centred in its own cell, so two
+  in one row share a centre line and the arrows between them still
+  meet the edges square; the #68 margin comes off the area first as
+  before; and a diagram that does not fit names its columns and rows
+  in millimetres. Where every column is the plain size — every diagram
+  that states no connectors — the old arithmetic is used, to the digit.
+  THE BANDS BESIDE IT ARE AS BIG AS WHAT STANDS IN THEM: a band at the
+  side was PANEL_FRAC of the width whatever stood in it, so a pin-out
+  wider than that stepped its text down to the floor or failed, and
+  the only place left for it was above or below the boxes. A side band
+  now widens to the natural width of its widest TABLE or LEGEND
+  (diagram.band_need — a text panel wraps, so it asks for none), up to
+  SIDE_MAX_FRAC of the area so the boxes keep the rest; a band above or
+  below grows to the height its panels need; and panels stacked in one
+  band share it by what EACH needs wherever equal shares would not hold
+  them (diagram._stack), the spare room shared evenly. A band whose
+  contents fitted the old one at their full text size keeps it, to the
+  byte; one whose table had stepped down now prints it at full size
+  (the real switching-concept sheet's test table: 2.0 mm to 2.5 mm).
+  samples/sample_grid.py draws a controller with a 16-way and an 11-way
+  connector among nine plain boxes, its pin-out and the legend beside
+  it, on A3 landscape — 264 x 126 mm of boxes where one cell for all
+  would need 321 x 236 mm, which that sheet does not have.
   /draw asks for no analysis and runs no projection when the manifest
   states nothing but diagrams; one that draws nothing at all says so.
   samples/sample_diagram.py draws and plots a complete one.
