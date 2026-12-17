@@ -208,9 +208,12 @@ def run_freecad(script: Path, *args: str, timeout: int = 300) -> str:
 def musa_plot_cmd(musa_file: Path, pdf_out: Path, *, scale: tuple[float, float],
                   window: tuple[float, float, float, float],
                   stamps: list | None = None, paper: str = "A4",
-                  orientation: str = "portrait") -> list[str]:
+                  orientation: str = "portrait",
+                  underlays: list | None = None) -> list[str]:
     """The harness command line. stamps: (png_path, x, y, w, h) tuples in
-    sheet units — the shaded pictorial and the title block's logo."""
+    sheet units — the shaded pictorial and the title block's logo, drawn
+    OVER the ink; underlays: the same, drawn UNDER it (a render sheet's
+    pictures, issue #86)."""
     cmd = [str(MUSA_PLOT), "--file", str(musa_file), str(pdf_out),
            "--paper", str(paper).upper(),
            "--landscape" if str(orientation) == "landscape" else "--portrait",
@@ -218,6 +221,9 @@ def musa_plot_cmd(musa_file: Path, pdf_out: Path, *, scale: tuple[float, float],
            "--window", ",".join(f"{v:.6f}" for v in window)]
     for st in stamps or []:
         cmd += ["--stamp", str(st[0]) + "," +
+                ",".join(f"{v:.6f}" for v in st[1:])]
+    for st in underlays or []:
+        cmd += ["--underlay", str(st[0]) + "," +
                 ",".join(f"{v:.6f}" for v in st[1:])]
     # floor hairline strokes (stroke-font text plots at width 0 upstream —
     # vendor print legibility; see musacad-gap-issues)
@@ -229,7 +235,8 @@ def run_musa_plot(musa_file: Path, pdf_out: Path, *, scale: tuple[float, float],
                   window: tuple[float, float, float, float],
                   stamp: tuple | None = None,
                   stamps: list | None = None, paper: str = "A4",
-                  orientation: str = "portrait") -> dict:
+                  orientation: str = "portrait",
+                  underlays: list | None = None) -> dict:
     """Plot a sheet .musa to PDF on its own paper at a fixed scale; parse
     the summary line into a dict (paper, mm_per_unit, scale, ...) for QA.
     stamp = (png_path, x, y, w, h) in sheet units (shaded pictorial);
@@ -239,7 +246,7 @@ def run_musa_plot(musa_file: Path, pdf_out: Path, *, scale: tuple[float, float],
     all_stamps = ([stamp] if stamp is not None else []) + list(stamps or [])
     cmd = musa_plot_cmd(musa_file, pdf_out, scale=scale, window=window,
                         stamps=all_stamps, paper=paper,
-                        orientation=orientation)
+                        orientation=orientation, underlays=underlays)
     proc = subprocess.run(cmd, capture_output=True, text=True, env=env)
     line = next((l for l in proc.stdout.splitlines()
                  if l.startswith("[musa_plot] ok")), None)

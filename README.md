@@ -643,6 +643,15 @@ Scenes stand side by side. The pictures are made BEFORE `/draw` with
 sheet, and the camera is saved with them; `/draw` lays the sheet out and
 `/export` stamps them. `samples/sample_render.py` runs the whole of it.
 
+A scene may carry `labels` — `{"text": "PIN", "part": "pin"}` or
+`{"text": "CONTACT", "at": [x, y, z]}` — each drawn as a leader from the
+part's visible centroid (or the point) to its words, which stand on the
+picture's empty background; a label whose anchor is hidden behind
+another part is a fault. A sheet may carry a `marking`, such as
+"CONCEPT - NOT FOR MANUFACTURE", boxed at the top. The pictures are
+painted UNDER the sheet's ink (`musa_plot --underlay`), so the labels
+over them stay in sight. `samples/sample_render_labels.py` draws five.
+
 ## Requirements
 
 | Component | Notes |
@@ -685,11 +694,14 @@ samples/      sample_sheet.py: a sample part sheet through the real
               a lane of its own, read by the layout check (#82);
               sample_local_zones.py: zones inside a broken-out
               region (#81); sample_render.py + make_render_model.py:
-              a render sheet built from real assemblies (#83).
+              a render sheet built from real assemblies (#83);
+              sample_render_labels.py: labels with leaders and a
+              marking (#86).
               Each
               writes the PDF it produces
 tools/        musa_plot: headless .musa -> PDF harness (paper, scale,
-              window, raster stamps) derived from MusaCAD's plot_check;
+              window, raster stamps over the ink and underlays under it)
+              derived from MusaCAD's plot_check;
               widen_template.py: an A3/A2 title block from the A4 one
 templates/    default title-block template (.musa v14); company
               title blocks and logos live in each project's folder

@@ -905,6 +905,37 @@ co-author line to git commits.
   samples/sample_render.py builds real assemblies, locks, renders,
   draws and exports two scenes side by side — the unit under a 25 %
   guard, and two assemblies placed apart from a stated azimuth.
+  AND WORDS ON THE PICTURE (issue #86): a picture for a reader who is
+  not a specialist needs labels with leaders ("BATTERY", "CONTACTS MEET
+  PINS AXIALLY") and a sheet-wide marking. A scene's `labels` are
+  [{text, at: [x, y, z]} or {text, part|instance|model}] — a 3D point,
+  or a part named exactly as a colours entry names one — and a sheet's
+  `marking` is a line of words boxed at the very top (render.layout
+  keeps its band above the title). The render step works the anchors
+  out from the picture itself (shaded.label_anchors): an UNLIT pass
+  paints every instance in a flat colour of its own (one pass without
+  the see-through parts, one with), so a part's anchor is the middle of
+  the pixels it SHOWS, moved onto the nearest of them so the arrow lands
+  on the part; a point is visible where the depth buffer has nothing
+  nearer the camera; and a map of the picture's empty background (one
+  cell per GRID_PX pixels) is written with the camera. /draw
+  (render_labels) projects each anchor onto the box and stands the
+  words on EMPTY background near it — rings of LABEL_RINGS_MM, angles
+  of LABEL_ANGLES — clear of every part, every other label and every
+  other leader, the leader never through its own words; a label with no
+  clear background is drawn where it covers least and named, and a
+  label whose anchor the reader cannot see is `label-anchor-hidden` on
+  the finished sheet (`ctx._extra_faults`, which sheet_layout_check
+  adds to what it reads off the file), so /export refuses it.
+  THE PICTURE IS AN UNDERLAY: musa_plot paints a `--stamp` OVER the ink
+  (the part sheets' pictorial is opaque, and a leader under it is
+  `leader-hidden`), so tools/musa_plot.cpp gained `--underlay`, painted
+  first, under every record; a render sheet records its pictures as
+  `underlays` in sheets.json and /export hands them over as such. Its
+  frames are the sheet's own furniture, and the boxes are not passed to
+  the layout check as an opaque pictorial. The value check reads the
+  marking and every label. samples/sample_render_labels.py puts five
+  labels and a marking on a picture of two assemblies.
 - A SHEET WITH NO MODEL BEHIND IT (issue #63): a set sometimes has to
   explain a SYSTEM rather than a part — a block diagram for review, a flow
   overview at the front of a set, a wiring scheme. Every sheet this

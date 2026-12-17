@@ -171,9 +171,135 @@ def render_scene(job: dict) -> dict:
     meta = {"size": [w, h], "frame": fr, "bounds": bounds,
             "instances": [{k: v for k, v in i.items() if k != "stl"}
                           for i in index]}
+    if sc.get("labels"):
+        meta.update(label_anchors(sc, index, (w, h), fr, span))
     common_write = __import__("common").write_json
     common_write(out_dir / f"{job['key']}.camera.json", meta)
     return meta
+
+
+GRID_PX = 8           # the cell the picture's empty background is mapped in
+
+
+def _id_colour(i: int):
+    """A flat colour that names instance i in an ID pass — never white,
+    which is the background."""
+    n = i + 1
+    return (n & 255, (n >> 8) & 255, 17)
+
+
+def _id_pass(sc, index, size, fr, span, see_through: bool):
+    """(ids, depth): which instance each pixel shows (-1 for background)
+    and how far the camera is from it, in a pass with no lighting and
+    every part one flat colour of its own. With `see_through`, a part
+    the picture draws see-through is drawn here as a part like any other;
+    without, it is left out, so it hides nothing."""
+    import numpy as np
+    import pyvista as pv
+    import render
+    w, h = size
+    pl = pv.Plotter(off_screen=True, window_size=(w, h))
+    pl.set_background("white")
+    try:
+        pl.disable_anti_aliasing()
+    except Exception:            # noqa: BLE001 — older pyvista: none to off
+        pass
+    for i, inst in enumerate(index):
+        lk = render.look(sc, inst)
+        if lk["opacity"] <= 0.0 or (lk["opacity"] < 1.0
+                                    and not see_through):
+            continue
+        r, g, b = _id_colour(i)
+        pl.add_mesh(pv.read(inst["stl"]), color=(r / 255.0, g / 255.0,
+                                                 b / 255.0),
+                    lighting=False, smooth_shading=False)
+    pl.enable_parallel_projection()
+    cam = pl.camera
+    cam.focal_point = fr["centre"]
+    cam.position = tuple(c + span * 4.0 * d
+                         for c, d in zip(fr["centre"], fr["dir"]))
+    cam.up = fr["up"]
+    cam.parallel_scale = fr["scale"]
+    pl.reset_camera_clipping_range()
+    img = pl.screenshot(None, return_img=True).astype(int)
+    depth = pl.get_image_depth(fill_value=np.nan)
+    pl.close()
+    code = img[:, :, 0] + 256 * img[:, :, 1]
+    ids = np.where((img[:, :, 2] == 17) & (code > 0), code - 1, -1)
+    return ids, depth
+
+
+def label_anchors(sc, index, size, fr, span) -> dict:
+    """Where each LABEL of a scene points (issue #86), as (u, v) on the
+    picture, and whether the reader can SEE that point; and a map of the
+    picture's empty background, which is where a label may stand.
+
+    A label naming a part points at that part's VISIBLE centroid — the
+    middle of the pixels it shows, moved onto the nearest of them, so the
+    leader lands on the part and not beside it. A label at a 3D point is
+    visible where nothing nearer the camera covers it. A part drawn
+    see-through hides nothing; a label naming one points at what of it
+    is in front."""
+    import numpy as np
+    import render
+    w, h = size
+    solid_ids, depth = _id_pass(sc, index, size, fr, span, False)
+    all_ids, _d = _id_pass(sc, index, size, fr, span, True)
+    eye = tuple(c + span * 4.0 * d for c, d in zip(fr["centre"], fr["dir"]))
+    out = []
+    for lb in sc["labels"]:
+        rec = {"text": lb["text"], "u": 0.5, "v": 0.5, "visible": False,
+               "why": ""}
+        if lb.get("at") is not None:
+            p = lb["at"]
+            u, v = render.image_point(fr, p)
+            rec.update(u=u, v=v)
+            col, row = int(u * w), int((1.0 - v) * h)
+            if not (0 <= col < w and 0 <= row < h):
+                rec["why"] = "it falls outside the picture"
+            elif solid_ids[row, col] < 0:
+                rec["visible"] = True
+            else:
+                mine = sum((e - q) * d for e, q, d in zip(eye, p, fr["dir"]))
+                surf = -float(depth[row, col])
+                tol = max(fr["scale"] * 0.01, 0.2)
+                rec["visible"] = mine <= surf + tol
+                if not rec["visible"]:
+                    rec["why"] = (f"the point is behind "
+                                  f"{index[int(solid_ids[row, col])]['label']}")
+            out.append(rec)
+            continue
+        mine = [i for i, inst in enumerate(index) if render.matches(lb, inst)]
+        if not mine:
+            rec["why"] = "it names no part of this scene"
+            out.append(rec)
+            continue
+        clear = all(render.look(sc, index[i])["opacity"] < 1.0 for i in mine)
+        ids = all_ids if clear else solid_ids
+        rows, cols = np.nonzero(np.isin(ids, mine))
+        if len(rows) == 0:
+            b = [index[i]["bbox"] for i in mine]
+            cen = ((min(x[0] for x in b) + max(x[3] for x in b)) / 2.0,
+                   (min(x[1] for x in b) + max(x[4] for x in b)) / 2.0,
+                   (min(x[2] for x in b) + max(x[5] for x in b)) / 2.0)
+            u, v = render.image_point(fr, cen)
+            rec.update(u=u, v=v,
+                       why="no pixel of it is in sight: another part "
+                           "covers it")
+            out.append(rec)
+            continue
+        cr, cc = rows.mean(), cols.mean()
+        k = int(((rows - cr) ** 2 + (cols - cc) ** 2).argmin())
+        rec.update(u=(cols[k] + 0.5) / w, v=1.0 - (rows[k] + 0.5) / h,
+                   visible=True)
+        out.append(rec)
+    occ = all_ids >= 0
+    grid = []
+    for r0 in range(0, h, GRID_PX):
+        grid.append("".join("1" if occ[r0:r0 + GRID_PX,
+                                       c0:c0 + GRID_PX].any() else "0"
+                            for c0 in range(0, w, GRID_PX)))
+    return {"labels": out, "grid": {"cell": GRID_PX, "rows": grid}}
 
 
 def render_sheets(m: dict, out_dir: Path = RENDER_DIR) -> list[Path]:

@@ -150,14 +150,17 @@ def main() -> None:
             else:
                 die(f"{sheet['drg_no']}: shaded pictorial missing: {png} "
                     "(run: python3 src/shaded.py)")
-        extra = []
-        # a RENDER sheet's pictures (issue #83), each in its own box
-        for st in sheet.get("stamps") or []:
-            png = Path(st["png"])
-            if not png.exists():
-                die(f"{sheet['drg_no']}: render missing: {png} "
-                    "(run: python3 src/shaded.py)")
-            extra.append((str(png), *st["rect"]))
+        extra, under = [], []
+        # a RENDER sheet's pictures (issue #83), each in its own box —
+        # UNDER the ink (issue #86), so its labels and arrows stay in
+        # sight; "stamps" (over the ink) is read as before
+        for key, into in (("stamps", extra), ("underlays", under)):
+            for st in sheet.get(key) or []:
+                png = Path(st["png"])
+                if not png.exists():
+                    die(f"{sheet['drg_no']}: render missing: {png} "
+                        "(run: python3 src/shaded.py)")
+                into.append((str(png), *st["rect"]))
         lg = sheet.get("logo")
         if lg:
             if not Path(lg["png"]).exists():
@@ -179,7 +182,8 @@ def main() -> None:
         info = run_musa_plot(Path(sheet["file"]), pdf,
                              scale=(num, den), window=tuple(sheet["window"]),
                              stamp=stamp, stamps=extra, paper=paper,
-                             orientation=orient)
+                             orientation=orient,
+                             **({"underlays": under} if under else {}))
         eff = float(info["mm_per_unit"])
         want = num / den
         if abs(eff - want) > 1e-6:

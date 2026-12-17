@@ -16,6 +16,9 @@
 //     --offset <x>,<y>                  extra offset in paper mm
 //     --no-lineweights                  cosmetic hairlines instead of real widths
 //     --stamp <png>,<x>,<y>,<w>,<h>     draw a raster image (shaded pictorial)
+//     --underlay <png>,<x>,<y>,<w>,<h>  draw a raster image UNDER the ink (a
+//                                       render sheet's picture, whose labels,
+//                                       leaders and arrows are drawn over it)
 //                                       at the given rect in WORLD/sheet units
 //                                       (x,y = lower-left), repeatable
 //     --dump-dims                       print one line per dimension with the label
@@ -68,6 +71,7 @@ struct Options {
     std::string in_path;
     std::string out_path;
     std::vector<Stamp> stamps;
+    std::vector<Stamp> underlays;
     double paper_w = 210.0; // portrait A4 default (w < h)
     double paper_h = 297.0;
     std::string paper_name = "A4";
@@ -93,7 +97,8 @@ struct Options {
 // geometry path; only the stamp block at the end is new.
 void paint_plot_stamped(QPaintDevice& device, const musacad::core::RenderSnapshot& snap,
                         const ui::PlotSpec& spec, core::Vec2 amin, core::Vec2 amax,
-                        const std::vector<Stamp>& stamps, double min_lw_mm = 0.0) {
+                        const std::vector<Stamp>& stamps, double min_lw_mm = 0.0,
+                        const std::vector<Stamp>& underlays = {}) {
     constexpr double kMmPerInch = 25.4;
     const double dev_w = device.width();
     const double dev_h = device.height();
@@ -137,6 +142,18 @@ void paint_plot_stamped(QPaintDevice& device, const musacad::core::RenderSnapsho
         const QPointF tl = to_dev({amin.x, amax.y});
         const QPointF br = to_dev({amax.x, amin.y});
         p.setClipRect(QRectF(tl, br).normalized());
+    }
+    // --- extension: raster UNDERLAYS, painted before any ink so the ink
+    // drawn over them (a render sheet's labels and arrows) stays visible
+    for (const Stamp& st : underlays) {
+        QImage img(QString::fromStdString(st.path));
+        if (img.isNull()) {
+            std::printf("[musa_plot] underlay SKIPPED (unreadable): %s\n", st.path.c_str());
+            continue;
+        }
+        const QPointF tl = to_dev({st.x, st.y + st.h});
+        const QPointF br = to_dev({st.x + st.w, st.y});
+        p.drawImage(QRectF(tl, br).normalized(), img);
     }
     QPolygonF tri(3);
     for (const core::ColorBatch& b : snap.fill_batches) {
@@ -201,6 +218,7 @@ void usage() {
                  "  [--paper A4|A3|A2|A1|A0|<W>x<H>] [--portrait|--landscape]\n"
                  "  [--scale fit|<N>:<D>] [--window minx,miny,maxx,maxy] [--dpi <n>]\n"
                  "  [--style none|mono|gray] [--no-center] [--offset x,y] [--no-lineweights]\n"
+                 "  [--stamp png,x,y,w,h] [--underlay png,x,y,w,h]\n"
                  "  [--dump-dims]\n");
 }
 
@@ -315,6 +333,21 @@ bool parse_args(int argc, char** argv, Options& o) {
             }
             st.path = s.substr(0, comma);
             o.stamps.push_back(st);
+        } else if (a == "--underlay") {
+            const char* v = next("--underlay");
+            if (!v) return false;
+            const std::string s(v);
+            const auto comma = s.find(',');
+            Stamp st;
+            if (comma == std::string::npos ||
+                std::sscanf(s.c_str() + comma + 1, "%lf,%lf,%lf,%lf",
+                            &st.x, &st.y, &st.w, &st.h) != 4 ||
+                st.w <= 0 || st.h <= 0) {
+                std::fprintf(stderr, "[musa_plot] bad --underlay '%s'\n", v);
+                return false;
+            }
+            st.path = s.substr(0, comma);
+            o.underlays.push_back(st);
         } else if (a == "--dump-dims") {
             o.dump_dims = true;
         } else {
@@ -449,10 +482,10 @@ int main(int argc, char** argv) {
         spec.fit ? std::min(paintable_w_mm / aw, paintable_h_mm / ah)
                  : spec.scale_num / spec.scale_den;
 
-    if (o.stamps.empty() && o.min_lw_mm <= 0.0) {
+    if (o.stamps.empty() && o.underlays.empty() && o.min_lw_mm <= 0.0) {
         ui::paint_plot(w, snap, spec, mn, mx);
     } else {
-        paint_plot_stamped(w, snap, spec, mn, mx, o.stamps, o.min_lw_mm);
+        paint_plot_stamped(w, snap, spec, mn, mx, o.stamps, o.min_lw_mm, o.underlays);
     }
 
     char scale_str[64];

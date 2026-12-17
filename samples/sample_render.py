@@ -87,8 +87,10 @@ def models(outdir: Path) -> Path:
     return mdir
 
 
-def run(outdir: Path, man: dict = None) -> dict:
-    """Lock, render, draw and export into `outdir`."""
+def run(outdir: Path, man: dict = None, do_export: bool = True) -> dict:
+    """Lock, render, draw and export into `outdir` (with `do_export`
+    false, stop after /draw: a sheet with a fault is refused by /export,
+    and a test may want to read the fault)."""
     outdir.mkdir(parents=True, exist_ok=True)
     mdir = models(outdir)
     tpl = outdir / "template_a3l.musa"
@@ -109,6 +111,9 @@ def run(outdir: Path, man: dict = None) -> dict:
     meta = common.read_json(musa / "sheets.json")
     if meta.get("deliver_to"):
         common.die("the sample must not deliver anywhere")
+    if not do_export:
+        return {"sheets": meta, "export": None, "render": rdir, "pdf": pdf,
+                "manifest": m}
     with mock.patch.object(export, "OUTPUT_MUSA_DIR", musa), \
             mock.patch.object(export, "OUTPUT_PDF_DIR", pdf):
         export.main()

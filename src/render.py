@@ -86,6 +86,8 @@ DEFAULT_COLOUR = "#9aa4b0"
 MATCH_KEYS = ("part", "instance", "model")
 
 TITLE_MM = 5.0             # the sheet's own heading
+MARKING_MM = 5.0           # a sheet-wide marking, boxed (issue #86)
+LABEL_MM = 3.0             # a label on a picture (issue #86)
 CAPTION_MM = 3.5           # a scene's caption, under its picture
 GAP_MM = 8.0               # between two pictures side by side
 BAND_PAD_MM = 3.0          # between a picture and its caption
@@ -133,7 +135,23 @@ def scene(raw: dict) -> dict:
                     "opacity": float(d.get("opacity", 1.0))}
     s["colours"] = [dict(c) for c in raw.get("colours") or []
                     if isinstance(c, dict)]
+    s["labels"] = [label(lb) for lb in raw.get("labels") or []
+                   if isinstance(lb, dict)]
     return s
+
+
+def label(raw: dict) -> dict:
+    """A label on a picture (issue #86): its words and what it points at
+    — a 3D point (`at`, model millimetres) or a part, named as a colours
+    entry names one (`instance`, `part`, `model`), at that part's
+    VISIBLE centroid."""
+    out = {"text": str(raw.get("text") or "")}
+    if raw.get("at") is not None:
+        out["at"] = [float(v) for v in raw["at"]][:3]
+    for k in MATCH_KEYS:
+        if k in raw:
+            out[k] = raw[k]
+    return out
 
 
 def camera(raw: dict) -> dict:
@@ -249,7 +267,12 @@ def layout(spec: dict, area, u, notes_h=0.0):
     ax0, ay0, ax1, ay1 = area
     pad = u(BAND_PAD_MM)
     top = ay1 - pad
-    title_at = None
+    title_at = marking_at = None
+    if str(spec.get("marking") or "").strip():
+        # boxed, at the very top, where nobody can miss it (issue #86)
+        mh = u(MARKING_MM)
+        marking_at = ((ax0 + ax1) / 2.0, top - pad)
+        top -= mh * mw.MTEXT_LINE_SPACING + 3 * pad
     if str(spec.get("title") or "").strip():
         th = u(TITLE_MM)
         title_at = ((ax0 + ax1) / 2.0, top)
@@ -272,7 +295,8 @@ def layout(spec: dict, area, u, notes_h=0.0):
         x0 = ax0 + pad + k * (w + gap)
         box = (x0, bottom, x0 + w, top)
         out.append((box, ((x0 + x0 + w) / 2.0, bottom - pad)))
-    return {"boxes": out, "title_at": title_at}, None
+    return {"boxes": out, "title_at": title_at,
+            "marking_at": marking_at}, None
 
 
 def pixels(box, u) -> tuple[int, int]:
@@ -394,6 +418,30 @@ def scene_problems(m: dict, sc: dict, at: str) -> list[str]:
             if not isinstance(o, (int, float)) or not 0.0 <= float(o) <= 1.0:
                 out.append(f'{at}: opacity {o!r} — 0 (invisible) to 1 '
                            "(solid)")
+    for j, lb in enumerate(sc.get("labels") or []):
+        if not isinstance(lb, dict):
+            out.append(f"{at}: label {j + 1} must be an object")
+            continue
+        if not str(lb.get("text") or "").strip():
+            out.append(f'{at}: label {j + 1} states no "text"')
+        kinds = (["at"] if lb.get("at") is not None else []) + \
+            [k for k in MATCH_KEYS if k in lb]
+        if not kinds:
+            out.append(f'{at}: the label {lb.get("text")!r} points at '
+                       'nothing — state "at": [x, y, z] or the part it '
+                       'names ("instance", "part" or "model")')
+        if "at" in kinds and len(kinds) > 1:
+            out.append(f'{at}: the label {lb.get("text")!r} states a point '
+                       "AND a part — one anchor")
+        a = lb.get("at")
+        if a is not None and not (isinstance(a, (list, tuple)) and len(a) == 3
+                                  and all(isinstance(v, (int, float))
+                                          for v in a)):
+            out.append(f'{at}: the label {lb.get("text")!r} states "at": '
+                       f"{a!r} — [x, y, z] in millimetres")
+        if "model" in lb and str(lb["model"]) not in ids:
+            out.append(f'{at}: the label {lb.get("text")!r} names model '
+                       f'"{lb["model"]}", which this scene has not got')
     for e in sc.get("colours") or []:
         if isinstance(e, dict) and not any(k in e for k in MATCH_KEYS):
             out.append(f"{at}: a colours entry names no part — state "
@@ -409,11 +457,16 @@ def claims(spec: dict) -> list[str]:
     """Every word a render sheet states, which the value check reads back
     off the plotted file: the title, each caption, each note."""
     out = []
+    if str(spec.get("marking") or "").strip():
+        out.append(str(spec["marking"]))
     if str(spec.get("title") or "").strip():
         out.append(str(spec["title"]))
     for sc in spec.get("scenes") or []:
         if str(sc.get("caption") or "").strip():
             out.append(str(sc["caption"]))
+        for lb in sc.get("labels") or []:
+            if str(lb.get("text") or "").strip():
+                out.append(str(lb["text"]))
     return out
 
 

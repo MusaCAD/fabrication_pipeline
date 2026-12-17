@@ -5,6 +5,33 @@ All notable changes to this project. Versions follow
 when the drawing output or the manifest format gains something, the patch
 number for fixes.
 
+## v0.43.0 — 2026-12-17
+
+Words on a render: labels with leaders, and a sheet marking.
+
+### Added
+
+- **Labels and a marking on a render sheet**
+  ([#86](https://github.com/MusaCAD/fabrication_pipeline/issues/86)).
+  A scene's `labels` point at a 3D point or at a part (named as a colours
+  entry names one); the render step finds each part's VISIBLE centroid
+  from an unlit ID pass and each point's visibility from the depth
+  buffer, and maps the picture's empty background. /draw stands each
+  label's words on that background near its anchor, clear of every part,
+  label and leader, with a leader landing on the part. A label whose
+  anchor is hidden is `label-anchor-hidden`, which /export refuses. A
+  sheet's `marking` is boxed at the top. The value check reads both.
+- **`musa_plot --underlay`**: an image painted UNDER the ink. A render
+  sheet's pictures are underlays now, so its labels stay in sight
+  (sheets.json `underlays`; /export passes them on). Rebuild the harness
+  (`tools/build.sh`).
+- `samples/sample_render_labels.py`: five labels and a marking.
+
+### Upgrading
+
+Rebuild `tools/bin/musa_plot` with `tools/build.sh`. Re-run
+`python3 src/shaded.py` before `/draw` for any render sheet.
+
 ## v0.42.0 — 2026-12-17
 
 A 3D picture as a sheet of its own.

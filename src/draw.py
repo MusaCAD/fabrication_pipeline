@@ -11124,7 +11124,26 @@ def build_render_sheet(m: dict, spec: dict, render_dir: Path = None):
         layout.claim(ink, "render-title", "anno")
         layout.labels.append((ink, title))
         meta["title"] = True
+    marking = str(spec.get("marking") or "").strip()
+    if marking:
+        # A SHEET-WIDE MARKING (issue #86), boxed at the very top, where
+        # nobody reads the sheet without reading it first
+        h = ctx.mm(render.MARKING_MM)
+        at = geom["marking_at"]
+        ctx.entities.append(mw.mtext(at, marking, h, attach=1,
+                                     props=mw.P_ANNO))
+        ink = mw.mtext_ink(at, [marking], h, attach=1)
+        g = ctx.mm(1.5)
+        frame = (ink[0] - g, ink[1] - g, ink[2] + g, ink[3] + g)
+        ctx.entities.append(mw.polyline(
+            [(frame[0], frame[1]), (frame[2], frame[1]),
+             (frame[2], frame[3]), (frame[0], frame[3])], closed=True,
+            props=mw.P_ANNO))
+        layout.claim(frame, "render-marking", "anno")
+        layout.labels.append((ink, marking))
+        meta["marking"] = True
     stamps, boxes = [], []
+    extra_faults = []
     for k, (sc, (box, cap_at)) in enumerate(zip(spec["scenes"],
                                                 geom["boxes"])):
         key = render.stem(spec, k)
@@ -11139,15 +11158,32 @@ def build_render_sheet(m: dict, spec: dict, render_dir: Path = None):
                 f"{size[0]} x {size[1]} px for a box that now asks for "
                 f"{want[0]} x {want[1]} — the sheet changed since; run "
                 "python3 src/shaded.py again")
-        ctx.entities.append(mw.polyline(
+        frame = mw.polyline(
             [(box[0], box[1]), (box[2], box[1]), (box[2], box[3]),
-             (box[0], box[3])], closed=True, props=mw.P))
-        layout.claim(box, f"render-scene-{k + 1}", "reserved")
+             (box[0], box[3])], closed=True, props=mw.P)
+        ctx.entities.append(frame)
+        # the frame is the sheet's own furniture, not a view's outline
+        ctx.furniture = list(getattr(ctx, "furniture", [])) + [frame]
+        # the picture is an UNDERLAY (issue #86): painted under the ink,
+        # so the labels, leaders and arrows drawn over it stay in sight
         stamps.append({"png": str(png),
                        "rect": [box[0], box[1], box[2] - box[0],
                                 box[3] - box[1]]})
         boxes.append(box)
         meta["scenes"] += 1
+        if sc.get("labels"):
+            cam = render_dir / f"{key}.camera.json"
+            if not cam.exists():
+                die(f"{who}: scene {k + 1} has labels and no camera — run "
+                    "python3 src/shaded.py again")
+            recs, faults = render_labels(ctx, layout, sc,
+                                         read_json(cam), box)
+            ctx.entities += recs
+            extra_faults += faults
+            meta["labels"] = meta.get("labels", 0) + len(sc["labels"])
+        # what is not a label's may not stand on the picture: the frame
+        # is claimed only once the labels are down
+        layout.claim(box, f"render-scene-{k + 1}", "reserved")
         cap = str(sc.get("caption") or "").strip()
         if cap:
             h = ctx.mm(render.CAPTION_MM)
@@ -11161,11 +11197,129 @@ def build_render_sheet(m: dict, spec: dict, render_dir: Path = None):
     if notes:
         ctx.entities += place_notes(ctx, layout, notes, 0.0)
     ctx._stamps = stamps
-    ctx._boxes = boxes
+    ctx._boxes = []          # an underlay hides nothing drawn over it
+    ctx._render_boxes = boxes
+    ctx._extra_faults = extra_faults
     ctx._stamp_rect = None
     ctx._own_labels = list(layout.labels)
-    ctx.furniture = list(getattr(ctx, "furniture", []))
     return ctx, replaced, layout.report(), meta
+
+
+LABEL_RINGS_MM = (10.0, 16.0, 24.0, 34.0, 48.0)
+LABEL_ANGLES = (45, 135, -45, -135, 20, 160, -20, -160, 70, 110, -70,
+                -110, 0, 180, 90, -90)
+
+
+def render_labels(ctx, layout, sc, cam, box):
+    """A scene's LABELS (issue #86): each a leader from the part or point
+    it names — projected through the picture's own camera — to its words,
+    which stand on the picture's empty background close by.
+
+    The words may not cover any part (the render's own map of where the
+    background is), nor another label, and the leader may not cross
+    another label's leader or words, nor its own words. A label with no
+    such spot is drawn where it covers least and NAMED; a label whose
+    anchor the reader cannot see — a point behind another part, a part
+    another part hides — is a fault on the finished sheet, since a leader
+    to an invisible thing points at whatever is in front of it.
+
+    Returns (records, layout faults for the finished sheet)."""
+    W, H = box[2] - box[0], box[3] - box[1]
+    h = ctx.mm(render.LABEL_MM)
+    arrow = ctx.mm(2.5)
+    grid = cam.get("grid") or {}
+    cell = float(grid.get("cell", 8))
+    rows = grid.get("rows") or []
+    pw, ph = cam["size"]
+    recs, faults = [], []
+    placed = getattr(layout, "_render_leaders", [])
+    layout._render_leaders = placed
+
+    def on_parts(r):
+        """Whether a sheet rect covers any part of the picture."""
+        c0 = int(((r[0] - box[0]) / W) * pw // cell)
+        c1 = int(((r[2] - box[0]) / W) * pw // cell)
+        r0 = int(((box[3] - r[3]) / H) * ph // cell)
+        r1 = int(((box[3] - r[1]) / H) * ph // cell)
+        for rr in range(max(r0, 0), min(r1, len(rows) - 1) + 1):
+            row = rows[rr]
+            if "1" in row[max(c0, 0):min(c1, len(row) - 1) + 1]:
+                return True
+        return False
+
+    pad = ctx.mm(1.0)
+    inner = (box[0] + pad, box[1] + pad, box[2] - pad, box[3] - pad)
+    for lb, a in zip(sc["labels"], cam.get("labels") or []):
+        text = lb["text"]
+        tip = (box[0] + a["u"] * W, box[1] + a["v"] * H)
+        if not a.get("visible"):
+            faults.append({
+                "kind": "label-anchor-hidden", "severity": "fail",
+                "what": f"the label {text!r} points at something the "
+                        f"reader cannot see — {a.get('why') or 'hidden'}; "
+                        "anchor it on what is in sight, or turn the "
+                        "camera"})
+        best = None
+        for relax in (False, True):
+            for ring in LABEL_RINGS_MM:
+                for ang in LABEL_ANGLES:
+                    t = math.radians(ang)
+                    knee = (tip[0] + ctx.mm(ring) * math.cos(t),
+                            tip[1] + ctx.mm(ring) * math.sin(t))
+                    ink = mw.leader_text_ink(knee, text, h, arrow)
+                    if not (inner[0] <= ink[0] and ink[2] <= inner[2]
+                            and inner[1] <= ink[1] and ink[3] <= inner[3]):
+                        continue
+                    if layout.collides(ink):
+                        continue
+                    if not relax and on_parts(ink):
+                        continue
+                    seg = [(tip, knee)]
+                    core = (ink[0] + ctx.mm(0.3), ink[1] + ctx.mm(0.3),
+                            ink[2] - ctx.mm(0.3), ink[3] - ctx.mm(0.3))
+                    if diagram.segs_hit_rect(seg, core):
+                        continue           # through its own words
+                    if any(segs_cross(tip, knee, p, q)
+                           for p, q, _r in placed):
+                        continue
+                    if any(diagram.segs_hit_rect(seg, r, ctx.mm(1.2))
+                           for _p, _q, r in placed):
+                        continue
+                    best = (knee, ink, relax)
+                    break
+                if best:
+                    break
+            if best:
+                break
+        if best is None:
+            faults.append({
+                "kind": "label-unplaced", "severity": "fail",
+                "what": f"the label {text!r} has nowhere on its picture to "
+                        "stand — a shorter label, fewer labels, a bigger "
+                        "paper or a camera that leaves more background"})
+            continue
+        knee, ink, relaxed = best
+        if relaxed:
+            layout.faults.append(
+                f"the label {text!r} has no clear background beside what "
+                "it names and covers part of the picture — a shorter "
+                "label, or a camera that leaves more room round it")
+        recs.append(mw.leader(tip, knee, text, h, props=mw.P_ANNO))
+        layout.claim(ink, f"render-label-{text}", "anno")
+        layout.labels.append((ink, text))
+        layout.keep_off.append((tip, knee, f"the leader of {text!r}"))
+        placed.append((tip, knee, ink))
+    return recs, faults
+
+
+def segs_cross(a, b, c, d) -> bool:
+    """Whether two segments of any slope cross (touching ends do not)."""
+    def orient(p, q, r):
+        v = (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
+        return 0 if abs(v) < 1e-12 else (1 if v > 0 else -1)
+    o1, o2 = orient(a, b, c), orient(a, b, d)
+    o3, o4 = orient(c, d, a), orient(c, d, b)
+    return o1 * o2 < 0 and o3 * o4 < 0
 
 
 def sheet_layout_check(ctx, path: Path, waivers=None):
@@ -11184,6 +11338,9 @@ def sheet_layout_check(ctx, path: Path, waivers=None):
         ink_area=getattr(ctx, "_ink_area", None),
         wires=getattr(ctx, "_wires", None),
         units=getattr(ctx, "_units", ()))
+    # what the ENGINE knows about the sheet and the file cannot say: a
+    # render label whose anchor the reader cannot see (issue #86)
+    found = list(found) + list(getattr(ctx, "_extra_faults", []) or [])
     live, waived_ = verify.waived(layout_check.faults(found), waivers)
     return live, waived_, layout_check.warnings(found)
 
@@ -11483,7 +11640,7 @@ def main() -> None:
             "template_problems": list(getattr(ctx, "field_overflow", [])),
             "replaced_fields": replaced, "layout": lay,
             "values": live, "values_waived": done,
-            "stamps": ctx._stamps, "render_report": meta,
+            "underlays": ctx._stamps, "render_report": meta,
             "logo": ctx.logo_stamp()})
         if lay["unresolved"]:
             problems.append(f"{shown}: {lay['unresolved']}")
