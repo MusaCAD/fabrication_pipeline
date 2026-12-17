@@ -5,6 +5,34 @@ All notable changes to this project. Versions follow
 when the drawing output or the manifest format gains something, the patch
 number for fixes.
 
+## v0.51.0 — 2026-12-17
+
+Callouts out of zones.
+
+### Fixed
+
+- **A leader to a feature inside a zone had no allowed route**
+  ([#88](https://github.com/MusaCAD/fabrication_pipeline/issues/88)).
+  It may cross the outline of a zone that goes all the way round its
+  target, as squarely as a knee allows. Any other zone is still avoided.
+- **A zone's label stood on a dimension's extension lines.** Labels go
+  down after the dimensions and keep clear of them; one that a later
+  dimension crosses is moved, and one with nowhere clear is named.
+- **A zone's tie ran along the outline it points at.** It meets the
+  outline at 35 degrees or more, away from a corner, and the layout
+  check reports one that does not (`tie-on-outline`).
+- A label could be set down across a line longer than itself: the
+  distance from a segment to a box was wrong where the segment ran clean
+  through it.
+
+### Added
+
+- `samples/sample_zone_leaders.py`.
+
+### Upgrading
+
+No manifest change.
+
 ## v0.50.0 — 2026-12-17
 
 A render prints as large as its sheet allows.

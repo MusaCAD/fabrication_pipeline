@@ -345,6 +345,12 @@ every sheet scale. A sheet with no zones loads none and is the v14 file
 it has always been, byte for byte. `samples/sample_zones.py` draws four
 of them on a real assembly sheet.
 
+A callout to something INSIDE a zone may cross that zone's outline on its
+way out, as squarely as a knee allows; another zone in the way is still
+avoided. A zone's label keeps off the dimension and extension lines, and
+a line tying a far label back meets the outline at an angle.
+`samples/sample_zone_leaders.py` draws five callouts out of three zones.
+
 ### Callouts and feature dimensions on an assembly sheet
 
 A balloon names a part. To name or size a FEATURE, an assembly sheet (and
@@ -743,7 +749,8 @@ samples/      sample_sheet.py: a sample part sheet through the real
               matrix on heavy wires (#92); sample_render_guard.py:
               a see-through guard lifted off, seven labels (#91);
               sample_render_column.py: a tall stack in the column beside
-              the title block (#90).
+              the title block (#90); sample_zone_leaders.py: callouts
+              to features inside zones (#88).
               Each
               writes the PDF it produces
 tools/        musa_plot: headless .musa -> PDF harness (paper, scale,

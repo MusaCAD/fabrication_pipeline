@@ -773,6 +773,24 @@ def zone_prims(spec: dict) -> list:
     return [box(cx - r, a, cx + r, b)]
 
 
+def zone_encloses(spec: dict, pt, off, tol=1e-6) -> bool:
+    """Whether a zone's outline goes all the way round this point (issue
+    #88): inside a circle, a cylinder's silhouette or a rectangle, and
+    anywhere inside an annulus's OUTER ring — the hole in the middle
+    included, since a leader out of it has both rings to cross. A point
+    ON the outline is not enclosed: that arrow names the outline."""
+    x, y = pt[0] - off[0], pt[1] - off[1]
+    rings = [pr for pr in zone_prims(spec) if pr["t"] == "circle"]
+    if rings:
+        r = max(pr["r"] for pr in rings)
+        c = rings[0]["c"]
+        return math.hypot(x - c[0], y - c[1]) < r - tol
+    xs = [q[0] for pr in zone_prims(spec) for q in pr["pts"]]
+    ys = [q[1] for pr in zone_prims(spec) for q in pr["pts"]]
+    return (min(xs) + tol < x < max(xs) - tol
+            and min(ys) + tol < y < max(ys) - tol)
+
+
 def zone_label_spot(ctx, layout, rect, lines, h, ink=()):
     """A spot for a zone's label, tried in rings just outside its own
     outline — right, left, above, below — and only then stepped further
@@ -809,29 +827,81 @@ def zone_label_spot(ctx, layout, rect, lines, h, ink=()):
             if over_view and any(_seg_rect_dist(a, b, r) <= pad
                                  for a, b in ink):
                 continue
+            if zone_label_crossed(ctx, layout, r):
+                continue
             return r, ring
     return None, 0.0
 
 
-def _tie_segment(label_rect, box, segs):
-    """The short line from a zone's label to its own outline: the nearest
-    corner of the label to the nearest point of the outline."""
-    lx = (label_rect[0] + label_rect[2]) / 2.0
-    ly = (label_rect[1] + label_rect[3]) / 2.0
-    corners = [(label_rect[0], label_rect[1]), (label_rect[2], label_rect[1]),
-               (label_rect[0], label_rect[3]), (label_rect[2], label_rect[3])]
-    cx, cy = (box[0] + box[2]) / 2.0, (box[1] + box[3]) / 2.0
-    start = min(corners, key=lambda q: (q[0] - cx) ** 2 + (q[1] - cy) ** 2)
-    best, bd = None, None
+def zone_label_crossed(ctx, layout, r):
+    """Which line of somebody else's runs through this label, or None
+    (issue #88): a dimension line, an extension line or a leader. None of
+    them is a claim a label is tested against — they are lines, and the
+    claims are boxes — so a keep-out's name was set down between the two
+    extension lines of the pitch circle above it, and the finished sheet
+    was refused for ink through a word."""
+    pad = ctx.mm(0.8)
+    for a, b, what in (list(layout.dim_lines) + list(layout.ext_lines)
+                       + [(t, k, f"the leader of {w!r}")
+                          for t, k, w in layout.leaders]):
+        if _seg_rect_dist(a, b, r) <= pad:
+            return what
+    return None
+
+
+# a tie meets the outline it names at no less than this, and not at its
+# corner, so it can be told from the outline (issue #88)
+ZONE_TIE_MIN_DEG = 35.0
+
+
+def _tie_segment(label_rect, segs, avoid=()):
+    """The short line from a zone's label to its own outline: the shortest
+    that MEETS the outline at an angle.
+
+    It used to run from the label's nearest corner to the nearest of a few
+    points on the outline, its corners included. Where a label stood under
+    a keep-out cylinder, level with its side, that line ran up the
+    cylinder's own left edge for most of its height: it lay on the very
+    outline it points at, and could not be seen there (issue #88). The end
+    is taken away from a corner now, the line crosses the outline nowhere
+    else, and `avoid` — the other lines and words on the sheet, as
+    segments — is crossed as little as can be."""
+    x0, y0, x1, y1 = label_rect
+    xm, ym = (x0 + x1) / 2.0, (y0 + y1) / 2.0
+    starts = [(x0, y0), (x1, y0), (x0, y1), (x1, y1), (xm, y0), (xm, y1),
+              (x0, ym), (x1, ym)]
+    least = math.sin(math.radians(ZONE_TIE_MIN_DEG))
+    # an outline drawn as many short chords (a circle) has no corners to
+    # keep off: only its long edges have
+    whole = sum(math.dist(a, b) for a, b in segs) or 1.0
+    best = None
     for a, b in segs:
-        for t in (0.0, 0.25, 0.5, 0.75, 1.0):
+        ln = math.dist(a, b)
+        if ln < 1e-9:
+            continue
+        ux, uy = (b[0] - a[0]) / ln, (b[1] - a[1]) / ln
+        for t in ((0.5,) if ln < 0.1 * whole
+                  else (0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9)):
             q = (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t)
-            d = (q[0] - start[0]) ** 2 + (q[1] - start[1]) ** 2
-            if bd is None or d < bd:
-                best, bd = q, d
-    if best is None or bd == 0:
-        return None
-    return start, best
+            for st in starts:
+                d = math.dist(st, q)
+                if d < 1e-9 or abs((q[0] - st[0]) * uy
+                                   - (q[1] - st[1]) * ux) / d < least:
+                    continue
+                if any((c, e) != (a, b) and _segs_cross(st, q, c, e, 0.0)
+                       for c, e in segs):
+                    continue
+                inner = [(min(v, w), max(v, w)) for v, w in
+                         ((st[0], q[0]), (st[1], q[1]))]
+                if inner[0][0] < x1 - 1e-9 and inner[0][1] > x0 + 1e-9 \
+                        and inner[1][0] < y1 - 1e-9 \
+                        and inner[1][1] > y0 + 1e-9:
+                    continue               # back across its own words
+                key = (sum(1 for c, e in avoid
+                           if _segs_cross(st, q, c, e, 0.0)), d)
+                if best is None or key < best[0]:
+                    best = (key, st, q)
+    return (best[1], best[2]) if best else None
 
 
 def zone_inside(segs, centre, r, tol=1e-6):
@@ -864,7 +934,10 @@ def place_zones(ctx, layout, specs, offs, ink=(), views=None, view="front"):
     handed on as the drawing's own ink (`keep_off` and the view geometry
     the dimensions are tested against), so leaders, dimensions and
     balloons all keep off a region that is not theirs. A zone is not a
-    part: nothing here touches a balloon, a parts row or a hatch."""
+    part: nothing here touches a balloon, a parts row or a hatch.
+
+    The LABELS go down later (place_zone_labels), once the dimensions
+    they must keep clear of are on the sheet (issue #88)."""
     recs, segs, faults = [], [], []
     for i, spec in enumerate(specs or []):
         v = str(spec.get("view", view))
@@ -933,34 +1006,74 @@ def place_zones(ctx, layout, specs, offs, ink=(), views=None, view="front"):
         for a, b in zsegs:
             layout.keep_off.append((a, b, f"the zone {name!r}" if name
                                     else "a zone outline"))
-        if not name:
+        layout.zones.append({"spec": spec, "off": off, "segs": zsegs,
+                             "keys": {(a, b) for a, b in zsegs}})
+        if name:
+            layout.zone_labels.append({"name": name, "segs": zsegs,
+                                       "box": zbox})
+    return recs, segs, faults
+
+
+def place_zone_labels(ctx, layout, ink=()):
+    """Each zone's LABEL beside its own outline (issue #66), and its tie.
+
+    Called twice (issue #88): once the feature dimensions are down,
+    because a label set before them stood wherever their extension lines
+    would later run; and again when every dimension is, where a label one
+    of THOSE lines crosses is taken up and set down clear. A label with
+    nowhere clear is named, so the sheet says so before its own check
+    does."""
+    h = ctx.mm(ZONE_TEXT_MM)
+    for z in layout.zone_labels:
+        name, zsegs, box = z["name"], z["segs"], z["box"]
+        if z.get("lost"):
             continue
-        xs = [q[0] for sg in zsegs for q in sg]
-        ys = [q[1] for sg in zsegs for q in sg]
-        h = ctx.mm(ZONE_TEXT_MM)
+        if z.get("rect") is not None:
+            if zone_label_crossed(ctx, layout, z["rect"]) is None:
+                continue
+            layout.unclaim(z["rect"], f"zone-{name}")
+            for rec in z["recs"]:
+                ctx.entities.remove(rec)
+            layout.labels.remove(z["label"])
+            layout.keep_off = [k for k in layout.keep_off
+                               if k is not z.get("tie")]
+            layout.nudges += 1
         lines = name.split("\n")
-        box = (min(xs), min(ys), max(xs), max(ys))
         r, ring = zone_label_spot(ctx, layout, box, lines, h, ink)
         if r is None:
-            faults.append(f"zone-{name}: nowhere clear beside its own "
-                          "outline for the label (a bigger sheet, a "
-                          "smaller scale, or a shorter name)")
+            z["lost"] = True
+            layout.faults.append(
+                f"zone-{name}: nowhere clear beside its own outline for "
+                "the label (a bigger sheet, a smaller scale, or a shorter "
+                "name)")
             continue
         layout.claim(r, f"zone-{name}")
-        recs.append(mw.mtext((r[0], r[3]), name, h, attach=0,
-                             props=mw.P_ANNO))
+        recs = [mw.mtext((r[0], r[3]), name, h, attach=0, props=mw.P_ANNO)]
+        z["tie"] = None
         if ring > ZONE_TIE_MM:
             # far enough out to be read as somebody else's: a thin line
             # ties it back to the outline it names, as a detail's letter
             # is tied to its own circle (issue #32)
-            tie = _tie_segment(r, box, zsegs)
+            others = [(a, b) for a, b, _w in
+                      list(layout.dim_lines) + list(layout.ext_lines)
+                      + list(layout.leaders)]
+            others += [e for rect, _t in layout.labels
+                       for e in _rect_edges(rect)]
+            tie = _tie_segment(r, zsegs, others)
             if tie is not None:
                 recs.append(mw.line(tie[0], tie[1], mw.P_ANNO))
-                layout.keep_off.append((tie[0], tie[1],
-                                        f"the zone {name!r}"))
-        layout.labels.append((mw.mtext_ink((r[0], r[3]), lines, h,
-                                           attach=0), name))
-    return recs, segs, faults
+                z["tie"] = (tie[0], tie[1], f"the zone {name!r}")
+                layout.keep_off.append(z["tie"])
+        z["label"] = (mw.mtext_ink((r[0], r[3]), lines, h, attach=0), name)
+        layout.labels.append(z["label"])
+        z["rect"], z["recs"] = r, recs
+        ctx.entities += recs
+
+
+def _rect_edges(r) -> list:
+    """A rect's four sides, as segments."""
+    c = [(r[0], r[1]), (r[2], r[1]), (r[2], r[3]), (r[0], r[3])]
+    return list(zip(c, c[1:] + c[:1]))
 
 
 def prim_records(prims, offset=(0.0, 0.0), props=mw.P):
@@ -1956,6 +2069,10 @@ class Layout:
         # the cutting plane's sight arrows and the pictorial box: ink a
         # leader has no business crossing either
         self.keep_off: list[tuple] = []
+        # the sheet's ZONES, so a leader out of one may cross it, and the
+        # labels they still have to be given (issue #88)
+        self.zones: list[dict] = []
+        self.zone_labels: list[dict] = []
         # the pipeline's own LABELS, as (ink rect, what it says): the
         # view captions, the cutting plane's letters, a detail's own
         # letter on the view it came from. A leader through one of these
@@ -2083,10 +2200,40 @@ class Layout:
         a dimension line, a sight arrow, the pictorial box (issue #25).
         Extension lines are not here — crossing one is a warning, and
         `crosses_extension` asks about those."""
+        mine = self.zones_round(tip)
         for a, b, what in list(self.dim_lines) + list(self.keep_off):
+            if (a, b) in mine:
+                continue
             if _segs_cross(tip, knee, a, b, 0.0):
                 return what
         return None
+
+    def zones_round(self, tip) -> set:
+        """The outline segments of every zone that goes all the way round
+        this arrow's target (issue #88). A leader from inside one to words
+        outside HAS to cross it, as a leader to an inner part crosses the
+        outlines round it — but a zone is nobody's part, so its outline
+        was ink that could never be the leader's own, every knee on the
+        sheet was refused, and four pins inside a contact ring could not
+        be called out at all."""
+        out: set = set()
+        for z in self.zones:
+            if zone_encloses(z["spec"], tip, z["off"], self.ctx.mm(0.1)):
+                out |= z["keys"]
+        return out
+
+    def zone_slant(self, tip, knee) -> int:
+        """How many of those outlines this leader crosses at a SLANT: it
+        may cross one it cannot avoid, as squarely as a knee allows."""
+        n, ln = 0, math.dist(tip, knee) or 1.0
+        for a, b in self.zones_round(tip):
+            d = math.dist(a, b)
+            if d < 1e-9 or not _segs_cross(tip, knee, a, b, 0.0):
+                continue
+            sine = abs((knee[0] - tip[0]) * (b[1] - a[1])
+                       - (knee[1] - tip[1]) * (b[0] - a[0])) / (ln * d)
+            n += sine < 0.5
+        return n
 
     def near_label(self, tip, knee, clear):
         """The pipeline's own labels this leader passes within `clear` of,
@@ -2581,8 +2728,14 @@ def _seg_pt_dist(a, b, p):
 
 def _seg_rect_dist(a, b, r):
     """Distance between a segment and an axis-aligned rect (0 if they meet).
-    Exact for convex shapes: the minimum is attained at a vertex of one
-    against the other."""
+    Exact for convex shapes: where they do not meet, the minimum is
+    attained at a vertex of one against the other. Where a segment runs
+    clean THROUGH the rect there is no such vertex, so that is asked
+    first — it used to come back as the distance to the nearest corner,
+    and a label went down across a line longer than itself (issue #88)."""
+    if diagram.segs_hit_rect([(a, b)], r):
+        return 0.0
+
     def pt_rect(p):
         dx = max(r[0] - p[0], 0.0, p[0] - r[2])
         dy = max(r[1] - p[1], 0.0, p[1] - r[3])
@@ -3825,7 +3978,7 @@ def place_callouts(ctx, layout, callouts, view_jobs, offs, reserve=None,
                     len(crossed) + (1 if over else 0),
                     round(along / ctx.mm(1.0), 1),
                     (1 if ext else 0) + (1 if clash else 0) + vink
-                    + len(near)), \
+                    + len(near) + layout.zone_slant(tip, knee)), \
                 along, (crossed[0] if crossed else
                         (f"over:{over}" if over else
                          (f"head:{clash}" if clash else
@@ -8529,8 +8682,11 @@ def leader_quality(layout):
                     for t2, k2 in mine[i + 1:]
                     if _segs_cross(t1, k1, t2, k2, 0.0))
     other = list(layout.dim_lines) + list(layout.keep_off)
-    over = sum(1 for t, k in mine for a, b, _w in other
-               if _segs_cross(t, k, a, b, 0.0))
+    over = 0
+    for t, k in mine:
+        round_it = layout.zones_round(t)     # it may cross those (#88)
+        over += sum(1 for a, b, _w in other if (a, b) not in round_it
+                    and _segs_cross(t, k, a, b, 0.0))
     ink = sum(view_ink_crossings(layout.ctx, layout.geom, t, k)
               for t, k in mine)
     along = sum(1 for t, k in mine
@@ -8919,6 +9075,8 @@ def _compose_part_sheet(m, part, proj, dx=0.0, reserve=None,
     # dims: it is a dimension, and it competes for the same gutters
     ctx.entities += place_letter_dim(ctx, layout, part, view_jobs, offs,
                                      geom, cut_arrows)
+    # the zones' own labels, clear of those dimensions' lines (issue #88)
+    place_zone_labels(ctx, layout, geom)
     # angular references sit INSIDE the view, so they claim their labels
     # before the leader callouts route around them
     ctx.entities += place_angle_refs(ctx, layout, part.get("angle_refs"),
@@ -9028,6 +9186,9 @@ def _compose_part_sheet(m, part, proj, dx=0.0, reserve=None,
         ctx.entities += _view_label(ctx, layout, view_jobs["front"],
                                     offs["front"],
                                     {"flat": "FLAT PATTERN"}[lone])
+    # every dimension is down now: a zone's label one of them crosses is
+    # set down again, clear of it (issue #88)
+    place_zone_labels(ctx, layout, geom)
     # datums/FCFs before the notes: every one of them is ANCHORED to a view
     # edge or a callout and has a handful of legal spots, while the notes
     # block searches the whole sheet for a free rectangle. Placing the block
@@ -9607,6 +9768,7 @@ def build_assembly_sheet(m, proj, asm=None, tag="assembly"):
             ctx, layout, asm_locs, asm_views, asm_offs, asm_geom,
             cut_arrows, lfacs=asm_lfacs)
         ctx.entities += loc_recs
+        place_zone_labels(ctx, layout, asm_geom)        # issue #88
         co_recs, _rects, _sup, _lands, _ca = place_callouts(
             ctx, layout, asm_cos, asm_views, asm_offs, geom=asm_geom)
         ctx.entities += co_recs
@@ -9634,6 +9796,10 @@ def build_assembly_sheet(m, proj, asm=None, tag="assembly"):
             f"SECTION {sec_spec.get('label', 'A')}-{sec_spec.get('label', 'A')}")
     for _recs, job, off, spec, _of in detail_recs:
         ctx.entities += detail_caption_records(ctx, layout, job, off)
+    # every dimension is down now: a zone's label that has none yet, or
+    # that one of them crosses, goes where it is clear (issue #88)
+    place_zone_labels(ctx, layout, view_geometry(
+        ctx, asm_views, asm_offs, cut_segs + zone_segs))
 
     balloon_report = {}
     later_balloons: dict = {}

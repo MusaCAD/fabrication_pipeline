@@ -287,6 +287,16 @@ def unescape(s: str) -> str:
 
 # ------------------------------------------------------------------ ink
 
+def loaded_linetype(r: Rec) -> bool:
+    """Is this record drawn in a linetype the sheet LOADED (an LTYPEDEF,
+    numbered from 4 up) rather than one of MusaCAD's own four?"""
+    f = str(r.props).split()
+    try:
+        return len(f) > 5 and int(f[5]) >= 4
+    except ValueError:
+        return False
+
+
 def text_ink(r: Rec):
     """The AABB of the glyphs a text record really draws."""
     body = unescape(r.content)
@@ -1164,6 +1174,30 @@ def check_sheet(musa_text: str, draw_area, unit_mm=1.0, table_band=None,
                     f"the leaders of {who(l1, t1)} and {who(l2, t2)} run "
                     f"together for {run * unit_mm:.1f} mm closer than "
                     f"{PARALLEL_GAP} mm", severity="warn")
+
+    # 9b. a TIE that lies along the outline it points at (issue #88). A
+    #     zone's label far from its region is tied back to it by a plain
+    #     line, which is no LEADER record and so was asked nothing: one
+    #     ran up a keep-out's own left edge for most of its height. A
+    #     zone's outline is the one thing on a sheet drawn in a LOADED
+    #     linetype that is not an annotation's own ink, so both are told
+    #     from the file.
+    outlines = [seg for r in recs
+                if not r.anno and r.kind in ("LINE", "POLYLINE", "CIRCLE")
+                and loaded_linetype(r) for seg in segments(r)]
+    for r in recs:
+        if not outlines or not r.anno or r.kind != "LINE":
+            continue
+        for a, b in segments(r):
+            run = max(collinear_run(a, b, c, d, u(ALONG_GAP))
+                      for c, d in outlines)
+            if run > u(ALONG_MM):
+                add("tie-on-outline",
+                    f"the line at {a[0] * unit_mm:.0f}, "
+                    f"{a[1] * unit_mm:.0f} mm that ties a label to its "
+                    f"zone lies along the zone's own outline for "
+                    f"{run * unit_mm:.1f} mm, where it cannot be told "
+                    "from it")
 
     # 10. a leader through ANOTHER leader's ARROWHEAD (issue #29). The
     #     meeting point is the other leader's own end, which is where

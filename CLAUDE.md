@@ -369,6 +369,24 @@ co-author line to git commits.
   reaches out past it. A zone wholly inside the region may be stated on
   either. samples/sample_local_zones.py draws a contact circle on a
   local section and a seal ring on the front view inside it.
+  A LEADER OUT OF A ZONE MAY CROSS IT (issue #88): the outline was ink
+  that could never be a leader's own, so four pins inside a contact ring
+  could not be called out at all — every knee on the sheet crossed the
+  ring. Layout.zones keeps each zone, and crossing_ink passes over the
+  outline of one that goes all the way round the arrow's target
+  (draw.zone_encloses: anywhere inside an annulus's OUTER ring counts,
+  its hole included, and a point ON the outline does not). Any other
+  zone is still ink to keep off, running along the outline is still
+  refused, and a slanting crossing ranks below a square one
+  (Layout.zone_slant). THE LABEL GOES DOWN AFTER THE FEATURE DIMENSIONS
+  (draw.place_zone_labels) and is tested against every dimension line,
+  extension line and leader; once the overall dimensions are down it is
+  asked again, and one a line now crosses is taken up and set down
+  clear, or named. THE TIE meets the outline at ZONE_TIE_MIN_DEG or more
+  and away from its corners (draw._tie_segment): it ran up a keep-out's
+  own edge, where it could not be seen, and the layout check reports
+  that now as `tie-on-outline`. samples/sample_zone_leaders.py draws
+  five callouts out of three zones.
   The value check claims every label (verify._zone_claims —
   with no row and no balloon, the label is the only thing on the sheet
   that says what the region is) and the lock asks for a view this sheet

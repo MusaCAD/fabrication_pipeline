@@ -174,6 +174,16 @@ class ThePhantomLinetypeTest(unittest.TestCase):
         self.assertNotIn("LTYPEDEF", ctx().render())
 
 
+def placed(c, lay, specs, offs, ink=(), **kw):
+    """The zones of a sheet with their labels, as a builder draws them:
+    the outlines with the views, the labels once the dimensions are down
+    (issue #88) — (records, segments, faults) of the two together."""
+    recs, segs, faults = draw.place_zones(c, lay, specs, offs, ink, **kw)
+    n, m = len(c.entities), len(lay.faults)
+    draw.place_zone_labels(c, lay, ink)
+    return recs + c.entities[n:], segs, faults + lay.faults[m:]
+
+
 class PlaceZonesTest(unittest.TestCase):
     """One zone on one view, with room all round it."""
 
@@ -184,8 +194,8 @@ class PlaceZonesTest(unittest.TestCase):
         self.views = {"front": {"bounds": [[-20.0, -20.0], [20.0, 20.0]]}}
 
     def place(self, specs, **kw):
-        return draw.place_zones(self.ctx, self.lay, specs, self.offs,
-                                views=self.views, **kw)
+        return placed(self.ctx, self.lay, specs, self.offs,
+                      views=self.views, **kw)
 
     def spec(self, **kw):
         base = {"view": "front", "shape": "circle", "center": [0.0, 0.0],
@@ -277,7 +287,7 @@ class PlaceZonesTest(unittest.TestCase):
         offs = {"front": (60.0, 150.0)}
         # the room every near ring would use is taken
         lay.claim((20.0, 110.0, 100.0, 190.0), "crowd")
-        recs, _segs, faults = draw.place_zones(
+        recs, _segs, faults = placed(
             c, lay, [self.spec()], offs, views=self.views)
         self.assertEqual(faults, [])
         r = lay.labels[0][0]
@@ -298,7 +308,7 @@ class PlaceZonesTest(unittest.TestCase):
         c = ctx()
         lay = draw.Layout(c)
         lay.claim(c.sheet_area, "everything")
-        _recs, _segs, faults = draw.place_zones(
+        _recs, _segs, faults = placed(
             c, lay, [self.spec()], self.offs, views=self.views)
         self.assertEqual(len(faults), 1)
         self.assertIn("KEEP CLEAR", faults[0])
@@ -319,7 +329,7 @@ class TheLabelOverTheViewTest(unittest.TestCase):
         self.lay.claim(self.ctx.sheet_area, "front", kind="view")
 
     def place(self, ink=()):
-        return draw.place_zones(
+        return placed(
             self.ctx, self.lay,
             [{"view": "front", "shape": "circle", "center": [0.0, 0.0],
               "r": 5.0, "label": "GASKET FACE"}], self.offs, ink)
