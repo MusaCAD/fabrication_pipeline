@@ -10589,28 +10589,42 @@ def diagram_symbol_labels(ctx, layout, spec, rect, segs=()):
     return recs, rect, placed, None
 
 
-def diagram_group(ctx, layout, group, rects):
-    """A group frame round several boxes, with its caption.
+def diagram_group(ctx, layout, group, rects, lines=(), units=()):
+    """A group frame round several boxes, with its caption: (records, the
+    frame's own outline as points, problem).
 
-    The frame is a Center-linetype rectangle (ISO 128-24's convention for
-    a zone that is not an object) and only its EDGES are claimed, so the
+    The frame is drawn in a linetype of its own (diagram.GROUP_LINETYPE,
+    issue #92) and each edge keeps clear of the lines beside it, so it
+    cannot be read as one more wire. Only its EDGES are claimed, so the
     boxes it frames and the arrows between them keep the room they have.
     The caption goes above the frame, or below it, or inside its top
-    band — and a group whose caption has nowhere to go says so."""
+    band — and a group whose caption has nowhere to go says so.
+
+    `lines` are the sheet's wires, connectors and earlier frames as point
+    lists, `units` the rects of every block and symbol that is NOT this
+    group's."""
     mine = [rects[b] for b in group["blocks"] if b in rects]
     if not mine:
-        return [], None
-    pad = ctx.mm(diagram.GROUP_PAD_MM)
-    x0 = min(r[0] for r in mine) - pad
-    y0 = min(r[1] for r in mine) - pad
-    x1 = max(r[2] for r in mine) + pad
-    y1 = max(r[3] for r in mine) + pad
+        return [], [], None
+    (x0, y0, x1, y1), problem = diagram.group_frame(
+        mine, ctx.mm, lines, [ink for ink, _t in layout.labels], units,
+        layout.inside)
+    who = str(group.get("caption") or ", ".join(group["blocks"]))
     if not layout.inside((x0, y0, x1, y1)):
-        return [], (f"the group frame round "
-                    f"{', '.join(group['blocks'])} reaches off the drawing "
-                    "area — use a bigger paper or fewer blocks in the group")
-    recs = [mw.polyline([(x0, y0), (x1, y0), (x1, y1), (x0, y1)],
-                        closed=True, props=P_CUTLINE)]
+        return [], [], (
+            f"the group frame round "
+            f"{', '.join(group['blocks'])} reaches off the drawing "
+            "area — use a bigger paper or fewer blocks in the group")
+    if problem:
+        layout.faults.append(
+            f"the group frame {who!r}: {problem} — put the units in "
+            "another order, frame fewer of them, or use a bigger paper")
+    name, desc, pattern = diagram.GROUP_LINETYPE
+    lt = ctx.use_linetype(name, desc, [v / mw.LTSCALE_BASE for v in pattern])
+    outline = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+    recs = [mw.polyline(outline, closed=True,
+                        props=mw.line_props(linetype=lt, lineweight=25))]
+    outline = outline + outline[:1]
     hair = ctx.mm(0.4)
     for edge in ((x0 - hair, y0 - hair, x1 + hair, y0 + hair),
                  (x0 - hair, y1 - hair, x1 + hair, y1 + hair),
@@ -10619,7 +10633,7 @@ def diagram_group(ctx, layout, group, rects):
         layout.claim(edge, "group-frame", "anno")
     cap = str(group.get("caption") or "")
     if not cap:
-        return recs, None
+        return recs, outline, None
     h = ctx.mm(diagram.CONN_LABEL_MM)
     w = mw.text_w(cap, h)
     gap = ctx.mm(1.6)
@@ -10630,8 +10644,8 @@ def diagram_group(ctx, layout, group, rects):
             layout.labels.append((mw.mtext_ink((x0, cy), [cap], h, attach=3),
                                   cap))
             return recs + [mw.mtext((x0, cy), cap, h, attach=3,
-                                    props=mw.P_ANNO)], None
-    return recs, (f"the group caption {cap!r} has nowhere clear to sit by "
+                                    props=mw.P_ANNO)], outline, None
+    return recs, outline, (f"the group caption {cap!r} has nowhere clear to sit by "
                   "its own frame — shorten it or use a bigger paper")
 
 
@@ -11037,12 +11051,27 @@ def build_diagram_sheet(m: dict, spec: dict):
                   for c, pts in routes]
     ctx._units = ([(bid, r, "block") for bid, r in rects.items()]
                   + [(ref, r, "symbol") for ref, r in sym_ink.items()])
+    frames = []
     for group in spec.get("groups") or []:
-        recs, problem = diagram_group(ctx, layout, group, rects)
+        inside = set(group.get("blocks") or [])
+        recs, outline, problem = diagram_group(
+            ctx, layout, group, rects,
+            lines=[pts for _c, pts in routes] + frames,
+            units=[r for bid, r in rects.items() if bid not in inside]
+            + list(sym_ink.values()))
         if problem:
             die(f"{who}: {problem}")
         ctx.entities += recs
         meta["groups"] += 1
+        if outline:
+            frames.append(outline)
+            # a frame is a LINE of this sheet (issue #92): one edge along
+            # a wire reads as another wire, and the check has to see it.
+            # It ends on nothing, so nothing excuses it.
+            ctx._wires.append((
+                "the group frame "
+                f"{str(group.get('caption') or ', '.join(sorted(inside)))!r}",
+                outline, ()))
     for c, pts in routes:
         recs, problem = diagram_connector_label(ctx, layout, c, pts)
         if problem:

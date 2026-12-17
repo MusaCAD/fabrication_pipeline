@@ -57,6 +57,14 @@ PANEL_FRAC = 0.30          # of the drawing area, per panel band
 PANEL_PAD_MM = 4.0
 CONN_LABEL_MM = 2.5
 GROUP_PAD_MM = 5.0
+# the other distances an edge of the frame may stand off its units when
+# a wire runs along the first one, or a word or another unit is under it
+# (issue #92), nearest the usual one first; and how far it keeps from a
+# line drawn beside it
+GROUP_PADS_MM = (5.0, 4.5, 5.5, 4.0, 6.0, 3.5, 6.5, 3.0, 7.0, 2.5, 7.5,
+                 8.0, 8.5, 9.0, 9.5, 10.0, 11.0, 12.0, 14.0, 16.0, 18.0,
+                 20.0)
+GROUP_CLEAR_MM = 2.0
 TEXT_FLOOR_MM = 2.0        # below this nothing on a fabrication sheet reads
 ARROW_MM = 3.0             # arrowhead length
 
@@ -77,6 +85,15 @@ LOADED_STYLES = {
                      (8.0, -1.5, 1.5, -1.5, 1.5, -1.5)),
 }
 LINE_STYLES = tuple(BUILTIN_STYLES) + tuple(LOADED_STYLES)
+# A GROUP FRAME'S OWN LINETYPE (issue #92), which no signal type can
+# take: it is not in LINE_STYLES, so the lock refuses it as a style. The
+# frame used to be drawn in the Center pattern, which IS the `dash_dot`
+# signal style and reads as `dashed` beside a bundle of control wires,
+# and a reader could not tell the frame's edge from the wires in the lane
+# it ran down. A boundary is a long-dash/short-dash line in IEC 61082-1;
+# three short dashes tell it from every style a signal can state.
+GROUP_LINETYPE = ("BOUNDARY", "Boundary _____ _ _ _ _____ _ _ _",
+                  (14.0, -1.5, 1.5, -1.5, 1.5, -1.5, 1.5, -1.5))
 DEFAULT_WEIGHT_MM = 0.25   # MusaCAD's own default, and the sheet's
 MIN_WEIGHT_MM = 0.05
 MAX_WEIGHT_MM = 2.55       # the record carries hundredths in one byte
@@ -756,6 +773,31 @@ def _par_clash(p, q, r, t, gap, tol=1e-9) -> bool:
     return off < gap - tol and min(a1, b1) - max(a0, b0) > tol
 
 
+def bends_on(pts, other, gap, tol=1e-6) -> list[tuple]:
+    """The CORNERS of one line that stand closer than `gap` to another
+    (issue #92).
+
+    Two wires never share a point but a terminal or a junction dot. A
+    thin wire that ran along y = Y and turned where a heavy one turned
+    onto the same y = Y met it corner to corner: they lay along each
+    other for no length at all and crossed nowhere, so nothing reported
+    them, and the sheet read as the thin wire landing on the heavy
+    wire's terminal. Two wires that cross in the middle of a leg read as
+    a crossing; a corner on another line reads as a connection."""
+    out = []
+    for b in pts[1:-1]:
+        for p, q in zip(other, other[1:]):
+            dx, dy = q[0] - p[0], q[1] - p[1]
+            ln2 = dx * dx + dy * dy
+            t = 0.0 if ln2 < 1e-18 else max(0.0, min(1.0, (
+                (b[0] - p[0]) * dx + (b[1] - p[1]) * dy) / ln2))
+            if math.hypot(b[0] - p[0] - t * dx,
+                          b[1] - p[1] - t * dy) < gap - tol:
+                out.append(b)
+                break
+    return out
+
+
 def route_faults(pts, obstacles, texts, others, gap, clear, dirs=None,
                  own=(), lead=0.0):
     """(what is WRONG with this route, how often it crosses another wire)
@@ -787,6 +829,9 @@ def route_faults(pts, obstacles, texts, others, gap, clear, dirs=None,
         hard += sum(1 for r in texts if _seg_hits_rect(
             p, q, (r[0] - clear, r[1] - clear, r[2] + clear, r[3] + clear)))
     for opts in others:
+        # a CORNER of one on the other (issue #92): they share no length,
+        # so neither test below sees it, and it prints as one wire
+        hard += len(bends_on(pts, opts, gap)) + len(bends_on(opts, pts, gap))
         for p, q in legs:
             for r, t in zip(opts, opts[1:]):
                 if _par_clash(p, q, r, t, gap):
@@ -1030,6 +1075,67 @@ def _on_segment(pt, p, q, tol=1e-6) -> bool:
         return (abs(pt[1] - p[1]) < tol
                 and min(p[0], q[0]) - tol < pt[0] < max(p[0], q[0]) + tol)
     return False
+
+
+def group_frame(mine, u, lines=(), words=(), units=(), inside=None):
+    """Where a group's frame is drawn (issue #92): (rect, problem).
+
+    `mine` are the rects it frames. Each edge stands GROUP_PAD_MM off
+    them, as it always has, unless that puts it along a line — a wire, a
+    connector, another frame — closer than GROUP_CLEAR_MM, through a word
+    or across a unit that is not the group's; that edge then takes the
+    nearest other distance that is clear. A frame with nothing beside it
+    is the frame it always was. Where an edge has no clear distance it
+    keeps the usual one and the problem says which edge and why.
+
+    `lines` are point lists, `words` and `units` rects, `inside(rect)`
+    whether a frame that big is still on the drawing area."""
+    core = (min(r[0] for r in mine), min(r[1] for r in mine),
+            max(r[2] for r in mine), max(r[3] for r in mine))
+    pads = {k: u(GROUP_PAD_MM) for k in ("left", "bottom", "right", "top")}
+    clear, near = u(GROUP_CLEAR_MM), u(WIRE_TEXT_CLEAR_MM)
+
+    def rect(p):
+        return (core[0] - p["left"], core[1] - p["bottom"],
+                core[2] + p["right"], core[3] + p["top"])
+
+    def edge(name, r):
+        return {"left": ((r[0], r[1]), (r[0], r[3])),
+                "right": ((r[2], r[1]), (r[2], r[3])),
+                "bottom": ((r[0], r[1]), (r[2], r[1])),
+                "top": ((r[0], r[3]), (r[2], r[3]))}[name]
+
+    def wrong(name, p):
+        a, b = edge(name, rect(p))
+        if any(_par_clash(a, b, q, t, clear)
+               for ln in lines for q, t in zip(ln, ln[1:])):
+            return "a wire runs along it"
+        if any(_seg_hits_rect(a, b, (w[0] - near, w[1] - near,
+                                     w[2] + near, w[3] + near))
+               for w in words):
+            return "it runs through a word"
+        if any(_seg_hits_rect(a, b, r) for r in units):
+            return "it runs across another unit"
+        return None
+
+    problem = None
+    # twice round: an edge's own length depends on the two beside it
+    for _k in range(2):
+        problem = None
+        for name in pads:
+            why = wrong(name, pads)
+            if why is None:
+                continue
+            for mm in GROUP_PADS_MM:
+                trial = dict(pads, **{name: u(mm)})
+                if inside is not None and not inside(rect(trial)):
+                    continue
+                if wrong(name, trial) is None:
+                    pads = trial
+                    break
+            else:
+                problem = f"its {name} edge has nowhere clear: {why}"
+    return rect(pads), problem
 
 
 def group_reserve(blocks, groups, u, caption_mm=CONN_LABEL_MM,

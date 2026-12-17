@@ -1032,8 +1032,20 @@ co-author line to git commits.
     band and step DOWN in size before the panel gives up — never below
     diagram.TEXT_FLOOR_MM, because a step nobody can read is a step
     nobody follows.
-  - A GROUP frames several blocks in the Center linetype with a caption;
-    only its EDGES are claimed, so the boxes it frames keep their room.
+  - A GROUP frames several blocks with a caption; only its EDGES are
+    claimed, so the boxes it frames keep their room. THE FRAME IS NOT A
+    WIRE (issue #92): it was drawn in the Center pattern, which IS the
+    `dash_dot` signal style, at a fixed 5 mm — exactly a wire's own lead
+    — so its edge ran down the lane the control wires took and nobody
+    could tell them apart. It has a linetype of its own now
+    (diagram.GROUP_LINETYPE, a long dash and three short ones, which is
+    in no signal style and which the lock refuses as one), and each EDGE
+    is settled by itself (diagram.group_frame): GROUP_PAD_MM off its
+    units as always, and where that is within GROUP_CLEAR_MM of a line
+    beside it, under a word or across another unit, the nearest clear
+    one of GROUP_PADS_MM. An edge with none is a fault naming it. The
+    frame goes to the layout check as a LINE that ends on nothing, so an
+    edge along a wire is `wire-on-wire`.
   The order is standard practice and it matters: the panels claim their
   bands, the boxes are laid out in what is left, the arrows are drawn and
   CLAIMED AS INK, and only then are the labels that need free space
@@ -1229,6 +1241,20 @@ co-author line to git commits.
   a sheet that states its lines, a diagram). text_ink now measures a
   TURNED word as it is drawn (it ignored MTEXT's rotation, so a
   terminal name reading up the sheet was measured lying across it).
+  AND TWO WIRES NEVER SHARE A CORNER (issue #92): a thin wire that
+  turned in the very point a heavy one turned in lay along it for no
+  length and crossed it nowhere, so neither the router nor the check saw
+  it, and the sheet read as the thin wire landing on the heavy wire's
+  terminal. diagram.bends_on finds a bend of one line closer than the
+  wire gap to another; route_faults counts it as wrong, and the check
+  reports it as `wire-corner-on-wire` — except between wires that share
+  a terminal. `wire-through-text` also fails a line RESTING on a word
+  (within 0.3 mm, half a heavy line), not only one through it: a
+  matrix's row names stood on their wires and passed. And a matrix's
+  names are placed from each connection point and the way its wire
+  arrives there (symbols._matrix_names), so a TURNED matrix keeps them
+  off its wires too. samples/sample_group_frames.py draws two framed
+  units with six control wires between them and a matrix on heavy wires.
   samples/sample_wire_lanes.py draws five wires from an 11-way
   connector to an 11 x 3 matrix's rows, the matrix's columns down to
   an instrument, a unit with connectors on two sides and a unit whose
@@ -1882,7 +1908,8 @@ co-author line to git commits.
   so any OTHER word whose ink comes within FURNITURE_TEXT_CLEAR_MM
   (0.5 mm) of a block is `text-on-furniture`, naming the words and the
   block.
-  AND A DIAGRAM'S WIRES (issue #82): `wire-on-wire`, `wire-through-text`,
+  AND A DIAGRAM'S WIRES (issues #82, #92): `wire-on-wire`,
+  `wire-corner-on-wire`, `wire-through-text`,
   `wire-across-unit` and `text-on-text`, read off the lines the engine
   names (see the diagram sheets above).
   AND WHAT THE FURNITURE COVERS, AND WHAT READS AS ONE (issues #56, #57,

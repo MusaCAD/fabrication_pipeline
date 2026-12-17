@@ -538,6 +538,44 @@ def _snap(dirs: dict) -> dict:
             for k, d in dirs.items()}
 
 
+def _matrix_names(ports: dict, dirs: dict, pitch: float, th: float) -> list:
+    """Where a matrix's row and column names stand, in modules: each one
+    placed from its own connection point and the way its wire arrives
+    there, so a TURNED matrix keeps its names off its wires too (issue
+    #92) — turning the figure turned the places and not the words, and a
+    name set beside an upright wire landed across a level one.
+
+    A wire that arrives LEVEL has its name ABOVE it, just short of the
+    terminal (issue #82): beside the terminal, on the line, every wire
+    ran straight through its own name. A bottom attachment (6 = left,
+    8 = right) puts the BASELINE on its anchor (MusaCAD bdf02a5), so the
+    anchor stands ROW_NAME_LIFT over the line — at 0.1, as it was written
+    for the layout before that, the name sat on the very wire it names.
+
+    A wire that arrives UPRIGHT has its name BESIDE it, level where that
+    fits before the next one (0 = top-left, 6 = bottom-left) — the last
+    has nothing to its right — and turned a quarter, reading up the
+    sheet, where it does not (5 and 3, the middle right and left): a name
+    across the next wire is the same fault one column over. A middle
+    attachment is centred on its point, so a turned name's point stands
+    half a letter right of the 0.4-module clearance."""
+    out = []
+    uprights = [p[0] for k, p in ports.items() if dirs[k][1]]
+    last = max(uprights) if uprights else 0.0
+    for key, (x, y) in ports.items():
+        name, (dx, dy) = key.split(":", 1)[1], dirs[key]
+        if dx:
+            out.append((x + 0.2 * dx, y + ROW_NAME_LIFT, name, th,
+                        8 if dx < 0 else 6, 0.0))
+        elif x >= last - 1e-9 or len(name) * 0.62 * th + 0.8 <= pitch:
+            out.append((x + 0.4, y + 0.3 * dy, name, th,
+                        0 if dy < 0 else 6, 0.0))
+        else:
+            out.append((x + 0.4 + th * 0.5, y + 0.4 * dy, name, th,
+                        5 if dy < 0 else 3, math.pi / 2.0))
+    return out
+
+
 def matrix(spec: dict, m: float) -> dict:
     """An N x M switching matrix, drawn as the crossbar selector of
     09-04-12: one horizontal line per ROW, each with a terminal circle
@@ -553,7 +591,7 @@ def matrix(spec: dict, m: float) -> dict:
     # a row or column NAME needs beside it (interp.)
     pitch = float(spec.get("pitch", 3.0))          # modules between lines
     r = 0.3
-    prims, ports, texts, dirs = [], {}, [], {}
+    prims, ports, dirs = [], {}, {}
     w = (len(cols) - 1) * pitch
     h = (len(rows) - 1) * pitch
     th = 0.9
@@ -561,51 +599,24 @@ def matrix(spec: dict, m: float) -> dict:
         y = h / 2.0 - i * pitch
         prims += [circle((-w / 2.0 - pitch, y), r),
                   seg((-w / 2.0 - pitch + r, y), (w / 2.0 + pitch * 0.5, y))]
-        # ABOVE the line a wire arrives along, just short of its terminal
-        # (issue #82): beside the terminal, on the line, every wire to a
-        # row ran straight through the row's own name (attach 8 =
-        # bottom-right). A bottom attachment puts the BASELINE on its
-        # anchor (MusaCAD bdf02a5), so the anchor is ROW_NAME_LIFT over the
-        # line — at 0.1, as it was written for the old layout, the name sat
-        # on the very wire it names (issues #87, #92)
-        texts.append((-w / 2.0 - pitch - r - 0.2, y + ROW_NAME_LIFT, name,
-                      th, 8, 0.0))
         ports[f"row:{name}"] = (-w / 2.0 - pitch - r, y)
         dirs[f"row:{name}"] = (-1.0, 0.0)
     for j, name in enumerate(cols):
         x = -w / 2.0 + j * pitch
         prims += [seg((x, h / 2.0 + pitch * 0.5), (x, -h / 2.0 - pitch + r)),
                   circle((x, -h / 2.0 - pitch), r)]
-        # BESIDE the line a wire arrives up, just under its terminal:
-        # hung under the terminal (as it was) the wire ran through it.
-        # Level where it fits before the next column's wire (attach 0 =
-        # top-left) — the last column has nothing to its right — and
-        # turned a quarter, reading up the sheet, where it does not
-        # (attach 5 = middle-right): a name across the next wire is the
-        # same fault one column over.
-        wide = len(name) * 0.62 * th
-        if j == len(cols) - 1 or wide + 0.8 <= pitch:
-            texts.append((x + 0.4, -h / 2.0 - pitch - r - 0.3, name, th,
-                          0, 0.0))
-        else:
-            # a middle attachment is centred on its point (MusaCAD
-            # bdf02a5): turned a quarter, half the cap height either side
-            # of it, so the point stands half a letter right of the
-            # 0.4-module clearance from its own wire
-            texts.append((x + 0.4 + th * 0.5, -h / 2.0 - pitch - r - 0.4,
-                          name, th, 5, math.pi / 2.0))
         ports[f"col:{name}"] = (x, -h / 2.0 - pitch - r)
         dirs[f"col:{name}"] = (0.0, -1.0)
     deg = int(spec.get("orientation", 0))
-    dirs = {k: rotate_point(d, deg) for k, d in dirs.items()}
+    dirs = _snap({k: rotate_point(d, deg) for k, d in dirs.items()})
     prims = scale_prims(rotate(prims, deg), m)
-    ports = {k: tuple(v * m for v in rotate_point(p, deg))
-             for k, p in ports.items()}
-    texts = [(*(v * m for v in rotate_point((x, y), deg)), t, hh * m, at, rt)
-             for x, y, t, hh, at, rt in texts]
+    ports = {k: rotate_point(p, deg) for k, p in ports.items()}
+    texts = [(x * m, y * m, t, hh * m, at, rt)
+             for x, y, t, hh, at, rt in _matrix_names(ports, dirs, pitch, th)]
+    ports = {k: tuple(v * m for v in p) for k, p in ports.items()}
     return {"number": "09-04-12",
             "name": "Crossbar selector, one connecting unit",
-            "prims": prims, "ports": ports, "dirs": _snap(dirs),
+            "prims": prims, "ports": ports, "dirs": dirs,
             "texts": texts, "box": bbox(prims)}
 
 

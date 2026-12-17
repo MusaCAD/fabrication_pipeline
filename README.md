@@ -469,6 +469,14 @@ a wire through any word, a wire across a unit it does not end on, or
 one word over another. `samples/sample_wire_lanes.py` draws five wires
 to an 11 x 3 matrix's rows and passes both checks.
 
+Two conductors never share a corner, where they would read as joined
+(`wire-corner-on-wire`), and a word a line merely rests on fails as one
+it strikes does. A group's frame is drawn in a line pattern of its own
+that no signal type can take, and each of its edges moves in or out to
+stay clear of the wires beside it; one with nowhere to go is named.
+`samples/sample_group_frames.py` draws two framed units with six control
+wires in the lane between them.
+
 ### Signal types and the legend
 
 ```json
@@ -721,7 +729,9 @@ samples/      sample_sheet.py: a sample part sheet through the real
               sample_titleblock.py: a three-line description held in
               its own title-block cell (#80); sample_notes_furniture.py:
               a notes block beside a widened title block, clear of the
-              parts list's top rule (#87).
+              parts list's top rule (#87); sample_group_frames.py:
+              framed units with control wires between them, and a
+              matrix on heavy wires (#92).
               Each
               writes the PDF it produces
 tools/        musa_plot: headless .musa -> PDF harness (paper, scale,

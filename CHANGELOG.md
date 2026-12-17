@@ -5,6 +5,37 @@ All notable changes to this project. Versions follow
 when the drawing output or the manifest format gains something, the patch
 number for fixes.
 
+## v0.48.0 — 2026-12-17
+
+A group frame no longer reads as a wire.
+
+### Fixed
+
+- **Three faults on interconnection sheets that every check passed**
+  ([#92](https://github.com/MusaCAD/fabrication_pipeline/issues/92)):
+  - A group frame was drawn in a signal type's own line pattern, 5 mm
+    off its units, which is where their wires turn. It has a line
+    pattern of its own (a long dash and three short ones) that no signal
+    type can take, and each edge moves to stay 2 mm clear of a line
+    beside it, a word or another unit; one with nowhere to go is named.
+    The layout check reads a frame along a wire as `wire-on-wire`.
+  - A thin wire could turn in the very corner a heavy one turned in and
+    read as landing on its terminal. The router keeps corners off other
+    wires, and the check reports one as `wire-corner-on-wire`.
+  - A matrix's row names sat on their wires (the text-layout change
+    fixed in v0.47.0). The check now also fails a line that rests on a
+    word, not only one through it, and a TURNED matrix keeps its names
+    off its wires.
+
+### Added
+
+- `samples/sample_group_frames.py`.
+
+### Upgrading
+
+No manifest change. Group frames print in the new pattern. A sheet with
+a shared corner, or a frame with no clear place, redraws or is named.
+
 ## v0.47.0 — 2026-12-17
 
 Words print where they were placed again.

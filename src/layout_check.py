@@ -628,7 +628,8 @@ def check_sheet(musa_text: str, draw_area, unit_mm=1.0, table_band=None,
     interconnection sheets went out with wires drawn over each other,
     through terminal names and across units while every check passed.
     Given them, the check reports a wire drawn along another
-    (`wire-on-wire`), a wire through any word on the sheet
+    (`wire-on-wire`), a corner of one standing on another
+    (`wire-corner-on-wire`, issue #92), a wire through any word on the sheet
     (`wire-through-text`), a wire across a unit or a symbol it does not
     end on (`wire-across-unit`), and — on such a sheet — one label
     printed over another (`text-on-text`)."""
@@ -1377,7 +1378,9 @@ def check_sheet(musa_text: str, draw_area, unit_mm=1.0, table_band=None,
 # a diagram's lines (issue #82), in PRINTED millimetres
 WIRE_GAP_MM = 1.0          # closer than this, two lines print as one
 WIRE_RUN_MM = 0.5          # ...for longer than this
-WIRE_TEXT_MM = 0.15        # a line this far INTO a word's ink strikes it
+WIRE_TEXT_MM = 0.3         # a line this close to a word's ink is ON it: half
+                           # the width of a heavy line, so the word it is
+                           # nearer than that really does stand in its ink
 TEXT_OVER_MM = 0.15        # two words overlapping by more than this
 
 
@@ -1408,8 +1411,25 @@ def _check_wires(wires, units, texts, u, unit_mm, add):
                     f"near {at(hit)}, so they print as one line — one "
                     "conductor, which joins what they carry, or one "
                     "motion where there are two")
-    # a line through a word
-    shrink = u(WIRE_TEXT_MM)
+    # a CORNER of one wire on another (issue #92): they share no length
+    # and cross nowhere, and the sheet reads as one wire landing on the
+    # other's terminal. Asked of lines that END on something — a group's
+    # frame and a motion arrow name no ends and connect nothing.
+    for i, (n1, p1, e1) in enumerate(wires):
+        for n2, p2, e2 in wires[i + 1:]:
+            if not e1 or not e2 or set(e1) & set(e2):
+                continue
+            hit = diagram.bends_on(p1, p2, gap) or diagram.bends_on(p2, p1,
+                                                                    gap)
+            if hit:
+                add("wire-corner-on-wire",
+                    f"the lines {n1} and {n2} meet at a corner near "
+                    f"{at(hit[0])} and share no terminal there, so they "
+                    "read as joined")
+    # a line through a word, or close enough to stand in its ink: a
+    # matrix's row names sat with their baselines on heavy wires and
+    # nothing said so (issue #92)
+    shrink = -u(WIRE_TEXT_MM)
     for name, pts, _e in wires:
         for r, ink in texts:
             core = (ink[0] + shrink, ink[1] + shrink, ink[2] - shrink,
@@ -1419,8 +1439,8 @@ def _check_wires(wires, units, texts, u, unit_mm, add):
             if diagram.segs_hit_rect(list(zip(pts, pts[1:])), core):
                 add("wire-through-text",
                     f"the line {name} runs through the text "
-                    f"{unescape(r.content).strip()[:24]!r}, which it "
-                    "strikes out")
+                    f"{unescape(r.content).strip()[:24]!r}, or along the "
+                    "edge of it, which strikes it out")
     # a line across a unit it does not end on
     for name, pts, ends in wires:
         for uid, rect, kind in units:
