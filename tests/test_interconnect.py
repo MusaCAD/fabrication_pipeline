@@ -628,12 +628,27 @@ class TheSheetSaysSoTest(unittest.TestCase):
             self.manifest(spec), spec)
         return lay
 
+    # a wire drawn INTO a block runs to its centre and is not re-routed
+    # (issue #82), so this one still has to cross the unit in between
+    INTO = dict(SPEC, wires=[{"from": "a.-X1.1", "to": "c"}])
+
     def test_the_fault_names_the_wire_the_unit_and_the_levers(self):
-        said = " ".join(self.build(self.SPEC).get("faults") or [])
-        self.assertIn("a.-X1.1 -> c.-X1.1", said)
+        said = " ".join(self.build(self.INTO).get("faults") or [])
+        self.assertIn("a.-X1.1 -> c", said)
         self.assertIn("'mid'", said)
         self.assertIn("reads as a connection", said)
         self.assertIn("another order", said)
+
+    def test_a_wire_between_terminals_is_taken_round_the_unit(self):
+        """Issue #82: a planned route across a unit takes another lane —
+        round the unit, square at both terminals — rather than being
+        drawn across it and reported."""
+        ctx, _r, lay, _m = draw.build_diagram_sheet(
+            self.manifest(self.SPEC), self.SPEC)
+        self.assertEqual(lay.get("faults") or [], [])
+        (_n, pts, _e), = ctx._wires
+        mid = dict((u, r) for u, r, _k in ctx._units)["mid"]
+        self.assertEqual(diagram.wire_crosses(pts, {"mid": mid}), [])
 
     def test_a_wire_between_neighbours_is_no_fault(self):
         spec = dict(self.SPEC, blocks=self.SPEC["blocks"][:1] + [
@@ -641,7 +656,7 @@ class TheSheetSaysSoTest(unittest.TestCase):
         self.assertEqual(self.build(spec).get("faults") or [], [])
 
     def test_the_sheet_is_still_drawn_so_the_reader_can_see_why(self):
-        self.assertEqual(self.build(self.SPEC)["unresolved"], [])
+        self.assertEqual(self.build(self.INTO)["unresolved"], [])
 
 
 # ------------------------------------------------------ the finished sheet

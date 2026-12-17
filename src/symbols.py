@@ -127,7 +127,8 @@ def dashes(a, b, dash, gap):
 # Every builder works in MODULES, centred on the symbol's own origin, and
 # returns (prims, ports, texts). A port is a point a wire may end on; a
 # text is (x, y, string, height_in_modules, attach) for the few symbols
-# whose own figure carries a character.
+# whose own figure carries a character. build() and matrix() hand them
+# on with a sixth field, the text's own rotation in radians (issue #82).
 
 def _terminal():
     """03-02-02 Terminal: a small open circle; conductors attach to it.
@@ -497,13 +498,35 @@ def build(spec: dict, m: float) -> dict:
     else:
         prims, ports, texts = make()
     deg = int(spec.get("orientation", 0))
+    dirs = {k: rotate_point(port_dir(p), deg) for k, p in ports.items()}
     prims = scale_prims(rotate(prims, deg), m)
     ports = {k: tuple(v * m for v in rotate_point(p, deg))
              for k, p in ports.items()}
-    texts = [(*(v * m for v in rotate_point((x, y), deg)), t, h * m, at)
+    texts = [(*(v * m for v in rotate_point((x, y), deg)), t, h * m, at, 0.0)
              for x, y, t, h, at in texts]
     return {"number": number, "name": name, "prims": prims, "ports": ports,
-            "texts": texts, "box": bbox(prims)}
+            "dirs": _snap(dirs), "texts": texts, "box": bbox(prims)}
+
+
+def port_dir(p) -> tuple:
+    """The way a wire LEAVES a symbol's connection point (issue #82): out
+    from the symbol's own origin, along whichever axis the point lies
+    further along. A wire that ends on a symbol had no direction at all,
+    so it turned onto the symbol's own terminal line and ran along it —
+    and five wires to five matrix rows drew one bar joining all five. A
+    point at the origin itself has no outward side and keeps none."""
+    x, y = p
+    if abs(x) < 1e-9 and abs(y) < 1e-9:
+        return (0.0, 0.0)
+    if abs(x) >= abs(y):
+        return (1.0 if x > 0 else -1.0, 0.0)
+    return (0.0, 1.0 if y > 0 else -1.0)
+
+
+def _snap(dirs: dict) -> dict:
+    """Unit directions rounded back onto the axes after a turn."""
+    return {k: (float(round(d[0])), float(round(d[1])))
+            for k, d in dirs.items()}
 
 
 def matrix(spec: dict, m: float) -> dict:
@@ -521,33 +544,52 @@ def matrix(spec: dict, m: float) -> dict:
     # a row or column NAME needs beside it (interp.)
     pitch = float(spec.get("pitch", 3.0))          # modules between lines
     r = 0.3
-    prims, ports, texts = [], {}, []
+    prims, ports, texts, dirs = [], {}, [], {}
     w = (len(cols) - 1) * pitch
     h = (len(rows) - 1) * pitch
+    th = 0.9
     for i, name in enumerate(rows):
         y = h / 2.0 - i * pitch
         prims += [circle((-w / 2.0 - pitch, y), r),
                   seg((-w / 2.0 - pitch + r, y), (w / 2.0 + pitch * 0.5, y))]
-        texts.append((-w / 2.0 - pitch - r - 0.4, y, name, 0.9, 5))
+        # ABOVE the line a wire arrives along, just short of its terminal
+        # (issue #82): beside the terminal, on the line, every wire to a
+        # row ran straight through the row's own name (attach 8 =
+        # bottom-right)
+        texts.append((-w / 2.0 - pitch - r - 0.2, y + 0.1, name, th, 8, 0.0))
         ports[f"row:{name}"] = (-w / 2.0 - pitch - r, y)
+        dirs[f"row:{name}"] = (-1.0, 0.0)
     for j, name in enumerate(cols):
         x = -w / 2.0 + j * pitch
         prims += [seg((x, h / 2.0 + pitch * 0.5), (x, -h / 2.0 - pitch + r)),
                   circle((x, -h / 2.0 - pitch), r)]
-        # hung BELOW its terminal (attach 1 = top-centre): anchored the
-        # other way up the name prints over the circle it names
-        texts.append((x, -h / 2.0 - pitch - r - 0.4, name, 0.9, 1))
+        # BESIDE the line a wire arrives up, just under its terminal:
+        # hung under the terminal (as it was) the wire ran through it.
+        # Level where it fits before the next column's wire (attach 0 =
+        # top-left) — the last column has nothing to its right — and
+        # turned a quarter, reading up the sheet, where it does not
+        # (attach 5 = middle-right): a name across the next wire is the
+        # same fault one column over.
+        wide = len(name) * 0.62 * th
+        if j == len(cols) - 1 or wide + 0.8 <= pitch:
+            texts.append((x + 0.4, -h / 2.0 - pitch - r - 0.3, name, th,
+                          0, 0.0))
+        else:
+            texts.append((x + 0.4 + th * 0.85, -h / 2.0 - pitch - r - 0.4,
+                          name, th, 5, math.pi / 2.0))
         ports[f"col:{name}"] = (x, -h / 2.0 - pitch - r)
+        dirs[f"col:{name}"] = (0.0, -1.0)
     deg = int(spec.get("orientation", 0))
+    dirs = {k: rotate_point(d, deg) for k, d in dirs.items()}
     prims = scale_prims(rotate(prims, deg), m)
     ports = {k: tuple(v * m for v in rotate_point(p, deg))
              for k, p in ports.items()}
-    texts = [(*(v * m for v in rotate_point((x, y), deg)), t, hh * m, at)
-             for x, y, t, hh, at in texts]
+    texts = [(*(v * m for v in rotate_point((x, y), deg)), t, hh * m, at, rt)
+             for x, y, t, hh, at, rt in texts]
     return {"number": "09-04-12",
             "name": "Crossbar selector, one connecting unit",
-            "prims": prims, "ports": ports, "texts": texts,
-            "box": bbox(prims)}
+            "prims": prims, "ports": ports, "dirs": _snap(dirs),
+            "texts": texts, "box": bbox(prims)}
 
 
 def problems(spec: dict, who: str, blocks=()) -> list[str]:

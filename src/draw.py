@@ -10170,14 +10170,15 @@ def diagram_crossed(item, pts, rects) -> list[str]:
     left out (issue #70, and #71 for the connectors too).
 
     A line drawn over a box reads as a connection to it, and names a
-    signal that box has not got. An end may name the box itself, one of
-    its terminals, or a symbol standing beside it, so a name that
-    STARTS with a block's id and a dot is that block's too."""
+    signal that box has not got. An end that names the BOX ITSELF runs
+    into it, so that box is left out. An end on one of its TERMINALS is
+    not (issue #82): such a wire leaves the outline outward and has no
+    business inside the unit, and the wire that ran in at one side of a
+    unit and across it to a terminal on the other was reported by
+    nothing, because the end named the unit."""
     mine = [str(item.get("from") or ""), str(item.get("to") or "")]
     return diagram.wire_crosses(
-        pts, {k: r for k, r in rects.items()
-              if k not in mine
-              and not any(e.startswith(k + ".") for e in mine)})
+        pts, {k: r for k, r in rects.items() if k not in mine})
 
 
 def diagram_signal_props(ctx, spec, item) -> str:
@@ -10366,7 +10367,8 @@ def symbol_origin(ctx, spec, geom, rects):
                 side, (r[2] + gap, cy)), None
 
 
-def symbol_label_spot(ctx, layout, box, lines, h, above=True):
+def symbol_label_spot(ctx, layout, box, lines, h, above=True, segs=(),
+                      over_wires=False):
     """A spot for one of a symbol's own labels.
 
     Standard practice puts the DESIGNATION above the symbol and the
@@ -10383,15 +10385,31 @@ def symbol_label_spot(ctx, layout, box, lines, h, above=True):
         down = (cx - w / 2.0, box[1] - g - th)
         spots = ([up, down] if above else [down, up]) + [
             (box[2] + g, cy - th / 2.0), (box[0] - g - w, cy - th / 2.0)]
+        # and the CORNERS (issue #82): with the wires down before it, a
+        # label whose sides are all lanes still has the corners between
+        # them, beside the symbol it belongs to
+        hi_ = (box[3] + g) if above else (box[1] - g - th)
+        lo_ = (box[1] - g - th) if above else (box[3] + g)
+        spots += [(box[2] + g, hi_), (box[0] - g - w, hi_),
+                  (box[2] + g, lo_), (box[0] - g - w, lo_)]
         for x0, y0 in spots:
             r = (x0, y0, x0 + w, y0 + th)
-            if layout.inside(r) and not layout.on_block(r) \
-                    and not layout.collides(r):
+            if not layout.inside(r) or layout.on_block(r):
+                continue
+            if over_wires:
+                pad = ctx.mm(0.8)
+                hit = any(Layout._overlap(r, c[:4], pad)
+                          for c in layout.claims
+                          if not str(c[4]).startswith("wire-"))
+            else:
+                hit = layout.collides(r) or diagram.segs_hit_rect(
+                    segs, r, ctx.mm(diagram.WIRE_TEXT_CLEAR_MM))
+            if not hit:
                 return r
     return None
 
 
-def diagram_symbol(ctx, layout, spec, geom, rects):
+def diagram_symbol(ctx, layout, spec, geom, rects, labels=True):
     """One graphical symbol, drawn to its own figure in the standard
     (src/symbols.py) and placed where the manifest puts it.
 
@@ -10410,8 +10428,9 @@ def diagram_symbol(ctx, layout, spec, geom, rects):
     rect = (box[0] + ox, box[1] + oy, box[2] + ox, box[3] + oy)
     # the names the figure carries stand outside its lines (a matrix's
     # rows are beside their terminals), so they are part of what it takes
-    for x, y, text, h, attach in built["texts"]:
-        ink = mw.mtext_ink((x + ox, y + oy), [text], h, attach=attach)
+    for x, y, text, h, attach, rot in built["texts"]:
+        ink = mw.mtext_ink((x + ox, y + oy), [text], h, attach=attach,
+                           rotation=rot)
         rect = (min(rect[0], ink[0]), min(rect[1], ink[1]),
                 max(rect[2], ink[2]), max(rect[3], ink[3]))
     if not layout.inside(rect) or layout.on_block(rect):
@@ -10434,22 +10453,58 @@ def diagram_symbol(ctx, layout, spec, geom, rects):
     # the characters the figure itself carries: a multipole connector's
     # pole count, a matrix's row and column names
     placed = []
-    for x, y, text, h, attach in built["texts"]:
+    for x, y, text, h, attach, rot in built["texts"]:
         recs.append(mw.mtext((x + ox, y + oy), text, h, attach=attach,
-                             props=mw.P_ANNO))
+                             rotation=rot, props=mw.P_ANNO))
         layout.labels.append((mw.mtext_ink((x + ox, y + oy), [text], h,
-                                           attach=attach), text))
+                                           attach=attach, rotation=rot),
+                              text))
         placed.append(text)
+    ports = {k: (v[0] + ox, v[1] + oy) for k, v in built["ports"].items()}
+    if not labels:
+        return recs, rect, ports, placed, None
+    more, rect, done, problem = diagram_symbol_labels(ctx, layout, spec,
+                                                      rect)
+    recs += more
+    placed += done
+    if problem:
+        return recs, rect, {}, placed, problem
+    return recs, rect, ports, placed, None
+
+
+def diagram_symbol_labels(ctx, layout, spec, rect, segs=()):
+    """A symbol's designation, value and note, beside it (issue #73).
+
+    Placed AFTER the wires (issue #82): put down first, a designation
+    stood where the wires were then drawn through it, and a matrix's note
+    stood in the lane its column wires came up by. `segs` is the ink
+    already drawn that a label must keep off — the wires and connectors.
+    Returns (records, the symbol's rect grown by its labels, the texts
+    placed, problem)."""
+    who = str(spec.get("ref") or "") or str(spec.get("type", ""))
     h = ctx.mm(SYMBOL_TEXT_MM)
+    recs, placed = [], []
     for what in ("ref", "value", "note"):
         text = str(spec.get(what) or "")
         if not text:
             continue
         lines = text.split("\n")
         r = symbol_label_spot(ctx, layout, rect, lines, h,
-                              above=(what == "ref"))
+                              above=(what == "ref"), segs=segs)
+        if r is None and segs:
+            # nowhere clear of the wires: the spot it would have had,
+            # and the sheet says so — a label the reader never sees is
+            # worse than one a wire runs through
+            r = symbol_label_spot(ctx, layout, rect, lines, h,
+                                  above=(what == "ref"), over_wires=True)
+            if r is not None:
+                layout.faults.append(
+                    f"the {SYMBOL_LABEL_NAMES[what]} {text!r} of the "
+                    f"symbol {who!r} has nowhere beside it clear of the "
+                    "wires, and a wire runs through it — give the symbol "
+                    "more room round it, or move it")
         if r is None:
-            return recs, rect, {}, placed, (
+            return recs, rect, placed, (
                 f"the symbol {who!r} has nowhere clear beside it for its "
                 f"{SYMBOL_LABEL_NAMES[what]} "
                 f"{text!r} — give it a cell with more room, or a bigger "
@@ -10462,8 +10517,7 @@ def diagram_symbol(ctx, layout, spec, geom, rects):
         placed.append(text)
         rect = (min(rect[0], r[0]), min(rect[1], r[1]),
                 max(rect[2], r[2]), max(rect[3], r[3]))
-    ports = {k: (v[0] + ox, v[1] + oy) for k, v in built["ports"].items()}
-    return recs, rect, ports, placed, None
+    return recs, rect, placed, None
 
 
 def diagram_group(ctx, layout, group, rects):
@@ -10781,16 +10835,28 @@ def build_diagram_sheet(m: dict, spec: dict):
     # GRAPHICAL SYMBOLS (issue #73): drawn with the boxes and before the
     # wires, because a wire may end on a symbol's own connection point.
     targets = dict(rects)
+    # which way a wire leaves each of a symbol's connection points
+    # (issue #82): a wire that ends on one is lane-planned like a wire
+    # between two terminals, instead of turning onto the symbol's own
+    # terminal line with every other wire that ends there
+    sym_dirs, sym_rects, sym_ink = {}, {}, {}
     for sp in syms:
         recs, rect, ports, _texts, problem = diagram_symbol(
-            ctx, layout, sp, geom, rects)
+            ctx, layout, sp, geom, rects, labels=False)
         if problem:
             die(f"{who}: {problem}")
         ctx.entities += recs
         ref = str(sp.get("ref") or sp.get("type"))
         targets[ref] = rect
+        sym_rects[ref] = rect
+        built = sym.build(sp, ctx.mm(sym.M_MM))
+        (ox, oy), _p = symbol_origin(ctx, sp, geom, rects)
+        box = built["box"]
+        sym_ink[ref] = (box[0] + ox, box[1] + oy, box[2] + ox, box[3] + oy)
         for name, pt in ports.items():
             targets[f"{ref}.{name}"] = (pt[0], pt[1], pt[0], pt[1])
+            sym_dirs[f"{ref}.{name}"] = tuple(
+                built.get("dirs", {}).get(name, (0.0, 0.0)))
         meta["symbols"] = meta.get("symbols", 0) + 1
 
     conns = list(spec.get("connectors") or [])
@@ -10820,8 +10886,8 @@ def build_diagram_sheet(m: dict, spec: dict):
     # same way.
     wire_pts = []
     stub = ctx.mm(diagram.WIRE_STUB_MM)
-    runs = []
-    for w in spec.get("wires") or []:
+    runs, nodes, own = [], [], {}
+    for i, w in enumerate(spec.get("wires") or []):
         ends = []
         for key in ("from", "to"):
             ref = str(w.get(key) or "")
@@ -10832,15 +10898,45 @@ def build_diagram_sheet(m: dict, spec: dict):
                 if r is None:
                     die(f"{who}: a wire's {key!r} is {ref!r}, which is no "
                         "terminal, block or symbol of this sheet")
-                ends.append((diagram._centre(r), (0.0, 0.0)))
+                ends.append((diagram._centre(r),
+                             sym_dirs.get(ref, (0.0, 0.0))))
+                # the symbol it ends on is not in its way, nor the block
+                # it is drawn INTO (an end naming a whole block runs to
+                # that block's centre)
+                base = ref.split(".")[0]
+                if base in sym_rects:
+                    own.setdefault(i, []).append(base)
+                elif ref in rects:
+                    own.setdefault(i, []).append(ref)
         (a, adir), (b, bdir) = ends
         runs.append((a, adir, b, bdir))
+        nodes.append({str(w.get("from") or ""), str(w.get("to") or "")})
     # EACH JOGGING WIRE ITS OWN LANE (issue #70): one lane for a whole
     # bundle draws their legs on top of each other, and two wires drawn
     # over each other cannot be followed at all
-    lanes = diagram.lane_plan(runs, stub)
+    lanes = diagram.lane_plan(runs, stub, gap=ctx.mm(diagram.WIRE_GAP_MM),
+                              min_stub=ctx.mm(diagram.WIRE_MIN_STUB_MM))
+    # and NOTHING IN ITS WAY (issue #82): a planned route across a unit,
+    # through a word or along another wire takes another lane
+    obstacles = list(rects.values()) + list(sym_ink.values())
+    order = list(rects) + list(sym_ink)
+    own_idx = {i: [order.index(k) for k in ks] for i, ks in own.items()}
+    words = [ink for ink, _t in layout.labels]
+    fixed = [(pts, {str(c.get("from") or ""), str(c.get("to") or "")})
+             for c, pts in routes]
+    area = ctx.draw_area
+    routed, stuck = diagram.route_wires(
+        runs, stub, lanes, nodes, obstacles, words, fixed, ctx.mm,
+        origin=(area[0], area[1]), own=own_idx)
     for i, w in enumerate(spec.get("wires") or []):
-        pts = diagram.wire_route(*runs[i], stub, lane=lanes.get(i))
+        if i in stuck:
+            layout.faults.append(
+                f"wire {w.get('from')} -> {w.get('to')} has no route clear "
+                "of the units, the words and the other wires — it is drawn "
+                "the least bad way; put the units or the symbol in another "
+                "order, or use a bigger paper")
+    for i, w in enumerate(spec.get("wires") or []):
+        pts = routed[i]
         ctx.entities += diagram_wire_ink(ctx, layout, w, pts, spec)
         wire_pts.append(pts)
         routes.append((w, pts))
@@ -10854,6 +10950,24 @@ def build_diagram_sheet(m: dict, spec: dict):
                 "put the units in another order, or on a bigger paper")
     if wire_pts:
         ctx.entities += diagram_junctions(ctx, wire_pts)
+    # a symbol's designation, value and note go down NOW, clear of every
+    # line on the sheet (issue #82)
+    drawn_segs = [seg for _c, pts in routes for seg in zip(pts, pts[1:])]
+    for sp in syms:
+        ref = str(sp.get("ref") or sp.get("type"))
+        recs, _rect, _done, problem = diagram_symbol_labels(
+            ctx, layout, sp, sym_rects[ref], drawn_segs)
+        if problem:
+            die(f"{who}: {problem}")
+        ctx.entities += recs
+    # what the layout check reads every line and every unit against
+    # (issue #82): a .musa does not say which line is a wire or which
+    # rect is a unit, and the engine knows
+    ctx._wires = [(f"{c.get('from')} -> {c.get('to')}", list(pts),
+                   (str(c.get("from") or ""), str(c.get("to") or "")))
+                  for c, pts in routes]
+    ctx._units = ([(bid, r, "block") for bid, r in rects.items()]
+                  + [(ref, r, "symbol") for ref, r in sym_ink.items()])
     for group in spec.get("groups") or []:
         recs, problem = diagram_group(ctx, layout, group, rects)
         if problem:
@@ -10901,7 +11015,9 @@ def sheet_layout_check(ctx, path: Path, waivers=None):
         cells=getattr(ctx, "_table_cells", ()),
         details=getattr(ctx, "_detail_circles", ()),
         labels=getattr(ctx, "_own_labels", ()),
-        ink_area=getattr(ctx, "_ink_area", None))
+        ink_area=getattr(ctx, "_ink_area", None),
+        wires=getattr(ctx, "_wires", None),
+        units=getattr(ctx, "_units", ()))
     live, waived_ = verify.waived(layout_check.faults(found), waivers)
     return live, waived_, layout_check.warnings(found)
 

@@ -287,9 +287,13 @@ def text_ink(r: Rec):
     if not body.strip():
         return None
     if r.kind == "MTEXT":
-        x, y, width, h, _rot, wf, ls, attach = r.nums[:8]
+        x, y, width, h, rot, wf, ls, attach = r.nums[:8]
+        # TURNED as it is drawn (issue #82): a terminal name reading up
+        # the sheet was measured lying across it, so a wire through it
+        # was measured beside it
         return mw.mtext_ink((x, y), body.split("\n"), h, attach=int(attach),
-                            line_spacing=ls, width_factor=wf, width=width)
+                            line_spacing=ls, width_factor=wf, width=width,
+                            rotation=rot)
     if r.kind == "TEXT":
         x, y, h, _rot, just = r.nums[:5]
         w = mw.glyph_ink_w(body, h)
@@ -561,7 +565,7 @@ SYMBOL_KINDS = ("POLYLINE", "CIRCLE", "ARC", "HATCH")
 def check_sheet(musa_text: str, draw_area, unit_mm=1.0, table_band=None,
                 where="", boxes=(), blocks=(), furniture=(),
                 cells=(), details=(), labels=(),
-                ink_area=None) -> list[dict]:
+                ink_area=None, wires=None, units=()) -> list[dict]:
     """Every layout fault this sheet carries.
 
     `draw_area` is the sheet's own drawing area and `unit_mm` how many
@@ -608,7 +612,19 @@ def check_sheet(musa_text: str, draw_area, unit_mm=1.0, table_band=None,
     diagram sheet (issue #68). Ink at that edge merges with the sheet's
     own border line, and a box that merges with the frame has lost the
     side it is drawn with; a .musa does not say where the edge is, so
-    the engine states it."""
+    the engine states it.
+
+    `wires` is every LINE of a diagram sheet — its wires and connectors
+    — as (name, points, (from, to)), and `units` its units and symbols
+    as (name, rect, "block" | "symbol") (issue #82). A .musa says
+    neither which polyline is a wire nor which rect is a unit, and two
+    interconnection sheets went out with wires drawn over each other,
+    through terminal names and across units while every check passed.
+    Given them, the check reports a wire drawn along another
+    (`wire-on-wire`), a wire through any word on the sheet
+    (`wire-through-text`), a wire across a unit or a symbol it does not
+    end on (`wire-across-unit`), and — on such a sheet — one label
+    printed over another (`text-on-text`)."""
     recs = parse(musa_text)
     u = lambda mm: mm / unit_mm if unit_mm else mm        # noqa: E731
 
@@ -755,6 +771,11 @@ def check_sheet(musa_text: str, draw_area, unit_mm=1.0, table_band=None,
                 "it was given — it merges with the sheet's own border and "
                 "loses the line it is drawn with (keep "
                 f"{BORDER_CLEAR_MM:.1f} mm clear)")
+
+    # 0w. A DIAGRAM'S LINES (issue #82): what the engine routed, read
+    # against everything else on the finished sheet
+    if wires is not None:
+        _check_wires(wires, units, texts, u, unit_mm, add)
 
     # 0b. a parts-table cell printed wider than its own column (#48)
     for r in recs:
@@ -1283,6 +1304,98 @@ def check_sheet(musa_text: str, draw_area, unit_mm=1.0, table_band=None,
                 f"detail {dlabel}, so it reads as part of the "
                 "enlargement — and the detail draws nothing it names")
     return out
+
+
+# a diagram's lines (issue #82), in PRINTED millimetres
+WIRE_GAP_MM = 1.0          # closer than this, two lines print as one
+WIRE_RUN_MM = 0.5          # ...for longer than this
+WIRE_TEXT_MM = 0.15        # a line this far INTO a word's ink strikes it
+TEXT_OVER_MM = 0.15        # two words overlapping by more than this
+
+
+def _check_wires(wires, units, texts, u, unit_mm, add):
+    """The faults of a diagram sheet's lines (issue #82)."""
+    import diagram                       # the engine's own geometry
+    gap, run = u(WIRE_GAP_MM), u(WIRE_RUN_MM)
+
+    def at(pt):
+        return f"{pt[0] * unit_mm:.0f}, {pt[1] * unit_mm:.0f} mm"
+
+    # one line drawn along another, where they are not one conductor
+    for i, (n1, p1, e1) in enumerate(wires):
+        for n2, p2, e2 in wires[i + 1:]:
+            if set(e1) & set(e2):
+                continue
+            hit = None
+            for a, b in zip(p1, p1[1:]):
+                for c, d in zip(p2, p2[1:]):
+                    if _along(a, b, c, d, gap, run):
+                        hit = a if _near_leg(a, c, d) else b
+                        break
+                if hit:
+                    break
+            if hit:
+                add("wire-on-wire",
+                    f"the lines {n1} and {n2} are drawn along each other "
+                    f"near {at(hit)}, so they print as one conductor — "
+                    "which joins what they carry")
+    # a line through a word
+    shrink = u(WIRE_TEXT_MM)
+    for name, pts, _e in wires:
+        for r, ink in texts:
+            core = (ink[0] + shrink, ink[1] + shrink, ink[2] - shrink,
+                    ink[3] - shrink)
+            if core[0] >= core[2] or core[1] >= core[3]:
+                continue
+            if diagram.segs_hit_rect(list(zip(pts, pts[1:])), core):
+                add("wire-through-text",
+                    f"the line {name} runs through the text "
+                    f"{unescape(r.content).strip()[:24]!r}, which it "
+                    "strikes out")
+    # a line across a unit it does not end on
+    for name, pts, ends in wires:
+        for uid, rect, kind in units:
+            if uid in ends:
+                continue                 # it ends on the unit itself
+            if kind == "symbol" and any(str(e).startswith(uid + ".")
+                                        for e in ends):
+                continue                 # ...or on one of its points
+            if any(diagram._seg_hits_rect(a, b, rect)
+                   for a, b in zip(pts, pts[1:])):
+                add("wire-across-unit",
+                    f"the line {name} runs across {uid!r}, where it reads "
+                    "as a connection to it")
+    # one label over another
+    over = u(TEXT_OVER_MM)
+    for i, (r1, a) in enumerate(texts):
+        for r2, b in texts[i + 1:]:
+            w = min(a[2], b[2]) - max(a[0], b[0])
+            h = min(a[3], b[3]) - max(a[1], b[1])
+            if w > over and h > over:
+                add("text-on-text",
+                    f"the text {unescape(r1.content).strip()[:24]!r} is "
+                    f"printed over {unescape(r2.content).strip()[:24]!r}")
+
+
+def _along(a, b, c, d, gap, run, tol=1e-9) -> bool:
+    """Two legs, both level or both upright, less than `gap` apart and
+    side by side for more than `run`."""
+    if abs(a[1] - b[1]) < tol and abs(c[1] - d[1]) < tol:
+        off = abs(a[1] - c[1])
+        lo, hi = max(min(a[0], b[0]), min(c[0], d[0])), \
+            min(max(a[0], b[0]), max(c[0], d[0]))
+    elif abs(a[0] - b[0]) < tol and abs(c[0] - d[0]) < tol:
+        off = abs(a[0] - c[0])
+        lo, hi = max(min(a[1], b[1]), min(c[1], d[1])), \
+            min(max(a[1], b[1]), max(c[1], d[1]))
+    else:
+        return False
+    return off < gap and hi - lo > run
+
+
+def _near_leg(p, c, d) -> bool:
+    return min(c[0], d[0]) - 1e-6 <= p[0] <= max(c[0], d[0]) + 1e-6 \
+        or min(c[1], d[1]) - 1e-6 <= p[1] <= max(c[1], d[1]) + 1e-6
 
 
 def detail_caption_text(label: str) -> str:

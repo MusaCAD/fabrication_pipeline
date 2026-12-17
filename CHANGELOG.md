@@ -5,6 +5,45 @@ All notable changes to this project. Versions follow
 when the drawing output or the manifest format gains something, the patch
 number for fixes.
 
+## v0.40.0 — 2026-12-17
+
+A diagram's wires keep lanes of their own, off every word, and the
+layout check fails what it used to pass.
+
+### Fixed
+
+- **Wires drawn over each other and over terminal names, passed by the
+  layout check**
+  ([#82](https://github.com/MusaCAD/fabrication_pipeline/issues/82)).
+  A wire ending on a symbol had no direction, so five wires to a relay
+  matrix's rows turned onto its terminal column together and printed as
+  one bar, through the row names. Every symbol connection point now has
+  an outward direction (`symbols.port_dir`), so such wires are
+  lane-planned like terminal-to-terminal ones, and the matrix's row and
+  column names stand off the line a wire arrives along.
+- A wire's planned route is kept wherever it is clean (a clean sheet
+  redraws byte for byte); one that runs across a unit, through a word,
+  along another wire, over another wire's terminal or out of its
+  terminal the wrong way is re-routed through the sheet's lanes
+  (`diagram.route_wires`), and one that cannot be is named under
+  `placement:`. A tight bundle shortens its leads rather than merge.
+- A symbol's designation, value and note are placed after the wires,
+  clear of them; a connector along the top or bottom of a unit keeps
+  clear of the side connectors' names; a wire ending on a unit's
+  terminal is no longer exempt from crossing that unit.
+- The layout check reads a diagram's lines and units and FAILS
+  `wire-on-wire`, `wire-through-text`, `wire-across-unit` and
+  `text-on-text`, and measures a turned word as it is drawn.
+- `samples/sample_wire_lanes.py`; the other diagram samples' own checks
+  now read their lines too. The interconnect sample's four wires that
+  were drawn on one line now take four lanes.
+
+### Upgrading
+
+No manifest change. Redraw every interconnection sheet that carries
+symbols or matrices: the layout check now reports what it passed
+before, and /export refuses a sheet until it is clean.
+
 ## v0.39.0 — 2026-12-17
 
 One diagram drawing may run to several sheets.

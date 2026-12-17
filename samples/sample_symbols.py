@@ -140,6 +140,8 @@ def build(outdir: Path) -> dict:
             "orientation": ctx.orientation, "sheet_area": ctx.sheet_area,
             "blocks": list(ctx.blocks), "furniture": list(ctx.furniture),
             "labels": list(getattr(ctx, "_own_labels", [])),
+            "wires": getattr(ctx, "_wires", None),
+            "units": list(getattr(ctx, "_units", [])),
             "ink_area": getattr(ctx, "_ink_area", None),
             "layout": lay, "replaced": replaced, "report": meta}
 
@@ -152,7 +154,8 @@ def check(info: dict) -> tuple[list, list]:
     found = layout_check.check_sheet(
         text, info["sheet_area"], 1.0, blocks=info["blocks"],
         furniture=info["furniture"], labels=info["labels"],
-        ink_area=info["ink_area"])
+        ink_area=info["ink_area"],
+        wires=info["wires"], units=info["units"])
     return values, layout_check.faults(found)
 
 

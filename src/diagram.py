@@ -126,6 +126,18 @@ PORT_END_MM = 2.0          # from the connector's end to its first way
 PORT_GAP_MM = 4.0          # between two connectors on one side
 PORT_NAME_GAP_MM = 1.0     # between the connector box and its names
 WIRE_STUB_MM = 5.0         # how far a wire leaves its terminal before it turns
+# THE ROOM BETWEEN WIRES (issue #82). Two wires drawn closer than
+# WIRE_GAP_MM print as one heavy line, which reads as one conductor; a
+# wire nearer a word than WIRE_TEXT_CLEAR_MM strikes it through. A wire
+# whose planned route breaks either takes another lane, the lanes being
+# WIRE_LANE_MM apart on one grid for the whole sheet, so two wires that
+# both had to move still land on different lanes.
+WIRE_GAP_MM = 1.5
+WIRE_TEXT_CLEAR_MM = 0.6
+WIRE_LANE_MM = 2.5
+WIRE_WINDOW_MM = 20.0      # how far round its ends a re-routed wire looks
+WIRE_TRIES = 6000          # routes tried for one wire before the best is kept
+WIRE_MIN_STUB_MM = 2.0     # the shortest lead a re-routed wire may turn at
 JUNCTION_R_MM = 0.7        # the dot where wires join (IEC 617 03-02-01)
 
 
@@ -389,8 +401,19 @@ def block_size(block: dict, u, text_mm=BOX_TEXT_MM) -> tuple:
     # prints at the end of its band, and on the outline itself the two
     # would read as one mark
     edge = 2 * u(PORT_NAME_GAP_MM)
-    w = max(w + deep["left"] + deep["right"], run["top"] + edge,
-            run["bottom"] + edge, u(MIN_BOX_W_MM))
+    # and of the CORNERS (issue #82): a connector along the top or the
+    # bottom keeps out of the room the connectors down the sides take,
+    # their names included — in that corner the bottom connector's
+    # designation printed over the last name of the one down the left.
+    # With connectors on one side only, both depths are nil.
+    # The names down a side read ACROSS the unit and the names along the
+    # top or bottom read UP it, so only the first can reach into the
+    # corner the second stands in; the side connectors keep their place.
+    sides = deep["left"] + deep["right"]
+    w = max(w + deep["left"] + deep["right"],
+            run["top"] + edge + (sides if run["top"] else 0.0),
+            run["bottom"] + edge + (sides if run["bottom"] else 0.0),
+            u(MIN_BOX_W_MM))
     ht = max(ht + deep["top"] + deep["bottom"], run["left"] + edge,
              run["right"] + edge, 2 * pitch)
     return w, ht
@@ -423,10 +446,16 @@ def port_geom(block: dict, rect, u) -> list[dict]:
     out = []
     x0, y0, x1, y1 = rect
     ps = ports(block)
-    _deep, run = _side_needs(ps, u)
+    deep, run = _side_needs(ps, u)
     at = {}
     for s in PORT_SIDES:
-        mid = (y0 + y1) / 2.0 if s in ("left", "right") else (x0 + x1) / 2.0
+        # centred in what the connectors on the two sides beside it leave
+        # of this one (issue #82): nothing, where they have none
+        if s in ("left", "right"):
+            mid = (y0 + y1) / 2.0
+        else:
+            mid = ((x0 + deep["left"]) + (x1 - deep["right"])) / 2.0 \
+                if deep["left"] or deep["right"] else (x0 + x1) / 2.0
         at[s] = mid + run[s] / 2.0      # the near end of the first one
     depth = u(PORT_DEPTH_MM)
     gap = u(PORT_NAME_GAP_MM)
@@ -584,7 +613,7 @@ def crossings(routes) -> int:
     return n
 
 
-def lane_plan(ends, stub, tol=1e-6) -> dict:
+def lane_plan(ends, stub, tol=1e-6, gap=None, min_stub=None) -> dict:
     """A LANE OF ITS OWN for every wire that has to jog (issue #70).
 
     Two terminals facing each other are joined through a lane between
@@ -620,6 +649,17 @@ def lane_plan(ends, stub, tol=1e-6) -> dict:
     for key, members in groups.items():
         lo, hi = key[1], key[2]
         k, c = (0, 1) if key[0] == "h" else (1, 0)
+        # TOO TIGHT TO TELL APART (issue #82): lanes spread evenly
+        # between two stubs that leave little room come closer than two
+        # wires can be told apart, and print as one bar. Where they
+        # would, the leads are shortened to make the room.
+        facing = all(ends[i][1][k] * (ends[i][2][k] - ends[i][0][k]) > 0
+                     and ends[i][3][k] * (ends[i][0][k] - ends[i][2][k]) > 0
+                     for i in members)
+        if gap is not None and min_stub is not None and facing and \
+                (hi - lo) / (len(members) + 1.0) < gap:
+            give = stub - min_stub
+            lo, hi = lo - give, hi + give
 
         def order_key(i, k=k, c=c):
             a, _ad, b, _bd = ends[i]
@@ -665,6 +705,297 @@ def wire_crosses(pts, rects) -> list[str]:
         if any(_seg_hits_rect(p, q, r) for p, q in zip(pts, pts[1:])):
             out.append(bid)
     return out
+
+
+def segs_hit_rect(segs, r, clear=0.0) -> bool:
+    """Whether any of these segments, of any slope, passes through `r`
+    grown by `clear` on every side (Liang-Barsky)."""
+    x0, y0, x1, y1 = r[0] - clear, r[1] - clear, r[2] + clear, r[3] + clear
+    for seg in segs:
+        (ax, ay), (bx, by) = seg[0], seg[1]
+        dx, dy = bx - ax, by - ay
+        t0, t1 = 0.0, 1.0
+        ok = True
+        for pp, qq in ((-dx, ax - x0), (dx, x1 - ax), (-dy, ay - y0),
+                       (dy, y1 - ay)):
+            if abs(pp) < 1e-12:
+                if qq < 0:
+                    ok = False
+                    break
+                continue
+            t = qq / pp
+            if pp < 0:
+                t0 = max(t0, t)
+            else:
+                t1 = min(t1, t)
+            if t0 > t1:
+                ok = False
+                break
+        if ok:
+            return True
+    return False
+
+
+def _par_clash(p, q, r, t, gap, tol=1e-9) -> bool:
+    """Two axis-aligned legs drawn ALONG each other: parallel, less than
+    `gap` apart and overlapping in extent — which prints as one line."""
+    ph, rh = abs(p[1] - q[1]) < tol, abs(r[1] - t[1]) < tol
+    pv, rv = abs(p[0] - q[0]) < tol, abs(r[0] - t[0]) < tol
+    if ph and pv or rh and rv:
+        return False                        # a point, not a leg
+    if ph and rh:
+        off = abs(p[1] - r[1])
+        a0, a1 = sorted((p[0], q[0]))
+        b0, b1 = sorted((r[0], t[0]))
+    elif pv and rv:
+        off = abs(p[0] - r[0])
+        a0, a1 = sorted((p[1], q[1]))
+        b0, b1 = sorted((r[1], t[1]))
+    else:
+        return False
+    return off < gap - tol and min(a1, b1) - max(a0, b0) > tol
+
+
+def route_faults(pts, obstacles, texts, others, gap, clear, dirs=None,
+                 own=(), lead=0.0):
+    """(what is WRONG with this route, how often it crosses another wire)
+    — the first counts the units it runs across, the words it runs
+    through and the wires it is drawn along (issue #82); a crossing is
+    only a crossing, which a reader can follow.
+
+    `dirs` are the two ends' outward directions: a route that leaves its
+    terminal the wrong way — back over the symbol it ends on, to come
+    round to the far side of it — is wrong too. `own` are the symbols it
+    ends on, which only its first and last legs may enter."""
+    hard = crossed = 0
+    legs = list(zip(pts, pts[1:]))
+    if dirs and len(pts) > 1:
+        (da, db) = dirs
+        for (p, q), d in (((pts[0], pts[1]), da), ((pts[-1], pts[-2]), db)):
+            if d != (0.0, 0.0) and \
+                    (q[0] - p[0]) * d[0] + (q[1] - p[1]) * d[1] <= 0.0:
+                hard += 1
+    for k, (p, q) in enumerate(legs):
+        middle = 0 < k < len(legs) - 1
+        # a leg between the two leads keeps `gap` off every outline: one
+        # drawn along a unit's side reads as that side (issue #82)
+        g = gap if middle else 0.0
+        hard += sum(1 for r in obstacles if _seg_hits_rect(
+            p, q, (r[0] - g, r[1] - g, r[2] + g, r[3] + g)))
+        if middle:
+            hard += sum(1 for r in own if _seg_hits_rect(p, q, r))
+        hard += sum(1 for r in texts if _seg_hits_rect(
+            p, q, (r[0] - clear, r[1] - clear, r[2] + clear, r[3] + clear)))
+    for opts in others:
+        for p, q in legs:
+            for r, t in zip(opts, opts[1:]):
+                if _par_clash(p, q, r, t, gap):
+                    hard += 1
+                elif _legs_cross(p, q, r, t):
+                    # a crossing AT another wire's terminal reads as a
+                    # connection to that terminal (issue #82): within a
+                    # stub of where that wire ends, it is not a crossing
+                    pt = _cross_point(p, q, r, t)
+                    if pt is not None and lead and min(
+                            abs(pt[0] - e[0]) + abs(pt[1] - e[1])
+                            for e in (opts[0], opts[-1])) < lead:
+                        hard += 1
+                    else:
+                        crossed += 1
+    return hard, crossed
+
+
+def _cross_point(p, q, r, t, tol=1e-9):
+    """Where a level leg and an upright one meet, or None."""
+    if abs(p[1] - q[1]) < tol and abs(r[0] - t[0]) < tol:
+        return (r[0], p[1])
+    if abs(p[0] - q[0]) < tol and abs(r[1] - t[1]) < tol:
+        return (p[0], r[1])
+    return None
+
+
+def _bends(pts) -> int:
+    return max(len(pts) - 2, 0)
+
+
+def _length(pts) -> float:
+    return sum(abs(q[0] - p[0]) + abs(q[1] - p[1])
+               for p, q in zip(pts, pts[1:]))
+
+
+def wire_candidates(a, a_dir, b, b_dir, stub, xs, ys):
+    """Every orthogonal route from `a` to `b` this sheet's lanes allow,
+    each leaving its terminal square to its own unit and running at least
+    a stub before it turns (issue #82).
+
+    Two terminals leaving on one axis are joined through one lane across
+    (a Z) or, where no lane lies ahead of both, round through a lane the
+    other way (a U); terminals leaving on different axes turn once in
+    between (an L), or twice where the corner would stand behind either
+    stub."""
+    out = []
+    ha, hb = _axis(a_dir) == "h", _axis(b_dir) == "h"
+    ka, kb = (0 if ha else 1), (0 if hb else 1)
+    lanes_a = xs if ha else ys
+    lanes_b = xs if hb else ys
+
+    def ahead(v, p, d, k):
+        return (v - p[k]) * d[k] >= stub - 1e-9
+
+    fa = [v for v in lanes_a if ahead(v, a, a_dir, ka)]
+    fb = [v for v in lanes_b if ahead(v, b, b_dir, kb)]
+    fa.sort(key=lambda v: abs(v - a[ka]))
+    fb.sort(key=lambda v: abs(v - b[kb]))
+    if ha == hb:
+        other = ys if ha else xs
+        for v in fa:
+            if v in fb or (ahead(v, b, b_dir, kb)):
+                if ha:
+                    out.append([a, (v, a[1]), (v, b[1]), b])
+                else:
+                    out.append([a, (a[0], v), (b[0], v), b])
+        for v1 in fa[:6]:
+            for v2 in fb[:6]:
+                for w in other:
+                    if ha:
+                        out.append([a, (v1, a[1]), (v1, w), (v2, w),
+                                    (v2, b[1]), b])
+                    else:
+                        out.append([a, (a[0], v1), (w, v1), (w, v2),
+                                    (b[0], v2), b])
+    else:
+        for v1 in fa:
+            for v2 in fb:
+                if ha:
+                    out.append([a, (v1, a[1]), (v1, v2), (b[0], v2), b])
+                else:
+                    out.append([a, (a[0], v1), (v2, v1), (v2, b[1]), b])
+    return [_tidy(c) for c in out]
+
+
+def lane_values(lo, hi, origin, step):
+    """The lanes of the sheet's one grid between `lo` and `hi`."""
+    k0 = math.ceil((lo - origin) / step)
+    k1 = math.floor((hi - origin) / step)
+    return [origin + k * step for k in range(k0, k1 + 1)]
+
+
+def route_wires(runs, stub, lanes, nodes, obstacles, texts, fixed, u,
+                origin=(0.0, 0.0), own=None, passes=4):
+    """The route each wire is drawn along (issue #82).
+
+    Each wire is routed as it always was — straight, through a lane of
+    its own in its bundle (lane_plan), or round one corner — and that
+    route is KEPT wherever it is clean: across no unit, through no word,
+    along no other wire, over no other wire's terminal. A sheet whose
+    wires were all clean is the sheet it always was, byte for byte. A
+    wire whose route breaks one of those tries the sheet's lanes, fewest
+    corners and shortest first, and keeps the first clean one; where
+    none is clean it keeps the least bad and is named. A wire with an
+    end that has no direction (it ends on a block, not a terminal) is
+    routed as before.
+
+    The wires are routed one after another, so the ones routed first
+    take the lanes; a wire left with none is routed FIRST on the next
+    pass, and the pass that leaves the fewest wires stuck is kept.
+
+    `nodes[i]` names the ends of wire i: wires sharing an end are one
+    conductor there and may meet. `fixed` are lines already drawn (the
+    connectors) as (points, nodes). `own[i]` lists obstacles wire i may
+    enter — the symbol it ends on, by its first and last legs only.
+    Returns (routes, the indices of the wires left with no clean
+    route)."""
+    order = list(range(len(runs)))
+    best = None
+    for _k in range(max(passes, 1)):
+        routes, bad = _route_pass(runs, stub, lanes, nodes, obstacles,
+                                  texts, fixed, u, origin, own, order)
+        if best is None or len(bad) < len(best[1]):
+            best = (routes, bad)
+        if not bad:
+            break
+        order = list(bad) + [i for i in order if i not in bad]
+    return best[0], sorted(best[1])
+
+
+def _route_pass(runs, stub, lanes, nodes, obstacles, all_texts, fixed, u,
+                origin, own, order):
+    """One routing pass, the wires taken in `order`."""
+    gap = u(WIRE_GAP_MM)
+    clear = u(WIRE_TEXT_CLEAR_MM)
+    step = u(WIRE_LANE_MM)
+    reach = u(WIRE_WINDOW_MM)
+    accepted = [(list(p), set(n)) for p, n in fixed]
+    out, bad = {}, []
+    for i in order:
+        run = runs[i]
+        a, a_dir, b, b_dir = run
+        planned = wire_route(a, a_dir, b, b_dir, stub, lane=lanes.get(i))
+        mine = set(nodes[i])
+        others = [p for p, n in accepted if not (n & mine)]
+        skip = set((own or {}).get(i, ()))
+        obs = [r for k, r in enumerate(obstacles) if k not in skip]
+        mine_obs = [r for k, r in enumerate(obstacles) if k in skip]
+        # the words INSIDE what it ends on are that thing's own: a wire
+        # drawn into a block runs to its label
+        texts = [t for t in all_texts
+                 if not any(o[0] <= t[0] and t[2] <= o[2] and o[1] <= t[1]
+                            and t[3] <= o[3] for o in mine_obs)]
+        dirs = (tuple(a_dir), tuple(b_dir))
+        hard, _c = route_faults(planned, obs, texts, others, gap, clear,
+                                dirs, mine_obs, stub)
+        if hard == 0 or a_dir == (0.0, 0.0) or b_dir == (0.0, 0.0):
+            out[i] = planned
+            accepted.append((planned, mine))
+            if hard:
+                bad.append(i)
+            continue
+        box = (min(a[0], b[0]) - stub - reach, min(a[1], b[1]) - stub - reach,
+               max(a[0], b[0]) + stub + reach, max(a[1], b[1]) + stub + reach)
+        xs = lane_values(box[0], box[2], origin[0], step) + [a[0], b[0]]
+        ys = lane_values(box[1], box[3], origin[1], step) + [a[1], b[1]]
+        near = [r for r in obs if r[2] >= box[0] and r[0] <= box[2]
+                and r[3] >= box[1] and r[1] <= box[3]]
+        words = [r for r in texts if r[2] >= box[0] - clear
+                 and r[0] <= box[2] + clear and r[3] >= box[1] - clear
+                 and r[1] <= box[3] + clear]
+        # the other wires that come into the window, whole: where each
+        # one ENDS matters (a crossing at its terminal)
+        lines = [o for o in others
+                 if max(x for x, _y in o) >= box[0] - gap
+                 and min(x for x, _y in o) <= box[2] + gap
+                 and max(y for _x, y in o) >= box[1] - gap
+                 and min(y for _x, y in o) <= box[3] + gap]
+        short = u(WIRE_MIN_STUB_MM)
+        cands = wire_candidates(a, a_dir, b, b_dir, short, sorted(set(xs)),
+                                sorted(set(ys)))
+
+        def lead(c):
+            """How many of its two leads are shorter than the stub."""
+            return sum(1 for p, q in ((c[0], c[1]), (c[-1], c[-2]))
+                       if abs(q[0] - p[0]) + abs(q[1] - p[1]) < stub - 1e-6
+                       and len(c) > 2)
+
+        cands.sort(key=lambda c: (_bends(c), lead(c), _length(c)))
+        best = (hard, _c, _bends(planned), _length(planned), planned)
+        for c in cands[:WIRE_TRIES]:
+            h, x = route_faults(c, near, words, lines, gap, clear, dirs,
+                                mine_obs, stub)
+            key = (h, x, _bends(c), _length(c), c)
+            if key[:4] < best[:4]:
+                best = key
+            if h == 0 and x == 0:
+                break
+        # what was tested against the window is tested again against the
+        # whole sheet: a long detour can leave the window it was found in
+        final = best[4]
+        h, _x = route_faults(final, obs, texts, others, gap, clear, dirs,
+                             mine_obs, stub)
+        if h:
+            bad.append(i)
+        out[i] = final
+        accepted.append((final, mine))
+    return [out[i] for i in range(len(runs))], bad
 
 
 def junctions(routes, tol=1e-6) -> list[tuple]:

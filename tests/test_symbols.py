@@ -336,8 +336,9 @@ class TheMatrixTest(unittest.TestCase):
         """A row name hangs beside its terminal and a column name under
         it: anchored the other way, the name prints over the circle."""
         d = self.build()
-        for x, y, name, h, attach in d["texts"]:
-            ink = mw.mtext_ink((x, y), [name], h, attach=attach)
+        for x, y, name, h, attach, rot in d["texts"]:
+            ink = mw.mtext_ink((x, y), [name], h, attach=attach,
+                               rotation=rot)
             for a, b in segs(d["prims"]):
                 for i in range(21):
                     px = a[0] + (b[0] - a[0]) * i / 20.0
@@ -684,9 +685,10 @@ class OnTheSheetTest(unittest.TestCase):
             ctx, lay, spec, geom, {})
         self.assertIsNone(problem)
         (ox, oy), _p = draw.symbol_origin(ctx, spec, geom, {})
-        for x, y, text, h, attach in sy.build(spec,
-                                              ctx.mm(sy.M_MM))["texts"]:
-            ink = mw.mtext_ink((x + ox, y + oy), [text], h, attach=attach)
+        for x, y, text, h, attach, rot in sy.build(
+                spec, ctx.mm(sy.M_MM))["texts"]:
+            ink = mw.mtext_ink((x + ox, y + oy), [text], h, attach=attach,
+                               rotation=rot)
             self.assertTrue(
                 rect[0] <= ink[0] and rect[1] <= ink[1]
                 and ink[2] <= rect[2] and ink[3] <= rect[3],

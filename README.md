@@ -457,6 +457,15 @@ connectors need, while every box without them keeps the uniform size.
 `samples/sample_interconnect.py` draws three units, five connectors,
 thirty terminals and twelve wires on A3 landscape.
 
+A wire that ends on a symbol's connection point leaves it square to the
+symbol and gets a lane of its own like any other; a wire whose planned
+route runs across a unit, through a word, along another wire or over
+another wire's terminal is taken another way, and one that cannot be is
+named. The layout check fails a sheet with a wire drawn along another,
+a wire through any word, a wire across a unit it does not end on, or
+one word over another. `samples/sample_wire_lanes.py` draws five wires
+to an 11 x 3 matrix's rows and passes both checks.
+
 ### Signal types and the legend
 
 ```json
@@ -636,7 +645,9 @@ samples/      sample_sheet.py: a sample part sheet through the real
               column and row sized to its own items, with a pin-out and
               the legend beside the diagram (#78);
               sample_multisheet.py: one diagram drawing over four
-              sheets, locked, drawn and exported (#79).
+              sheets, locked, drawn and exported (#79);
+              sample_wire_lanes.py: wires to a matrix's rows, each in
+              a lane of its own, read by the layout check (#82).
               Each
               writes the PDF it produces
 tools/        musa_plot: headless .musa -> PDF harness (paper, scale,

@@ -1008,6 +1008,71 @@ co-author line to git commits.
   ports and no wires is the sheet it always was.
   samples/sample_interconnect.py draws three units, five connectors,
   thirty terminals and twelve wires on A3 landscape.
+  AND NOTHING IN A WIRE'S WAY (issue #82): two interconnection sheets
+  went out with five wires to a relay matrix's rows printed as ONE BAR,
+  wires through the row names and through a unit's terminal names, a
+  matrix note over its column names, one connector's designation over
+  another's last terminal name and a unit's wires across its other
+  connector — and both checks passed them. Four causes, four fixes:
+  - A wire that ended on a SYMBOL had no direction, so it was never
+    lane-planned and turned onto the symbol's own terminal line with
+    every other wire that ended there. Every connection point now has
+    an outward direction (symbols.port_dir, `dirs` in sym.build — out
+    from the symbol's origin along the dominant axis; a matrix's rows
+    face left and its columns down, turned with the symbol), so such a
+    wire is planned like one between two terminals. The matrix's names
+    stand OFF the line a wire arrives along: a row's above its own
+    line, short of the terminal; a column's beside its wire, level
+    where it fits before the next column and turned a quarter where it
+    does not.
+  - The engine routed without asking what was in the way. A wire's
+    planned route (straight, its bundle lane, or one corner) is still
+    KEPT wherever it is clean, so a clean sheet is the sheet it always
+    was, byte for byte; a route that runs across a unit, within
+    WIRE_GAP_MM of a unit's outline between its two leads, through a
+    word (WIRE_TEXT_CLEAR_MM), along another wire (closer than
+    WIRE_GAP_MM, which prints as one conductor), over another wire's
+    terminal (a crossing within a lead's length of where that wire
+    ends reads as a connection), or that leaves its terminal the wrong
+    way, takes another route: diagram.route_wires tries the sheet's
+    lanes (one WIRE_LANE_MM grid for the whole sheet) as Z, U and L
+    shapes, fewest corners, then full leads, then shortest, and keeps
+    the first clean one. Wires are routed in turn, so a wire left with
+    none is routed FIRST on the next pass, and the pass leaving fewest
+    stuck is kept; one still stuck is drawn the least bad way and NAMED
+    under `placement:`. A bundle whose evenly spread lanes would come
+    closer than WIRE_GAP_MM shortens its leads to WIRE_MIN_STUB_MM to
+    make room (lane_plan's `gap`/`min_stub`). Wires that share an end
+    are one conductor and may meet; a wire drawn into a whole BLOCK
+    (no terminal) is routed as before, and that block's own words are
+    not in its way.
+  - A symbol's designation, value and note were placed BEFORE the
+    wires. They are placed after them now (draw.diagram_symbol_labels),
+    clear of every line, the corners beside the symbol tried after its
+    four sides; a label with nowhere clear is drawn where it would have
+    stood and named as a fault, since a label the reader never sees is
+    worse than one a wire runs through.
+  - A connector along the top or the bottom of a unit now keeps clear
+    of the names of the connectors down its sides (block_size and
+    port_geom reserve that corner horizontally); a unit with
+    connectors on one side only is unchanged. And a wire ending on one
+    of a unit's TERMINALS no longer exempts that unit from the
+    wire-across-unit test (draw.diagram_crossed): only an end naming
+    the block itself does.
+  THE LAYOUT CHECK READS THE LINES: SheetContext `_wires` (every wire
+  and connector as name, points, ends) and `_units` (blocks and
+  symbols) go to check_sheet, which FAILS `wire-on-wire` (two lines
+  along each other closer than 1.0 printed mm for more than 0.5 mm,
+  not sharing an end), `wire-through-text` (a line through any word on
+  the sheet), `wire-across-unit` (a line across a unit or a symbol it
+  does not end on) and `text-on-text` (one word over another — asked of
+  a sheet that states its lines, a diagram). text_ink now measures a
+  TURNED word as it is drawn (it ignored MTEXT's rotation, so a
+  terminal name reading up the sheet was measured lying across it).
+  samples/sample_wire_lanes.py draws five wires from an 11-way
+  connector to an 11 x 3 matrix's rows, the matrix's columns down to
+  an instrument, a unit with connectors on two sides and a unit whose
+  upper connector's wires run past its lower one, all clean.
   AND EACH SIGNAL IN ITS OWN LINE (issue #71): the reader has to tell a
   high-voltage measurement line from a low-level one, a control line
   from a data link, AT A GLANCE — which is a line TYPE and a line
@@ -1649,6 +1714,9 @@ co-author line to git commits.
                                   leading of a callout's own stack is
                                   what two strangers need to read apart,
                                   and one pair is reported once.
+  AND A DIAGRAM'S WIRES (issue #82): `wire-on-wire`, `wire-through-text`,
+  `wire-across-unit` and `text-on-text`, read off the lines the engine
+  names (see the diagram sheets above).
   AND WHAT THE FURNITURE COVERS, AND WHAT READS AS ONE (issues #56, #57,
   #59, #61, #62):
     leader-near-text              a leader that passes within
