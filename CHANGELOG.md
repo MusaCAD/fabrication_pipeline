@@ -5,6 +5,31 @@ All notable changes to this project. Versions follow
 when the drawing output or the manifest format gains something, the patch
 number for fixes.
 
+## v0.50.0 — 2026-12-17
+
+A render prints as large as its sheet allows.
+
+### Fixed
+
+- **A tall scene printed at a fraction of the size the sheet had room
+  for**
+  ([#90](https://github.com/MusaCAD/fabrication_pipeline/issues/90)).
+  The picture box was always the full-width band above the title block.
+  `src/shaded.py` now compares it with the column beside the title
+  block, the sheet's whole height, and uses the one the scenes print
+  bigger in; the notes then stand over the title block.
+
+### Added
+
+- `"box": "band" | "column"` on a render sheet, to settle it outright.
+- `samples/sample_render_column.py`.
+
+### Upgrading
+
+No manifest change. Run `python3 src/shaded.py` again before `/draw`: a
+sheet with a tall scene comes out laid out differently. State
+`"box": "band"` to keep the old layout.
+
 ## v0.49.0 — 2026-12-17
 
 A render label is never placed where the check fails it.

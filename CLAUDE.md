@@ -924,6 +924,22 @@ co-author line to git commits.
   samples/sample_render.py builds real assemblies, locks, renders,
   draws and exports two scenes side by side — the unit under a 25 %
   guard, and two assemblies placed apart from a stated azimuth.
+  AND WHERE THE PICTURES STAND (issue #90): the box was the full-width
+  band above the title block whatever the scene's shape, so a tall
+  exploded stack printed at a third of the size the sheet had room for.
+  There are two places now (render.BOXES, draw.render_layout): that
+  BAND, with the notes' room kept under it, and the COLUMN beside a
+  widened title block, the sheet's whole height, with the notes over the
+  title block. src/shaded.py (choose_places) picks the one the scenes
+  PRINT BIGGEST in — it alone knows their bounds, as the picture shows
+  them, explode included — by the gain over all the sheet's scenes, and
+  a gain under BOX_GAIN keeps the band. It writes the choice into each
+  `<key>.camera.json` (`box`) and /draw follows it rather than choosing
+  again; a picture with none is a band one. The sheet's own `"box":
+  "band" | "column"` has the last word; a column the paper has not got,
+  or that its title is too wide for, is refused by name.
+  samples/sample_render_column.py prints a stack at 1:1.4 that came out
+  at 1:2.6 in the band.
   AND WORDS ON THE PICTURE (issue #86): a picture for a reader who is
   not a specialist needs labels with leaders ("BATTERY", "CONTACTS MEET
   PINS AXIALLY") and a sheet-wide marking. A scene's `labels` are

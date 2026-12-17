@@ -646,7 +646,11 @@ A scene shows one or more documents, each moved by its own `offset`; the
 FreeCAD's own, Z up) or an `azimuth` and `elevation` in degrees, with a
 `zoom`; the first `colours` entry that names a part (by its file, its
 instance path or label, or its model) gives its colour and opacity.
-Scenes stand side by side. The pictures are made BEFORE `/draw` with
+Scenes stand side by side, in the full-width band above the title block
+or in the column beside it, whichever prints them bigger: a tall exploded
+stack takes the column, a wide bench the band. `"box": "band"` or
+`"column"` on the sheet settles it outright
+(`samples/sample_render_column.py`). The pictures are made BEFORE `/draw` with
 `python3 src/shaded.py`, each at exactly the shape of its box on the
 sheet, and the camera is saved with them; `/draw` lays the sheet out and
 `/export` stamps them. `samples/sample_render.py` runs the whole of it.
@@ -737,7 +741,9 @@ samples/      sample_sheet.py: a sample part sheet through the real
               parts list's top rule (#87); sample_group_frames.py:
               framed units with control wires between them, and a
               matrix on heavy wires (#92); sample_render_guard.py:
-              a see-through guard lifted off, seven labels (#91).
+              a see-through guard lifted off, seven labels (#91);
+              sample_render_column.py: a tall stack in the column beside
+              the title block (#90).
               Each
               writes the PDF it produces
 tools/        musa_plot: headless .musa -> PDF harness (paper, scale,

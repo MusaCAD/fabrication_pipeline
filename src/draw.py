@@ -11119,20 +11119,79 @@ def render_notes_h(ctx, spec) -> float:
     return lines * 1.55 * h + ctx.mm(6.0)
 
 
-def render_geometry(m: dict, spec: dict) -> dict:
+def render_layout(ctx, spec: dict, place: str):
+    """(geometry, problem) of a render sheet with its pictures in `place`
+    (render.BOXES, issue #90): the BAND above the title block, with the
+    notes' room kept free under them, or the COLUMN beside the title
+    block, from the bottom border to the top one — where a widened title
+    block leaves one — with the notes going beside it, over the title
+    block."""
+    if place != "column":
+        return render.layout(spec, ctx.draw_area, ctx.mm,
+                             render_notes_h(ctx, spec))
+    if not ctx.blocks:
+        return None, ("this paper's title block runs border to border, so "
+                      "there is no column beside it — leave \"box\" out, or "
+                      "use a wider paper")
+    x0, y0, _x1, y1 = ctx.sheet_area
+    right = min(b[0] for _n, b in ctx.blocks) - ctx.mm(render.BAND_PAD_MM)
+    for key, mm in (("title", render.TITLE_MM),
+                    ("marking", render.MARKING_MM)):
+        words = str(spec.get(key) or "").strip()
+        if words and mw.text_w(words, ctx.mm(mm)) + ctx.mm(
+                2 * render.BAND_PAD_MM) > right - x0:
+            return None, (f"the {key} {words!r} is wider than the column "
+                          "beside the title block — shorten it, or leave "
+                          "\"box\" out")
+    return render.layout(spec, (x0, y0, right, y1), ctx.mm)
+
+
+def render_geometry(m: dict, spec: dict, place: str = None) -> dict:
     """Where a render sheet's pictures go (issue #83): the boxes, the
-    title's anchor and the sheet units' millimetre, worked out from the
-    sheet alone — so src/shaded.py renders each picture at exactly the
-    shape the sheet will stamp it in, and /draw lays the sheet out round
-    the same boxes."""
+    title's anchor and the sheet units' millimetre — so src/shaded.py
+    renders each picture at exactly the shape the sheet will stamp it in,
+    and /draw lays the sheet out round the same boxes. `place` is one of
+    render.BOXES; left out, the sheet's own `box`, or the band."""
     sheet = dict(spec, scale="1:1", scale_label="NTS")
     ctx = sheet_context(m, sheet, 1, 1)
-    geom, problem = render.layout(spec, ctx.draw_area, ctx.mm,
-                                  render_notes_h(ctx, spec))
+    geom, problem = render_layout(ctx, spec,
+                                  place or spec.get("box") or "band")
     if problem:
         die(f"{spec.get('drg_no')}: {problem}")
     geom["mm"] = ctx.mm
     return geom
+
+
+def render_places(m: dict, spec: dict) -> dict:
+    """{place: geometry} of every place this sheet has room for its
+    pictures in (issue #90) — what src/shaded.py chooses between. A sheet
+    that states its `box` has that one."""
+    if spec.get("box"):
+        return {spec["box"]: render_geometry(m, spec)}
+    ctx = sheet_context(m, dict(spec, scale="1:1", scale_label="NTS"), 1, 1)
+    out, why = {}, None
+    for place in render.BOXES:
+        geom, problem = render_layout(ctx, spec, place)
+        if problem:
+            why = why or problem
+            continue
+        geom["mm"] = ctx.mm
+        out[place] = geom
+    if not out:
+        die(f"{spec.get('drg_no')}: {why}")
+    return out
+
+
+def render_place(spec: dict, render_dir: Path) -> str:
+    """Where the pictures of this sheet were rendered FOR: what the sheet
+    states, else what src/shaded.py chose and wrote beside the first
+    picture, else the band every render sheet used before issue #90."""
+    if spec.get("box"):
+        return spec["box"]
+    cam = Path(render_dir) / f"{render.stem(spec, 0)}.camera.json"
+    if cam.exists():
+        return read_json(cam).get("box") or "band"
+    return "band"
 
 
 def build_render_sheet(m: dict, spec: dict, render_dir: Path = None):
@@ -11153,11 +11212,11 @@ def build_render_sheet(m: dict, spec: dict, render_dir: Path = None):
                                 positional=rev_row_positional(m, spec, ctx))
     ctx.entities += mw.date_records(ctx, today())
     who = str(spec.get("drg_no") or "render")
-    geom, problem = render.layout(spec, ctx.draw_area, ctx.mm,
-                                  render_notes_h(ctx, spec))
+    place = render_place(spec, render_dir)
+    geom, problem = render_layout(ctx, spec, place)
     if problem:
         die(f"{who}: {problem}")
-    meta = {"scenes": 0, "captions": 0, "title": False}
+    meta = {"scenes": 0, "captions": 0, "title": False, "box": place}
     title = str(spec.get("title") or "").strip()
     if title:
         h = ctx.mm(render.TITLE_MM)

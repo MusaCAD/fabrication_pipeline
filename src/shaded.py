@@ -100,23 +100,67 @@ RENDER_DIR = SCRATCH_DIR / "render"
 FC_SCENE = Path(__file__).resolve().parent / "fc_scene.py"
 
 
-def scene_jobs(m: dict, out_dir: Path = RENDER_DIR) -> list[dict]:
+def scene_jobs(m: dict, out_dir: Path = RENDER_DIR,
+               places: dict = None) -> list[dict]:
     """Every scene of every RENDER SHEET (issue #83), with the picture
-    size its box on the sheet asks for: [{key, out_dir, models, size,
-    scene}], in manifest order."""
+    size its box on the sheet asks for: [{key, out_dir, models, size, box,
+    scene}], in manifest order. `places` maps a sheet's place in the
+    manifest to the box chosen for it (choose_places); without one, the
+    sheet's own `box` or the band."""
     import render
     jobs = []
-    for spec in render.sheets(m):
-        geom = draw.render_geometry(m, spec)
+    for n, spec in enumerate(render.sheets(m)):
+        place = (places or {}).get(n) or spec.get("box") or "band"
+        geom = draw.render_geometry(m, spec, place)
         for k, (sc, (box, _cap)) in enumerate(zip(spec["scenes"],
                                                   geom["boxes"])):
             jobs.append({
                 "key": render.stem(spec, k), "out_dir": str(out_dir),
                 "models": [dict(md, document=str(render.document_path(
                     m, md["document"]))) for md in sc["models"]],
-                "cut": sc.get("cut"),
+                "cut": sc.get("cut"), "sheet": n, "box": place,
                 "size": render.pixels(box, geom["mm"]), "scene": sc})
     return jobs
+
+
+def placed_instances(index: list, sc: dict) -> tuple:
+    """(the scene's instances where the picture shows them, the bounds of
+    what it shows). AN EXPLODED VIEW (issue #84) puts each part a stated
+    offset away from where it is assembled; everything after this — the
+    framing, the labels, the arrows — reads the parts from here."""
+    import render
+    out, bounds = [], None
+    for inst in index:
+        d = render.explode_shift(sc, inst)
+        b = inst["bbox"]
+        b = [b[0] + d[0], b[1] + d[1], b[2] + d[2],
+             b[3] + d[0], b[4] + d[1], b[5] + d[2]]
+        out.append(dict(inst, shift=list(d), bbox=b))
+        if render.look(sc, inst)["opacity"] <= 0.0:
+            continue
+        bounds = b if bounds is None else [
+            min(bounds[0], b[0]), min(bounds[1], b[1]), min(bounds[2], b[2]),
+            max(bounds[3], b[3]), max(bounds[4], b[4]), max(bounds[5], b[5])]
+    return out, bounds
+
+
+def choose_places(m: dict, jobs: list, out_dir: Path) -> dict:
+    """Where each render sheet's pictures print BIGGEST (issue #90): the
+    band above the title block or the column beside it, from the scenes'
+    own bounds — which are known only once FreeCAD has meshed them — and
+    cameras. A tall exploded stack in the full-width band printed at a
+    third of the size the sheet had room for."""
+    import render
+    out = {}
+    for n, spec in enumerate(render.sheets(m)):
+        mine = [j for j in jobs if j["sheet"] == n]
+        bounds = [placed_instances(read_json(
+            out_dir / f"{j['key']}.json")["instances"], j["scene"])[1]
+            for j in mine]
+        if any(b is None for b in bounds):
+            continue                       # render_scene names that one
+        out[n] = render.best_box(spec, bounds, draw.render_places(m, spec))
+    return out
 
 
 def render_scene(job: dict) -> dict:
@@ -131,22 +175,12 @@ def render_scene(job: dict) -> dict:
     out_dir = Path(job["out_dir"])
     index = read_json(out_dir / f"{job['key']}.json")["instances"]
     sc = job["scene"]
-    # AN EXPLODED VIEW (issue #84): each part a stated offset away from
-    # where it is assembled; everything after this — the framing, the
-    # labels, the arrows — reads the parts where the picture shows them
-    shifted, index = index, []
-    for inst in shifted:
-        d = render.explode_shift(sc, inst)
-        b = inst["bbox"]
-        index.append(dict(inst, shift=list(d),
-                          bbox=[b[0] + d[0], b[1] + d[1], b[2] + d[2],
-                                b[3] + d[0], b[4] + d[1], b[5] + d[2]]))
+    index, bounds = placed_instances(index, sc)
     w, h = job["size"]
     pl = pv.Plotter(off_screen=True, window_size=(w, h),
                     lighting="three lights")
     pl.set_background("white")
     see_through = False
-    bounds = None
     for inst in index:
         mesh = pv.read(inst["stl"])
         if any(inst.get("shift") or ()):
@@ -158,10 +192,6 @@ def render_scene(job: dict) -> dict:
         pl.add_mesh(mesh, color=lk["colour"], opacity=lk["opacity"],
                     smooth_shading=False, specular=0.4, specular_power=12,
                     diffuse=0.9, ambient=0.25)
-        b = inst["bbox"]
-        bounds = b if bounds is None else [
-            min(bounds[0], b[0]), min(bounds[1], b[1]), min(bounds[2], b[2]),
-            max(bounds[3], b[3]), max(bounds[4], b[4]), max(bounds[5], b[5])]
     if bounds is None:
         die(f"{job['key']}: the scene shows nothing")
     if see_through:
@@ -182,6 +212,7 @@ def render_scene(job: dict) -> dict:
     pl.screenshot(str(png))
     pl.close()
     meta = {"size": [w, h], "frame": fr, "bounds": bounds,
+            "box": job.get("box") or "band",
             "instances": [{k: v for k, v in i.items() if k != "stl"}
                           for i in index]}
     if sc.get("labels") or sc.get("arrows"):
@@ -421,12 +452,15 @@ def render_sheets(m: dict, out_dir: Path = RENDER_DIR) -> list[Path]:
                                   for j in jobs], timeout=900)
     if out.count("SCENE_OK") != len(jobs):
         die(f"scene export incomplete:\n{out[-1500:]}")
+    # the bounds are known now, so each sheet's pictures go where they
+    # print biggest (issue #90)
+    jobs = scene_jobs(m, out_dir, choose_places(m, jobs, out_dir))
     pngs = []
     for job in jobs:
         render_scene(job)
         pngs.append(out_dir / f"{job['key']}.png")
         print(f"render: {job['key']}.png  {job['size'][0]} x "
-              f"{job['size'][1]} px")
+              f"{job['size'][1]} px, in the {job['box']}")
     return pngs
 
 

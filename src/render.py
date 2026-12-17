@@ -17,6 +17,9 @@ THE SCENE FORMAT (all of it stated in the manifest; nothing is code):
       "sheet_of": [1, 2],                       # optional, as #79
       "title": "HOW THE PLUG GOES TOGETHER",    # optional heading
       "fab_notes": ["..."],                     # optional notes
+      "box": "band" | "column",                 # optional: where the
+                                   # pictures go; left out, where they
+                                   # print biggest
       "scenes": [{
         "caption": "ASSEMBLED",                 # optional, under the picture
         "models": [                             # one or more documents
@@ -49,10 +52,14 @@ parallel, so a picture has no perspective a reader could mistake for a
 dimension, and the scene is framed to FIT its box; `zoom` above 1 goes
 in closer, below 1 stands back.
 
-Scenes stand SIDE BY SIDE in the drawing area, one box each, the same
-height, each with its caption under it; the boxes are worked out here
-from the sheet alone, so the render (src/shaded.py) is made at exactly
-the shape of its box and is never stretched or letterboxed.
+Scenes stand SIDE BY SIDE, one box each, the same height, each with its
+caption under it, in one of two places (issue #90): the full-width BAND
+above the title block, or the COLUMN beside it, the sheet's whole height
+— on a paper whose title block leaves one. src/shaded.py picks the place
+the scenes print biggest in, from their own bounds and cameras, unless
+the sheet states `box`, and records it with the pictures, so the sheet is
+laid out round the same boxes. Each picture is rendered at exactly the
+shape of its box and is never stretched or letterboxed.
 
 This module is the format and its geometry: it knows neither FreeCAD nor
 the plotter, which is what keeps it testable without either.
@@ -300,6 +307,40 @@ def stem(spec: dict, k: int) -> str:
 
 # ---------------------------------------------------------- the layout
 
+# WHERE THE PICTURES GO (issue #90): the full-width band above the title
+# block, or the column beside it, from the sheet's bottom border to its
+# top one. A scene about as wide as it is tall, or taller, prints up to
+# twice the size in the column, and a wide one in the band.
+BOXES = ("band", "column")
+BOX_GAIN = 1.05            # how much bigger a picture has to print in the
+                           # column before the sheet leaves the band
+
+
+def printed_scale(sc: dict, bounds, box) -> float:
+    """How large a scene prints in this box: sheet units to the model
+    millimetre, through the scene's own camera."""
+    w, h = box[2] - box[0], box[3] - box[1]
+    return h / (2.0 * frame(sc["camera"], bounds, w / h)["scale"])
+
+
+def best_box(spec: dict, bounds: list, geoms: dict) -> str:
+    """Which of the places this sheet offers prints its scenes biggest
+    (issue #90). `geoms` maps each name in BOXES the sheet has room for to
+    its layout, `bounds` are the scenes' own, in order. Over several
+    scenes it is the gain of them together that counts, and a gain under
+    BOX_GAIN keeps the band, so a wide scene stays where it always was."""
+    if "column" not in geoms:
+        return "band"
+    if "band" not in geoms:
+        return "column"
+    gain = 1.0
+    for k, (sc, b) in enumerate(zip(spec["scenes"], bounds)):
+        gain *= (printed_scale(sc, b, geoms["column"]["boxes"][k][0])
+                 / printed_scale(sc, b, geoms["band"]["boxes"][k][0]))
+    return "column" if gain ** (1.0 / max(len(bounds), 1)) > BOX_GAIN \
+        else "band"
+
+
 def layout(spec: dict, area, u, notes_h=0.0):
     """Where each scene's picture goes: [(box, caption anchor)], plus the
     title's anchor, or (None, problem).
@@ -392,6 +433,10 @@ def problems(m: dict) -> list[str]:
                 out.append(f'{who}: states no "{key}" — every sheet '
                            "carries its own number and description in the "
                            "title block")
+        if raw.get("box") is not None and raw["box"] not in BOXES:
+            out.append(f'{who}: "box" is {raw["box"]!r} — one of '
+                       f'{", ".join(BOXES)}, or leave it out and the '
+                       "pictures go where they print biggest")
         scs = raw.get("scenes")
         if not isinstance(scs, list) or not scs:
             out.append(f'{who}: states no "scenes" — a render sheet is '
