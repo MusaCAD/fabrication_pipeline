@@ -197,6 +197,76 @@ class WhereTheWordsStandTest(unittest.TestCase):
                             for f in self.lay.faults))
 
 
+class APlacedLabelPassesTheCheckTest(unittest.TestCase):
+    """Issue #91: the placer had tests of its own which were not the
+    finished sheet's, so it stood labels where layout_check then failed
+    them. Whatever it places now, the check passes."""
+
+    BOX = (20.0, 80.0, 400.0, 250.0)
+    WORDS = ["BATTERY", "ADAPTER HEAD", "CONTACTS MEET PINS AXIALLY",
+             "GUARD", "BASE PLATE", "SEAT", "PIN", "CABLE TO TEST SET",
+             "CLAMP", "HEATER"]
+
+    def place(self, labels, occupied=()):
+        ctx = draw.sheet_context(
+            {"parts": []}, {"drg_no": "RES-TEST", "paper": None,
+                            "scale": "1:1"}, 1, 1)
+        ctx.sheet_area = (0.0, 0.0, 420.0, 297.0)
+        lay = draw.Layout(ctx)
+        lay.inside = lambda r: True
+        recs, faults = draw.render_labels(
+            ctx, lay, {"labels": [{"text": lb["text"]} for lb in labels]},
+            cam(labels, occupied, size=(760, 340)), self.BOX)
+        text = "\n".join(
+            ["MUSACAD 14", "UNITS mm", "CURRENT 0", "LTSCALE 1",
+             "LAYER 255 255 255 0 25 1 0 0 0", draw.mw.dimstyle(3.0, 2.5)]
+            + recs + ["END"]) + "\n"
+        found = layout_check.faults(layout_check.check_sheet(
+            text, (0.0, 0.0, 420.0, 297.0), 1.0, wires=[], units=[]))
+        return recs, faults, found, lay
+
+    def test_two_anchors_close_together_at_the_top(self):
+        for du, dv in ((0.02, 0.0), (0.05, 0.0), (0.1, 0.0), (0.0, 0.05),
+                       (0.03, 0.03), (0.12, 0.01)):
+            with self.subTest(du=du, dv=dv):
+                recs, faults, found, _l = self.place([
+                    {"text": "ADAPTER HEAD", "u": 0.45, "v": 0.8,
+                     "visible": True},
+                    {"text": "CLAMP", "u": 0.45 + du, "v": 0.8 + dv,
+                     "visible": True}])
+                self.assertEqual(faults, [])
+                self.assertEqual(found, [])
+                self.assertEqual(len(recs), 2)
+
+    def test_crowded_pictures(self):
+        """Six to ten labels round a block of parts, forty pictures: none
+        fails the check, none is left out, none covers a part."""
+        import random
+        occ = {(r, c) for r in range(8, 30) for c in range(22, 66)}
+        for seed in range(40):
+            rnd = random.Random(seed)
+            labels = [{"text": self.WORDS[i], "u": rnd.uniform(0.28, 0.7),
+                       "v": rnd.uniform(0.3, 0.78), "visible": True}
+                      for i in range(rnd.randint(6, 10))]
+            with self.subTest(seed=seed):
+                recs, faults, found, lay = self.place(labels, occ)
+                self.assertEqual([f["what"] for f in found], [])
+                self.assertEqual(faults, [])
+                self.assertEqual(lay.faults, [])
+                self.assertEqual(len(recs), len(labels))
+
+    def test_one_with_no_spot_is_reported_and_not_drawn(self):
+        """Words wider than the picture have nowhere to stand: the label
+        is reported, and not drawn where the check would fail it."""
+        recs, faults, found, _l = self.place([
+            {"text": "PIN", "u": 0.5, "v": 0.5, "visible": True},
+            {"text": "CONTACT " * 30, "u": 0.3, "v": 0.5,
+             "visible": True}])
+        self.assertEqual(len(recs), 1)
+        self.assertEqual([f["kind"] for f in faults], ["label-unplaced"])
+        self.assertEqual(found, [])
+
+
 class TheSheetTest(unittest.TestCase):
     def test_the_marking_is_boxed_and_its_fault_reaches_the_check(self):
         with TemporaryDirectory() as td:
@@ -274,6 +344,33 @@ class FiveLabelsEndToEndTest(unittest.TestCase):
         faults = got["sheets"]["sheets"][0]["layout_faults"]
         self.assertIn("label-anchor-hidden", {f["kind"] for f in faults})
         self.assertFalse(got["sheets"]["layout_ok"])
+
+
+@unittest.skipUnless(_can_render(), "needs FreeCAD, pyvista and musa_plot")
+class AnArrowOnASeeThroughPartTest(unittest.TestCase):
+    """Issue #91: a guard drawn at 25 % is in plain view, and the arrow
+    that shows it going back on was refused as starting on a part "no
+    pixel of which is in sight"."""
+
+    def test_it_starts_on_the_guard_and_the_sheet_is_clean(self):
+        import sample_render_guard as srg
+        with TemporaryDirectory() as td, \
+                mock.patch.object(sys, "stdout", StringIO()):
+            got = srg.run(Path(td), do_export=False)
+            camj = common.read_json(got["render"]
+                                    / f"{srg.DRG_NO}_scene1.camera.json")
+        sheet = got["sheets"]
+        self.assertTrue(sheet["layout_ok"],
+                        sheet["sheets"][0]["layout_faults"])
+        arrow, = camj["arrows"]
+        self.assertTrue(arrow["visible"], arrow)
+        # it starts on a pixel of the picture a part stands on, and runs
+        # down the sheet, the way the guard goes home
+        cell, rows = camj["grid"]["cell"], camj["grid"]["rows"]
+        w, h = camj["size"]
+        self.assertEqual(rows[int((1 - arrow["v0"]) * h) // cell]
+                         [int(arrow["u0"] * w) // cell], "1")
+        self.assertLess(arrow["v1"], arrow["v0"])
 
 
 if __name__ == "__main__":

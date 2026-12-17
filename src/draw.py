@@ -11268,6 +11268,10 @@ def build_render_sheet(m: dict, spec: dict, render_dir: Path = None):
 LABEL_RINGS_MM = (10.0, 16.0, 24.0, 34.0, 48.0)
 LABEL_ANGLES = (45, 135, -45, -135, 20, 160, -20, -160, 70, 110, -70,
                 -110, 0, 180, 90, -90)
+# further spots, tried only where none of those will do (issue #91)
+LABEL_MORE_RINGS_MM = LABEL_RINGS_MM + (64.0, 82.0)
+LABEL_MORE_ANGLES = tuple(range(-175, 181, 10))
+LABEL_PASSES = 4
 
 
 def render_labels(ctx, layout, sc, cam, box):
@@ -11283,6 +11287,18 @@ def render_labels(ctx, layout, sc, cam, box):
     another part hides — is a fault on the finished sheet, since a leader
     to an invisible thing points at whatever is in front of it.
 
+    A SPOT THE FINISHED SHEET WOULD BE REFUSED FOR IS NOT A SPOT (issue
+    #91). The ladder had tests of its own, which were not the check's: it
+    stood two labels 3.18 mm apart on one line where the check asks for
+    3.72, stacked two 0.88 mm apart where it asks for 1.20, and put a
+    label's words across a leader drawn before it. So what passes the
+    ladder is now put to layout_check itself, with everything already on
+    the picture, and a spot it finds anything wrong with is passed over.
+    The labels are placed one after another, so one left with no spot
+    goes FIRST on the next pass and the pass that leaves the fewest
+    without one is kept. A label no pass can place is reported unplaced,
+    and not drawn somewhere the check then fails.
+
     Returns (records, layout faults for the finished sheet)."""
     W, H = box[2] - box[0], box[3] - box[1]
     h = ctx.mm(render.LABEL_MM)
@@ -11292,8 +11308,9 @@ def render_labels(ctx, layout, sc, cam, box):
     rows = grid.get("rows") or []
     pw, ph = cam["size"]
     recs, faults = [], []
-    placed = getattr(layout, "_render_leaders", [])
-    layout._render_leaders = placed
+    before = getattr(layout, "_render_leaders", [])
+    layout._render_leaders = before
+    arrows = getattr(layout, "_render_arrows", [])
 
     def on_parts(r):
         """Whether a sheet rect covers any part of the picture."""
@@ -11309,9 +11326,27 @@ def render_labels(ctx, layout, sc, cam, box):
 
     pad = ctx.mm(1.0)
     inner = (box[0] + pad, box[1] + pad, box[2] - pad, box[3] - pad)
+    # what is on the sheet already and is not the title block's: the
+    # title, the marking, the other scenes' labels
+    own = set(getattr(ctx, "furniture", ()))
+    down = [e for e in ctx.entities if e not in own]
+    head = ["MUSACAD 14", "UNITS mm", "CURRENT 0", "LTSCALE 1",
+            "LAYER 255 255 255 0 25 1 0 0 0"] \
+        + list(ctx.dimstyles or [mw.dimstyle(ctx.mm(3.0), ctx.mm(2.5))])
+    lines = [(f"arrow {i}", [p, q], (f"{i}-a", f"{i}-b"))
+             for i, (p, q) in enumerate(arrows)]
+
+    def refused(drawn) -> int:
+        """How many faults layout_check finds with these records down."""
+        text = "\n".join(head + down + drawn + ["END"]) + "\n"
+        return len(layout_check.faults(layout_check.check_sheet(
+            text, ctx.sheet_area, ctx.num / ctx.den, wires=lines,
+            units=[])))
+
+    items = []
     for lb, a in zip(sc["labels"], cam.get("labels") or []):
         text = lb["text"]
-        tip = (box[0] + a["u"] * W, box[1] + a["v"] * H)
+        items.append((text, (box[0] + a["u"] * W, box[1] + a["v"] * H)))
         if not a.get("visible"):
             faults.append({
                 "kind": "label-anchor-hidden", "severity": "fail",
@@ -11319,53 +11354,94 @@ def render_labels(ctx, layout, sc, cam, box):
                         f"reader cannot see — {a.get('why') or 'hidden'}; "
                         "anchor it on what is in sight, or turn the "
                         "camera"})
-        best = None
+
+    def spot(text, tip, placed, drawn, base):
+        """(knee, ink, covers a part) of the first spot for this label
+        that the ladder and the check both take, or None."""
+        tried = set()
         for relax in (False, True):
-            for ring in LABEL_RINGS_MM:
-                for ang in LABEL_ANGLES:
-                    t = math.radians(ang)
-                    knee = (tip[0] + ctx.mm(ring) * math.cos(t),
-                            tip[1] + ctx.mm(ring) * math.sin(t))
-                    ink = mw.leader_text_ink(knee, text, h, arrow)
-                    if not (inner[0] <= ink[0] and ink[2] <= inner[2]
-                            and inner[1] <= ink[1] and ink[3] <= inner[3]):
-                        continue
-                    if layout.collides(ink):
-                        continue
-                    if not relax and on_parts(ink):
-                        continue
-                    seg = [(tip, knee)]
-                    core = (ink[0] + ctx.mm(0.3), ink[1] + ctx.mm(0.3),
-                            ink[2] - ctx.mm(0.3), ink[3] - ctx.mm(0.3))
-                    if diagram.segs_hit_rect(seg, core):
-                        continue           # through its own words
-                    if any(segs_cross(tip, knee, p, q)
-                           for p, q, _r in placed):
-                        continue
-                    # and the motion arrows (issue #84): a leader across
-                    # one, or words on one, read as belonging to it
-                    arrows = getattr(layout, "_render_arrows", [])
-                    if any(segs_cross(tip, knee, p, q) for p, q in arrows):
-                        continue
-                    if diagram.segs_hit_rect(arrows, ink, ctx.mm(1.0)):
-                        continue
-                    if any(diagram.segs_hit_rect(seg, r, ctx.mm(1.2))
-                           for _p, _q, r in placed):
-                        continue
-                    best = (knee, ink, relax)
-                    break
-                if best:
-                    break
-            if best:
-                break
-        if best is None:
+            for rings, angles in ((LABEL_RINGS_MM, LABEL_ANGLES),
+                                  (LABEL_MORE_RINGS_MM, LABEL_MORE_ANGLES)):
+                for ring in rings:
+                    for ang in angles:
+                        t = math.radians(ang)
+                        knee = (tip[0] + ctx.mm(ring) * math.cos(t),
+                                tip[1] + ctx.mm(ring) * math.sin(t))
+                        ink = mw.leader_text_ink(knee, text, h, arrow)
+                        if not (inner[0] <= ink[0] and ink[2] <= inner[2]
+                                and inner[1] <= ink[1]
+                                and ink[3] <= inner[3]):
+                            continue
+                        if (ring, ang) in tried or layout.collides(ink):
+                            continue
+                        if not relax and on_parts(ink):
+                            continue
+                        seg = [(tip, knee)]
+                        core = (ink[0] + ctx.mm(0.3), ink[1] + ctx.mm(0.3),
+                                ink[2] - ctx.mm(0.3), ink[3] - ctx.mm(0.3))
+                        if diagram.segs_hit_rect(seg, core):
+                            continue       # through its own words
+                        if any(segs_cross(tip, knee, p, q)
+                               for p, q, _r in placed):
+                            continue
+                        # and the motion arrows (issue #84): a leader
+                        # across one, or words on one, read as belonging
+                        # to it
+                        if any(segs_cross(tip, knee, p, q)
+                               for p, q in arrows):
+                            continue
+                        if diagram.segs_hit_rect(arrows, ink, ctx.mm(1.0)):
+                            continue
+                        if any(diagram.segs_hit_rect(seg, r, ctx.mm(1.2))
+                               for _p, _q, r in placed):
+                            continue
+                        # its words on a leader already down (issue #91)
+                        if diagram.segs_hit_rect(
+                                [(p, q) for p, q, _r in placed], ink,
+                                ctx.mm(1.2)):
+                            continue
+                        rec = mw.leader(tip, knee, text, h,
+                                        props=mw.P_ANNO)
+                        if refused(drawn + [rec]) > base:
+                            tried.add((ring, ang))
+                            continue
+                        return knee, ink, relax
+        return None
+
+    order, best = list(range(len(items))), None
+    for _k in range(LABEL_PASSES):
+        placed, drawn, got, lost = list(before), [], {}, []
+        base = refused(drawn)
+        for i in order:
+            text, tip = items[i]
+            found = spot(text, tip, placed, drawn, base)
+            if found is None:
+                lost.append(i)
+                continue
+            got[i] = found
+            placed.append((tip, found[0], found[1]))
+            drawn.append(mw.leader(tip, found[0], text, h,
+                                   props=mw.P_ANNO))
+        poor = [i for i in got if got[i][2]]
+        key = (len(lost), len(poor))
+        if best is None or key < best[0]:
+            best = (key, got, lost)
+        if key == (0, 0):
+            break
+        again = lost + poor
+        order = again + [i for i in order if i not in again]
+    _key, got, lost = best
+
+    for i, (text, tip) in enumerate(items):
+        if i in lost:
             faults.append({
                 "kind": "label-unplaced", "severity": "fail",
                 "what": f"the label {text!r} has nowhere on its picture to "
-                        "stand — a shorter label, fewer labels, a bigger "
-                        "paper or a camera that leaves more background"})
+                        "stand that reads clear of the other labels — a "
+                        "shorter label, fewer labels, a bigger paper or a "
+                        "camera that leaves more background"})
             continue
-        knee, ink, relaxed = best
+        knee, ink, relaxed = got[i]
         if relaxed:
             layout.faults.append(
                 f"the label {text!r} has no clear background beside what "
@@ -11375,7 +11451,7 @@ def render_labels(ctx, layout, sc, cam, box):
         layout.claim(ink, f"render-label-{text}", "anno")
         layout.labels.append((ink, text))
         layout.keep_off.append((tip, knee, f"the leader of {text!r}"))
-        placed.append((tip, knee, ink))
+        before.append((tip, knee, ink))
     return recs, faults
 
 

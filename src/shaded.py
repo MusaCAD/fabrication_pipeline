@@ -354,7 +354,16 @@ def label_anchors(sc, index, size, fr, span) -> dict:
             arrows.append(rec)
             continue
         d = index[mine[0]]["shift"]
-        rows, cols = np.nonzero(np.isin(solid_ids, mine))
+        # a part drawn SEE-THROUGH is in sight, as it is for a label
+        # (issue #91): the pass without it has no pixel of it at all, and
+        # an arrow on a guard in plain view was refused as hidden. It
+        # starts where the guard alone is seen, if it is anywhere: over a
+        # part showing through it, it would read as that part's arrow
+        clear = all(render.look(sc, index[i])["opacity"] < 1.0 for i in mine)
+        seen = np.isin(all_ids if clear else solid_ids, mine)
+        if clear and (seen & (solid_ids < 0)).any():
+            seen = seen & (solid_ids < 0)
+        rows, cols = np.nonzero(seen)
         b = index[mine[0]]["bbox"]
         cen = ((b[0] + b[3]) / 2.0, (b[1] + b[4]) / 2.0, (b[2] + b[5]) / 2.0)
         u0, v0 = render.image_point(fr, cen)

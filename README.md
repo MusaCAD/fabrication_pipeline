@@ -659,6 +659,9 @@ another part is a fault. A sheet may carry a `marking`, such as
 "CONCEPT - NOT FOR MANUFACTURE", boxed at the top. The pictures are
 painted UNDER the sheet's ink (`musa_plot --underlay`), so the labels
 over them stay in sight. `samples/sample_render_labels.py` draws five.
+A spot the finished sheet's own check would fail is never used: the
+placer asks that check of each one, and a label with no spot left is
+reported, not drawn badly.
 
 An EXPLODED view moves parts apart: `"explode": [{"part": "cap",
 "offset": [0, 0, 80]}]`, and `"arrows": [{"part": "cap"}]` draws an arrow
@@ -666,6 +669,8 @@ from the part the way, and as far, as it moves to go home (or `{"from":
 [x, y, z], "to": [x, y, z]}` between two stated points). The arrows are
 the sheet's own ink: the labels keep off them and the layout check
 reads them. `samples/sample_render_explode.py` explodes a stack along Z.
+An arrow may name a part drawn see-through; `samples/sample_render_guard.py`
+lifts a 25 % guard off a unit.
 
 A CUTAWAY takes a half or a quarter away: `"cut": {"planes": [{"point":
 [0, 0, 0], "normal": [1, 0, 0]}, {"point": [0, 0, 0], "normal": [0, -1,
@@ -731,7 +736,8 @@ samples/      sample_sheet.py: a sample part sheet through the real
               a notes block beside a widened title block, clear of the
               parts list's top rule (#87); sample_group_frames.py:
               framed units with control wires between them, and a
-              matrix on heavy wires (#92).
+              matrix on heavy wires (#92); sample_render_guard.py:
+              a see-through guard lifted off, seven labels (#91).
               Each
               writes the PDF it produces
 tools/        musa_plot: headless .musa -> PDF harness (paper, scale,

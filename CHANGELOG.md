@@ -5,6 +5,32 @@ All notable changes to this project. Versions follow
 when the drawing output or the manifest format gains something, the patch
 number for fixes.
 
+## v0.49.0 — 2026-12-17
+
+A render label is never placed where the check fails it.
+
+### Fixed
+
+- **The label placer and the layout check disagreed**
+  ([#91](https://github.com/MusaCAD/fabrication_pipeline/issues/91)).
+  Labels were placed too close on one line, stacked too tight, or with
+  their words across a leader drawn before them, and the sheet was then
+  refused. The placer now puts each spot to the layout check itself and
+  passes over one it finds anything wrong with; a label left with no
+  spot is placed first on another pass. One that still has none is
+  reported as unplaced and not drawn.
+- **An arrow on a see-through part** was refused as starting on a part
+  nobody can see. It starts where that part is seen on its own.
+
+### Added
+
+- `samples/sample_render_guard.py`.
+
+### Upgrading
+
+No manifest change. Run `python3 src/shaded.py` again before `/draw` for
+a sheet with an arrow on a see-through part.
+
 ## v0.48.0 — 2026-12-17
 
 A group frame no longer reads as a wire.

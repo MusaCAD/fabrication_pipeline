@@ -946,6 +946,17 @@ co-author line to git commits.
   label whose anchor the reader cannot see is `label-anchor-hidden` on
   the finished sheet (`ctx._extra_faults`, which sheet_layout_check
   adds to what it reads off the file), so /export refuses it.
+  A SPOT THE FINISHED SHEET WOULD FAIL IS NOT A SPOT (issue #91): the
+  ladder had tests of its own, which were not the check's, so it stood
+  two labels 3.18 mm apart on one line where the check asks for 3.72,
+  stacked two 0.88 mm apart, and put a label's words across a leader
+  drawn before it. render_labels now puts every spot the ladder likes to
+  layout_check itself, with what is already on the picture, and passes
+  over one it finds anything wrong with. A label left with none goes
+  FIRST on the next pass (LABEL_PASSES) and the pass that leaves the
+  fewest is kept; one no pass can place is `label-unplaced` and NOT
+  drawn. Further rings and angles (LABEL_MORE_*) are tried only where
+  the plain ladder has nothing.
   THE PICTURE IS AN UNDERLAY: musa_plot paints a `--stamp` OVER the ink
   (the part sheets' pictorial is opaque, and a leader under it is
   `leader-hidden`), so tools/musa_plot.cpp gained `--underlay`, painted
@@ -967,7 +978,12 @@ co-author line to git commits.
   reversed, through the picture's own camera. Parts that move along ONE
   axis (a stack, a pin in a bore) would put every arrow on one line, so
   an arrow that would lie along one already placed starts elsewhere
-  across its part's width (shaded._along_uv). /draw (render_arrows)
+  across its part's width (shaded._along_uv). A part drawn SEE-THROUGH
+  is in sight for its arrow as it is for its label (issue #91): the pass
+  that leaves see-through parts out has no pixel of a guard in plain
+  view, so its arrow was refused as hidden. It starts where the guard
+  alone is seen, so it cannot read as the arrow of a part showing
+  through. /draw (render_arrows)
   draws each as a line with a filled head at the home end, BEFORE the
   labels, which then keep off them (a leader may not cross one, and
   words may not stand on one), and hands them to the layout check as
