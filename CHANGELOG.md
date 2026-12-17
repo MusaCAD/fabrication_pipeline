@@ -5,6 +5,31 @@ All notable changes to this project. Versions follow
 when the drawing output or the manifest format gains something, the patch
 number for fixes.
 
+## v0.46.0 — 2026-12-17
+
+A title-block field stays inside its own cell.
+
+### Fixed
+
+- **A long description ran out of its title-block cell, and no check
+  saw it**
+  ([#80](https://github.com/MusaCAD/fabrication_pipeline/issues/80)).
+  Every field the sheet fills is measured against the cell the
+  template's own rules draw round it; its text steps down to fit, to no
+  less than 70 % of the template's height, and a field that does not
+  fit even then fails the sheet naming the field and how many lines the
+  cell holds — at /draw (refused by /export), at the lock
+  (`manifest.titleblock_problems`) and in the layout check, which now
+  reads every filled field back against its cell
+  (`titleblock-field-overflows-cell`). A three-line description now
+  prints, all of it, inside the DESCRIPTION cell.
+- `samples/sample_titleblock.py`.
+
+### Upgrading
+
+No manifest change. A sheet whose title-block text ran out of its cell
+now steps that text down, or fails naming the field: shorten it.
+
 ## v0.45.0 — 2026-12-17
 
 Cutaway renders.

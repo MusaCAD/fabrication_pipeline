@@ -1935,6 +1935,24 @@ co-author line to git commits.
   text is wider than the box the template drew for it is recorded per
   sheet (SheetContext.field_overflow) and /export refuses it, as it
   refuses a stamp that lands outside the sheet window.
+  A FIELD IN ITS OWN CELL (issue #80): a three-line description printed
+  its last line over the REF. DRG. NO. row below it and both checks
+  passed — the value check found the words, and the layout check never
+  read the title block, which is furniture. Every field the sheet FILLS
+  is now measured against the CELL the template's own rules draw round
+  it (mw.template_rules: its LINEs and the sides of its POLYLINEs, the
+  border included; mw.field_cell), and its text steps down until it
+  fits, no further than FIELD_FLOOR_FRAC of the template's own height
+  (mw.field_fit); a field that does not fit even there prints at the
+  floor and goes into SheetContext.field_overflow naming the field, the
+  cell and how many lines it holds, which /export refuses. The lock asks
+  the same question of every sheet of the set, in its own paper's title
+  block (manifest.titleblock_problems), and the layout check reads each
+  filled field's printed ink back against its cell
+  (SheetContext.field_cells -> `titleblock-field-overflows-cell`). A
+  field that fitted is the field it always was, byte for byte.
+  samples/sample_titleblock.py draws a three-line description on A3
+  landscape.
 - Layout quality (hard, enforced in draw.py + qa-checker): view group
   centered horizontally and vertically balanced in the drawing area; ZERO
   overlaps (dim text vs geometry, dim vs dim, leaders vs views) and ZERO

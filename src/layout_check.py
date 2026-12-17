@@ -565,7 +565,8 @@ SYMBOL_KINDS = ("POLYLINE", "CIRCLE", "ARC", "HATCH")
 def check_sheet(musa_text: str, draw_area, unit_mm=1.0, table_band=None,
                 where="", boxes=(), blocks=(), furniture=(),
                 cells=(), details=(), labels=(),
-                ink_area=None, wires=None, units=()) -> list[dict]:
+                ink_area=None, wires=None, units=(),
+                fields=()) -> list[dict]:
     """Every layout fault this sheet carries.
 
     `draw_area` is the sheet's own drawing area and `unit_mm` how many
@@ -776,6 +777,32 @@ def check_sheet(musa_text: str, draw_area, unit_mm=1.0, table_band=None,
     # against everything else on the finished sheet
     if wires is not None:
         _check_wires(wires, units, texts, u, unit_mm, add)
+
+    # 0t. A TITLE-BLOCK FIELD OVER ITS OWN CELL (issue #80): the text
+    # the sheet wrote into a field, read back against the cell the
+    # template's rules draw round it. The title block is furniture, so
+    # nothing above reads it — and a three-line description printed over
+    # the REF. DRG. NO. row with both checks green.
+    slop = u(CELL_SLOP_MM)
+    for name, cell in fields:
+        for r in recs:
+            if r.kind != "MTEXT":
+                continue
+            x, y = r.nums[0], r.nums[1]
+            if not (cell[0] - 1e-6 <= x <= cell[2] + 1e-6
+                    and cell[1] - 1e-6 <= y <= cell[3] + 1e-6):
+                continue
+            ink = text_ink(r)
+            if ink is None:
+                continue
+            over = max(cell[0] - ink[0], ink[2] - cell[2],
+                       cell[1] - ink[1], ink[3] - cell[3])
+            if over > slop:
+                add("titleblock-field-overflows-cell",
+                    f"the title block's {name!r} field prints "
+                    f"{over * unit_mm:.1f} printed mm past its own cell, "
+                    "over the field beside it: "
+                    f"{unescape(r.content).strip()[:60]!r}")
 
     # 0b. a parts-table cell printed wider than its own column (#48)
     for r in recs:

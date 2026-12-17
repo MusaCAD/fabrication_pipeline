@@ -713,7 +713,9 @@ samples/      sample_sheet.py: a sample part sheet through the real
               sample_render_labels.py: labels with leaders and a
               marking (#86); sample_render_explode.py: an exploded
               view with motion arrows (#84); sample_render_cutaway.py:
-              a quarter cut away, the pin kept whole (#85).
+              a quarter cut away, the pin kept whole (#85);
+              sample_titleblock.py: a three-line description held in
+              its own title-block cell (#80).
               Each
               writes the PDF it produces
 tools/        musa_plot: headless .musa -> PDF harness (paper, scale,

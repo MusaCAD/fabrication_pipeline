@@ -11401,6 +11401,7 @@ def sheet_layout_check(ctx, path: Path, waivers=None):
         details=getattr(ctx, "_detail_circles", ()),
         labels=getattr(ctx, "_own_labels", ()),
         ink_area=getattr(ctx, "_ink_area", None),
+        fields=getattr(ctx, "field_cells", ()),
         wires=getattr(ctx, "_wires", None),
         units=getattr(ctx, "_units", ()))
     # what the ENGINE knows about the sheet and the file cannot say: a

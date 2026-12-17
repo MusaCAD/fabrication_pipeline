@@ -1198,6 +1198,59 @@ def set_problems(m: dict) -> list[str]:
     return out
 
 
+def titleblock_problems(m: dict) -> list[str]:
+    """A title-block field the sheet fills that its CELL cannot hold
+    (issue #80): a three-line description in a DESCRIPTION cell that
+    holds three lines with its heading printed over the row below, and
+    both checks passed. Read as the sheet will print it — the field's own
+    words, in the cell the template's rules draw round it, stepped down
+    to the floor the sheet may step it to — on every sheet of the set,
+    in its own paper's title block."""
+    import draw
+    out = []
+    sheets = [(p.get("file") or p.get("part_id"), p)
+              for p in m.get("parts", []) if p.get("sheet", True)]
+    asm = m.get("assembly_sheet") or {}
+    if asm and asm.get("enabled", True):
+        sheets.append(("assembly_sheet", asm))
+    for i, spec in enumerate(m.get("sub_assembly_sheets") or []):
+        if isinstance(spec, dict):
+            sheets.append((f"sub_assembly_sheets[{i}]", spec))
+    for spec in diagram.sheets(m):
+        sheets.append((f"diagram sheet {spec.get('drg_no', '?')}", spec))
+    for spec in render.sheets(m):
+        sheets.append((f"render sheet {spec.get('drg_no', '?')}", spec))
+    for who, spec in sheets:
+        if not (spec.get("description") or spec.get("drg_no")):
+            continue
+        tpl, problem = draw.sheet_template(m, spec)
+        if problem:
+            continue                           # paper_problems says so
+        try:
+            path = mw.resolve_template(tpl) if tpl else None
+            recs = mw.parse_template(path)
+        except Exception:                      # noqa: BLE001 — reported
+            continue
+        sheet = dict(spec, scale=spec.get("scale") or "1:1",
+                     description=str(spec.get("description") or ""),
+                     drg_no=str(spec.get("drg_no") or ""))
+        reps = draw.titleblock_replacements(m, sheet)
+        rules = mw.template_rules(recs)
+        for r in recs:
+            if r.kind != "MTEXT":
+                continue
+            plain = (r.content or "").replace("\\n", "\n") \
+                .replace("\\\\", "\\")
+            new = reps.get(plain)
+            if not new or new == plain:
+                continue
+            cell = mw.field_cell(rules, r.nums[0], r.nums[1])
+            _h, prob = mw.field_fit(r, new, cell)
+            if prob:
+                out.append(f"{who}: {prob}")
+    return out
+
+
 def paper_problems(m: dict) -> list[str]:
     """Per-sheet paper (issue #10): the paper must be one the harness is
     measured for, and the manifest must name a template for it — a sheet
@@ -1411,6 +1464,7 @@ def lock(draft_path: Path) -> None:
     problems += thin_feature_problems(m)
     problems += quantity_problems(m)
     problems += paper_problems(m)
+    problems += titleblock_problems(m)
     problems += glyph_problems(m)
     problems += assembly_sheet_problems(m)
     problems += set_problems(m)

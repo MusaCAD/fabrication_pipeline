@@ -685,6 +685,99 @@ def parse_template(path: Path | None = None) -> list[TemplateRecord]:
     return recs
 
 
+# ---------------------------------------------- title-block cells (#80)
+
+FIELD_FLOOR_FRAC = 0.7     # a title-block field steps its text down no
+                           # further than this share of the template's own
+FIELD_SLOP = 0.5           # template units a field's ink may touch a rule
+
+
+def template_rules(recs) -> tuple[list, list]:
+    """The title block's own rules, as (horizontal [(x0, x1, y)],
+    vertical [(y0, y1, x)]) in template units — LINEs and the sides of
+    POLYLINEs alike, since the border is one."""
+    hs, vs = [], []
+
+    def add(a, b):
+        if abs(a[1] - b[1]) < 1e-6 and abs(a[0] - b[0]) > 1e-6:
+            hs.append((min(a[0], b[0]), max(a[0], b[0]), a[1]))
+        elif abs(a[0] - b[0]) < 1e-6 and abs(a[1] - b[1]) > 1e-6:
+            vs.append((min(a[1], b[1]), max(a[1], b[1]), a[0]))
+
+    for r in recs:
+        if r.kind == "LINE":
+            add((r.nums[0], r.nums[1]), (r.nums[2], r.nums[3]))
+        elif r.kind == "POLYLINE":
+            pts = list(zip(r.nums[0::2], r.nums[1::2]))
+            segs = list(zip(pts, pts[1:]))
+            if r.extra.get("closed") and len(pts) > 2:
+                segs.append((pts[-1], pts[0]))
+            for a, b in segs:
+                add(a, b)
+    return hs, vs
+
+
+def field_cell(rules, x, y, tol=1e-6):
+    """The cell the template's own rules draw round a point, in template
+    units, or None where a side has no rule (the field is not in a
+    cell)."""
+    hs, vs = rules
+    below = [h[2] for h in hs if h[0] - tol <= x <= h[1] + tol
+             and h[2] < y - tol]
+    above = [h[2] for h in hs if h[0] - tol <= x <= h[1] + tol
+             and h[2] > y + tol]
+    left = [v[2] for v in vs if v[0] - tol <= y <= v[1] + tol
+            and v[2] < x - tol]
+    right = [v[2] for v in vs if v[0] - tol <= y <= v[1] + tol
+             and v[2] > x + tol]
+    if not (below and above and left and right):
+        return None
+    return (max(left), max(below), min(right), min(above))
+
+
+def _field_ink(r, plain: str, h: float):
+    """A template field's ink, in template units, at text height h."""
+    return mtext_ink((r.nums[0], r.nums[1]), plain.split("\n"), h,
+                     attach=r.extra["attach"], width=0.0,
+                     rotation=r.nums[4], width_factor=r.nums[5],
+                     line_spacing=r.nums[6])
+
+
+def field_fit(r, plain: str, cell):
+    """(the text height a field prints at, a problem or None) — the
+    template's own height where the text fits its cell, else the largest
+    height down to FIELD_FLOOR_FRAC of it that does, else the floor and
+    the problem, naming the cell and how many lines it holds (issue
+    #80). A field outside a cell fits by definition."""
+    h0 = r.nums[3]
+    if cell is None:
+        return h0, None
+
+    def fits(h):
+        ink = _field_ink(r, plain, h)
+        return (ink[0] >= cell[0] - FIELD_SLOP and ink[2] <= cell[2]
+                + FIELD_SLOP and ink[1] >= cell[1] - FIELD_SLOP
+                and ink[3] <= cell[3] + FIELD_SLOP)
+
+    if fits(h0):
+        return h0, None
+    k = 0.95
+    while k >= FIELD_FLOOR_FRAC - 1e-9:
+        if fits(h0 * k):
+            return h0 * k, None
+        k -= 0.05
+    lines = plain.split("\n")
+    pitch = h0 * FIELD_FLOOR_FRAC * MTEXT_LINE_SPACING
+    room = int(max(0.0, (cell[3] - cell[1])) // pitch) if pitch else 0
+    first = lines[0].strip() or lines[-1].strip()
+    return h0 * FIELD_FLOOR_FRAC, (
+        f"the {first[:24]!r} field prints {len(lines)} line(s), the "
+        f"widest {max(glyph_ink_w(ln, h0 * FIELD_FLOOR_FRAC) for ln in lines):.0f} "
+        f"wide, in a cell {cell[2] - cell[0]:.0f} x {cell[3] - cell[1]:.0f} "
+        f"that holds {room} line(s) even at {int(FIELD_FLOOR_FRAC * 100)} % "
+        "of its text height — shorten it or put fewer lines in it")
+
+
 class SheetContext:
     """One drawing sheet: template scaled by t = s0*den/num into mm space,
     part geometry placed full-size (real mm), plotted at --scale num:den.
@@ -810,8 +903,14 @@ class SheetContext:
         # a field whose text is wider than the box the template drew for
         # it prints through its own rule (issue #15)
         self.field_overflow: list[str] = []
+        # and every field the sheet fills, by the CELL its rules draw
+        # round it (issue #80): the layout check reads the printed ink
+        # back against it
+        self.field_cells: list = []
+        recs = parse_template(self.template)
+        rules = template_rules(recs)
         mark = len(self.entities)
-        for r in parse_template(self.template):
+        for r in recs:
             pr = r.props
             if r.kind == "LINE":
                 a = (self.tx(r.nums[0]), self.ty(r.nums[1]))
@@ -851,8 +950,26 @@ class SheetContext:
                             self.field_overflow.append(
                                 f"{part[:28]!r} is {ink:.0f} wide in a "
                                 f"{box_w:.0f} box")
+                th = r.nums[3]
+                if plain != (content.replace("\\n", "\n")
+                             .replace("\\\\", "\\")):
+                    # A FIELD THE SHEET FILLED (issue #80): measured
+                    # against the cell its own rules draw, its text steps
+                    # down to fit, and fails the sheet where even the
+                    # floor will not hold it — a three-line description
+                    # printed over the REF. DRG. NO. row below it, and
+                    # both checks passed
+                    cell = field_cell(rules, r.nums[0], r.nums[1])
+                    th, problem = field_fit(r, plain, cell)
+                    if problem:
+                        self.field_overflow.append(problem)
+                    if cell is not None:
+                        self.field_cells.append((
+                            plain.split("\n")[0].strip()[:24] or "field",
+                            (self.tx(cell[0]), self.ty(cell[1]),
+                             self.tx(cell[2]), self.ty(cell[3]))))
                 px, py = self.tx(r.nums[0]), self.ty(r.nums[1])
-                self.add(mtext((px, py), plain, r.nums[3] * self.t,
+                self.add(mtext((px, py), plain, th * self.t,
                                width=r.nums[2] * self.t, rotation=r.nums[4],
                                width_factor=r.nums[5], line_spacing=r.nums[6],
                                attach=r.extra["attach"], font=r.font, props=pr))
