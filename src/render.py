@@ -83,6 +83,8 @@ COLOURS = {                    # the few names a manifest may use
     "copper": "#b8733a", "brass": "#c9a43b", "rubber": "#3a3a3a",
 }
 DEFAULT_COLOUR = "#9aa4b0"
+CUT_COLOUR = "#f1b0a8"          # a cutaway's cut faces (issue #85): the
+                                # pale red a sectioned face is shaded
 MATCH_KEYS = ("part", "instance", "model")
 
 TITLE_MM = 5.0             # the sheet's own heading
@@ -143,7 +145,27 @@ def scene(raw: dict) -> dict:
                     if isinstance(e, dict)]
     s["arrows"] = [dict(a) for a in raw.get("arrows") or []
                    if isinstance(a, dict)]
+    # A CUTAWAY (issue #85): one plane takes half away, two a quarter
+    c = raw.get("cut")
+    if isinstance(c, dict) and c.get("planes"):
+        s["cut"] = {"planes": [{"point": [float(v) for v in p["point"]],
+                                "normal": [float(v) for v in p["normal"]]}
+                               for p in c["planes"]],
+                    "not_cut": [dict(e) for e in c.get("not_cut") or []
+                                if isinstance(e, dict)],
+                    "colour": colour_hex(c.get("colour", CUT_COLOUR))
+                    or CUT_COLOUR}
+    else:
+        s.pop("cut", None)
     return s
+
+
+def kept_whole(sc: dict, inst: dict) -> bool:
+    """Whether a cutaway leaves this part instance WHOLE (issue #85): a
+    pin, a screw, a shaft — what a drawn section does not cut along its
+    length either (`not_cut`)."""
+    c = sc.get("cut") or {}
+    return any(matches(e, inst) for e in c.get("not_cut") or [])
 
 
 def explode_shift(sc: dict, inst: dict) -> tuple:
@@ -242,7 +264,13 @@ def matches(entry: dict, inst: dict) -> bool:
 
 def look(sc: dict, inst: dict) -> dict:
     """The colour and opacity this part instance is drawn in: the first
-    colours entry that names it, else the scene's default."""
+    colours entry that names it, else the scene's default. A CUT FACE of
+    a cutaway (issue #85) is the cut's own colour, solid, whatever the
+    part's: it is the one thing on the picture that shows where the
+    material was taken away."""
+    if inst.get("cut_face"):
+        return {"colour": (sc.get("cut") or {}).get("colour", CUT_COLOUR),
+                "opacity": 1.0}
     for e in sc.get("colours") or []:
         if matches(e, inst):
             col = colour_hex(e.get("colour")) or sc["default"]["colour"]
@@ -495,6 +523,33 @@ def scene_problems(m: dict, sc: dict, at: str) -> list[str]:
             out.append(f"{at}: arrow {j + 1} is for a part no explode "
                        "entry moves — an arrow from where it is to where "
                        "it is shows nothing")
+    cut = sc.get("cut")
+    if cut is not None:
+        if not isinstance(cut, dict):
+            out.append(f'{at}: "cut" must be an object')
+        else:
+            planes = cut.get("planes")
+            if not isinstance(planes, list) or len(planes) not in (1, 2):
+                out.append(f'{at}: a cut states one plane (half taken '
+                           'away) or two (a quarter) — "planes": '
+                           "[{point, normal}]")
+                planes = planes if isinstance(planes, list) else []
+            for j, pl in enumerate(planes):
+                if not isinstance(pl, dict) or not vec3(pl.get("point")) \
+                        or not vec3(pl.get("normal")) or not any(
+                            abs(float(v)) > 1e-9
+                            for v in pl.get("normal")):
+                    out.append(f"{at}: cut plane {j + 1} states a point "
+                               "and a normal, [x, y, z] each, the normal "
+                               "pointing at the side taken away")
+            for e in cut.get("not_cut") or []:
+                if not isinstance(e, dict) or not any(k in e
+                                                      for k in MATCH_KEYS):
+                    out.append(f"{at}: a not_cut entry names no part — "
+                               'state "part", "instance" or "model"')
+            if "colour" in cut and colour_hex(cut["colour"]) is None:
+                out.append(f'{at}: cut colour {cut["colour"]!r} — '
+                           '"#rrggbb" or a colour name')
     for e in sc.get("colours") or []:
         if isinstance(e, dict) and not any(k in e for k in MATCH_KEYS):
             out.append(f"{at}: a colours entry names no part — state "

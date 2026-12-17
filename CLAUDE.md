@@ -961,6 +961,27 @@ co-author line to git commits.
   and one stating both points and a part.
   samples/sample_render_explode.py draws a three-part stack assembled
   and, beside it, exploded along Z with two arrows.
+  AND A CUTAWAY (issue #85): a scene's `cut` is {planes: [{point,
+  normal}], not_cut: [part|instance|model], colour} — ONE plane takes
+  half the article away, TWO a quarter (only where both sides meet);
+  each normal points at the side taken away. src/fc_scene.py builds the
+  removal solid inside FreeCAD (one big box standing on each plane,
+  their common part with two) and CUTS every instance with it except
+  the ones `not_cut` names (render.kept_whole — pins, screws, shafts
+  stay whole, as a drawn section leaves them), using render.py's own
+  matcher so the render and the cut name a part the same way. Each cut
+  instance's faces lying on a cut plane are meshed APART from the rest
+  of it and listed in the scene's index as a `cut_face` entry of the
+  same instance — one mesh with both would have the solid's own face
+  and the cut face fighting for the same pixels — and render.look draws
+  every cut face in the cut's own colour (CUT_COLOUR, a pale red, the
+  shade a sectioned face is given, kept out of render.COLOURS so it
+  never reads as one more part), solid. A part a cut takes away
+  entirely is left out. Labels, arrows and the framing read the cut
+  parts as drawn. The lock asks for one or two planes, each a point and
+  a non-zero normal, a not_cut entry that names a part and a colour it
+  can draw. samples/sample_render_cutaway.py shows the turned sleeve
+  whole and with a quarter cut away, the pin left whole.
 - A SHEET WITH NO MODEL BEHIND IT (issue #63): a set sometimes has to
   explain a SYSTEM rather than a part — a block diagram for review, a flow
   overview at the front of a set, a wiring scheme. Every sheet this

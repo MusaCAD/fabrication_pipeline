@@ -659,6 +659,14 @@ from the part the way, and as far, as it moves to go home (or `{"from":
 the sheet's own ink: the labels keep off them and the layout check
 reads them. `samples/sample_render_explode.py` explodes a stack along Z.
 
+A CUTAWAY takes a half or a quarter away: `"cut": {"planes": [{"point":
+[0, 0, 0], "normal": [1, 0, 0]}, {"point": [0, 0, 0], "normal": [0, -1,
+0]}], "not_cut": [{"part": "pin"}]}` — one plane for a half, two for a
+quarter, each normal pointing at the side taken away. The parts
+`not_cut` names stay whole, as in a drawn section, and the cut faces are
+drawn in a colour of their own. `samples/sample_render_cutaway.py`
+shows a sleeve with a quarter removed and its pin whole.
+
 ## Requirements
 
 | Component | Notes |
@@ -704,7 +712,8 @@ samples/      sample_sheet.py: a sample part sheet through the real
               a render sheet built from real assemblies (#83);
               sample_render_labels.py: labels with leaders and a
               marking (#86); sample_render_explode.py: an exploded
-              view with motion arrows (#84).
+              view with motion arrows (#84); sample_render_cutaway.py:
+              a quarter cut away, the pin kept whole (#85).
               Each
               writes the PDF it produces
 tools/        musa_plot: headless .musa -> PDF harness (paper, scale,

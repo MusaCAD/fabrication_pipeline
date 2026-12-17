@@ -5,6 +5,23 @@ All notable changes to this project. Versions follow
 when the drawing output or the manifest format gains something, the patch
 number for fixes.
 
+## v0.45.0 — 2026-12-17
+
+Cutaway renders.
+
+### Added
+
+- **A cutaway on a render scene**
+  ([#85](https://github.com/MusaCAD/fabrication_pipeline/issues/85)).
+  `cut` states one plane (half taken away) or two (a quarter), each a
+  point and a normal pointing at the side removed, `not_cut` the parts
+  kept whole and an optional colour. FreeCAD cuts every other instance
+  (`src/fc_scene.py`) and meshes each one's cut faces apart, so they are
+  drawn in the cut's own colour without fighting the solid's own faces.
+  The lock checks the planes, the not_cut entries and the colour.
+- `samples/sample_render_cutaway.py`: a flanged sleeve with a quarter
+  removed and its pin left whole.
+
 ## v0.44.0 — 2026-12-17
 
 Exploded views with motion arrows.

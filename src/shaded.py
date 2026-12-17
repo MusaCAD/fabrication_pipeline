@@ -114,6 +114,7 @@ def scene_jobs(m: dict, out_dir: Path = RENDER_DIR) -> list[dict]:
                 "key": render.stem(spec, k), "out_dir": str(out_dir),
                 "models": [dict(md, document=str(render.document_path(
                     m, md["document"]))) for md in sc["models"]],
+                "cut": sc.get("cut"),
                 "size": render.pixels(box, geom["mm"]), "scene": sc})
     return jobs
 
@@ -406,7 +407,8 @@ def render_sheets(m: dict, out_dir: Path = RENDER_DIR) -> list[Path]:
         return []
     out_dir.mkdir(parents=True, exist_ok=True)
     out = run_freecad(FC_SCENE, *[{k: v for k, v in j.items()
-                                   if k in ("key", "out_dir", "models")}
+                                   if k in ("key", "out_dir", "models",
+                                            "cut")}
                                   for j in jobs], timeout=900)
     if out.count("SCENE_OK") != len(jobs):
         die(f"scene export incomplete:\n{out[-1500:]}")
