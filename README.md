@@ -611,6 +611,38 @@ crossing carries no dot: a dot is 03-02-01, a connection of conductors,
 which a matrix does not have until it is operated.
 `samples/sample_symbols.py` draws all 26 and an 11 x 3 matrix.
 
+## Render sheets
+
+A 3D picture as a sheet of its own, on the project's title block and in
+the print set, with every part in its own colour:
+
+```json
+"render_sheets": [{
+  "drg_no": "RES-XX-REN-01", "description": "TEST UNIT\nHOW IT WORKS",
+  "paper": "A3L", "title": "THE TEST UNIT",
+  "scenes": [{
+    "caption": "THE UNIT UNDER ITS GUARD",
+    "models": [{"id": "U", "document": "unit.FCStd"},
+               {"id": "T", "document": "turned.FCStd", "offset": [150, 0, 0]}],
+    "camera": {"view": "iso"},
+    "default": {"colour": "grey"},
+    "colours": [{"part": "post", "colour": "#c8352a"},
+                {"instance": "GUARD*", "colour": "steel", "opacity": 0.25},
+                {"model": "T", "colour": "green"}]
+  }]
+}]
+```
+
+A scene shows one or more documents, each moved by its own `offset`; the
+`camera` is a named view (iso, front, back, left, right, top, bottom —
+FreeCAD's own, Z up) or an `azimuth` and `elevation` in degrees, with a
+`zoom`; the first `colours` entry that names a part (by its file, its
+instance path or label, or its model) gives its colour and opacity.
+Scenes stand side by side. The pictures are made BEFORE `/draw` with
+`python3 src/shaded.py`, each at exactly the shape of its box on the
+sheet, and the camera is saved with them; `/draw` lays the sheet out and
+`/export` stamps them. `samples/sample_render.py` runs the whole of it.
+
 ## Requirements
 
 | Component | Notes |
@@ -652,7 +684,8 @@ samples/      sample_sheet.py: a sample part sheet through the real
               sample_wire_lanes.py: wires to a matrix's rows, each in
               a lane of its own, read by the layout check (#82);
               sample_local_zones.py: zones inside a broken-out
-              region (#81).
+              region (#81); sample_render.py + make_render_model.py:
+              a render sheet built from real assemblies (#83).
               Each
               writes the PDF it produces
 tools/        musa_plot: headless .musa -> PDF harness (paper, scale,

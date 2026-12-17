@@ -5,6 +5,38 @@ All notable changes to this project. Versions follow
 when the drawing output or the manifest format gains something, the patch
 number for fixes.
 
+## v0.42.0 — 2026-12-17
+
+A 3D picture as a sheet of its own.
+
+### Added
+
+- **Render sheets**
+  ([#83](https://github.com/MusaCAD/fabrication_pipeline/issues/83)).
+  A top-level `render_sheets` list: each a sheet on the project's title
+  block and paper (SCALE: NTS), with a title, notes and one or more
+  SCENES side by side. A scene states its models (part or assembly
+  documents, each with an id and an offset, so two assemblies stand side
+  by side), its camera (a named view in FreeCAD's sense, or azimuth and
+  elevation, and a zoom; parallel projection) and its colours — first
+  match wins, by part file, instance path or label, or model, each with
+  an opacity, so a guard can be drawn see-through. The scene format is
+  documented in `src/render.py` and README, and is all manifest.
+- `src/shaded.py` renders the scenes before `/draw`: FreeCAD meshes every
+  part instance to its own STL (`src/fc_scene.py`), pyvista renders each
+  scene at exactly the shape of its box with the camera framed from the
+  scene's bounds, and the camera is saved beside the picture so the
+  sheet can project a 3D point onto it. `/draw` refuses a missing or
+  stale picture; `/export` stamps every picture; the value check reads
+  the title, captions, notes and title block; the lock checks the format
+  and keeps #79's numbering rule.
+- `samples/sample_render.py` and `samples/make_render_model.py`.
+
+### Upgrading
+
+Nothing changes for an existing manifest. To add a render sheet, state
+`render_sheets`, run `python3 src/shaded.py`, then `/draw` and `/export`.
+
 ## v0.41.0 — 2026-12-17
 
 A zone inside a broken-out region can be drawn.

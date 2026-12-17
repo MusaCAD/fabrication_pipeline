@@ -405,6 +405,37 @@ def stated_diagram_values(spec: dict) -> list[dict]:
     return out
 
 
+def stated_render_values(spec: dict) -> list[dict]:
+    """Every value a RENDER sheet states (issue #83): its title, each
+    scene's caption, its notes and its title block. A picture has no
+    words of its own to read back, so these are all there is."""
+    import render
+    out = []
+
+    def add(kind, text, where=""):
+        t = shown(text)
+        if t and t != "None":
+            out.append({"kind": kind, "text": t, "where": where})
+
+    for text in render.claims(spec):
+        add("render label", text)
+    for note in spec.get("fab_notes") or []:
+        add("note", note)
+    add("title block", spec.get("description"), "description")
+    add("title block", spec.get("drg_no"), "drg_no")
+    add("title block", "SCALE : NTS", "scale")
+    of = diagram.sheet_of_pair(spec.get("sheet_of")) or (1, 1)
+    add("title block", f"SHEET {of[0]} OF {of[1]}", "sheet")
+    return out
+
+
+def check_render(spec: dict, musa_text: str,
+                 template_texts=()) -> list[dict]:
+    """Compare a render sheet with what the manifest states."""
+    return check_sheet({}, {}, musa_text, (), None, template_texts,
+                       claims=stated_render_values(spec))
+
+
 def check_diagram(spec: dict, musa_text: str,
                   template_texts=()) -> list[dict]:
     """Compare a diagram sheet with what the manifest states. It carries

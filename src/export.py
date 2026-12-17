@@ -151,6 +151,13 @@ def main() -> None:
                 die(f"{sheet['drg_no']}: shaded pictorial missing: {png} "
                     "(run: python3 src/shaded.py)")
         extra = []
+        # a RENDER sheet's pictures (issue #83), each in its own box
+        for st in sheet.get("stamps") or []:
+            png = Path(st["png"])
+            if not png.exists():
+                die(f"{sheet['drg_no']}: render missing: {png} "
+                    "(run: python3 src/shaded.py)")
+            extra.append((str(png), *st["rect"]))
         lg = sheet.get("logo")
         if lg:
             if not Path(lg["png"]).exists():

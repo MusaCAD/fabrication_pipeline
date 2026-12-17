@@ -19,6 +19,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import diagram
+import render
 import judge
 from common import (MANIFESTS_DIR, REPORTS_DIR, STANDARD_SCALES,
                     analysis_for, die, read_json, write_json)
@@ -1218,6 +1219,8 @@ def paper_problems(m: dict) -> list[str]:
     # sheet of the set and prints on the set's own title block
     for spec in diagram.sheets(m):
         sheets.append((f"diagram sheet {spec.get('drg_no', '?')}", spec))
+    for spec in render.sheets(m):
+        sheets.append((f"render sheet {spec.get('drg_no', '?')}", spec))
     for who, spec in sheets:
         want = draw.sheet_paper(spec)
         if want is None:
@@ -1412,6 +1415,7 @@ def lock(draft_path: Path) -> None:
     problems += assembly_sheet_problems(m)
     problems += set_problems(m)
     problems += diagram.problems(m)
+    problems += render.problems(m)
     if m.get("template"):
         problems += mw.template_problems(m["template"])
     asm = m.get("assembly_sheet") or {}
@@ -1436,6 +1440,8 @@ def lock(draft_path: Path) -> None:
         kinds.append(f"{len(m['sub_assembly_sheets'])} sub-assembly sheets")
     if diagram.sheets(m):
         kinds.append(f"{len(diagram.sheets(m))} diagram sheets")
+    if render.sheets(m):
+        kinds.append(f"{len(render.sheets(m))} render sheets")
     print(f"LOCKED -> {out}  ({' + '.join(kinds) or 'nothing'}"
           + (f"; {bought} bought-out, parts-table only)" if bought else ")"))
 

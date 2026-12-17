@@ -6,7 +6,10 @@ Run pipeline stage 4 (drawing generation):
 
 1. Require manifests/manifest.json with "locked": true — else stop and point
    the user to /finalise.
-2. Run `python3 src/draw.py`. It:
+2. If the manifest has `render_sheets`, run `python3 src/shaded.py` FIRST:
+   it renders every scene at the exact shape of its box on the sheet and
+   saves its camera, and /draw refuses a picture that is missing or stale.
+   Then run `python3 src/draw.py`. It:
    - projects each part headlessly in FreeCAD (front view + full section per
      the manifest; HLR visible/hidden edges; section cut faces for hatching);
    - composes one .musa sheet per part on templates/template.musa:

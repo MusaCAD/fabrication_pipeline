@@ -854,6 +854,57 @@ co-author line to git commits.
   the sheet of one of its sub-assemblies, and the only lever was
   `"pictorial": false` on every entry. A missing render fails at
   /export, as a part sheet's does.
+- A RENDER SHEET (issue #83): a concept or review package leads with 3D
+  pictures of how an assembly works, on the same title block and in the
+  same print set as its drawings. Top-level `render_sheets` is a LIST of
+  them, each `{drg_no, description, paper, sheet_of, title, fab_notes,
+  scenes}`, and each SCENE `{caption, models, camera, default, colours}`
+  — the whole scene stated in the manifest, no code:
+  - `models`: one or more documents (a part or an assembly, relative to
+    model_dir or absolute), each with an `id` and an `offset` [x, y, z]
+    in mm, so two assemblies can stand side by side in one picture;
+  - `camera`: a named `view` (iso, front, back, left, right, top,
+    bottom — FreeCAD's own sense, Z up, "front" looking along +Y) or
+    `azimuth` (in the XY plane from +X towards +Y) and `elevation`, in
+    degrees, plus `zoom` (1 = fit). The projection is PARALLEL, so a
+    picture has no perspective a reader could take for a dimension;
+  - `colours`: [{part|instance|model, colour, opacity}], FIRST MATCH
+    WINS — `part` is the part FILE (stem, with or without .FCStd),
+    `instance` the instance path or label (globs allowed), `model` the
+    scene's own id, and they may be combined; `default` takes the rest.
+    A colour is "#rrggbb", "#rgb" or one of render.COLOURS; opacity 0..1
+    (0.25 = a see-through guard, drawn with depth peeling so it lies in
+    the right order with what is behind it).
+  THE PICTURES ARE MADE BEFORE /draw: src/shaded.py (render_sheets)
+  works out each scene's BOX from the sheet alone (draw.render_geometry
+  -> render.layout: the title at the top, the scenes side by side at one
+  height, each caption under its picture, the notes' own room kept at
+  the bottom), has FreeCAD mesh every PART INSTANCE of every model to an
+  STL of its own in top-assembly coordinates plus its model's offset
+  (src/fc_scene.py, through fc_tree, with an index of path, label, file,
+  model and bbox), and renders each scene with pyvista at EXACTLY its
+  box's shape (render.pixels, PX_PER_MM), so the picture is never
+  stretched or letterboxed. The camera is FRAMED FROM THE BOUNDS
+  (render.frame: a parallel camera whose half-height fits the scene at
+  FILL), not measured off the pixels, and is written beside the picture
+  (`<key>.camera.json`), so the sheet can project a 3D point onto the
+  picture with the same arithmetic (render.image_point) — which is what
+  labels, arrows and an exploded view's motion need. /draw
+  (build_render_sheet) refuses a picture that is missing or was
+  rendered for a box the sheet no longer has, draws a thin frame round
+  each box, the title and the captions, places the notes, and records
+  the pictures as `stamps` in sheets.json; /export stamps every one.
+  SCALE reads NTS. The value check reads the title, the captions, the
+  notes and the title block (verify.check_render); the layout check
+  takes the picture boxes as furniture. The lock (render.problems) asks
+  for a number and a description, scenes, models that exist, a view and
+  angles it knows, colours and opacities it can draw, a colours entry
+  that names a part and a model the scene has, and keeps issue #79's
+  numbering rule: render sheets share a number only as the sheets of
+  one drawing, and never a model sheet's or a diagram sheet's.
+  samples/sample_render.py builds real assemblies, locks, renders,
+  draws and exports two scenes side by side — the unit under a 25 %
+  guard, and two assemblies placed apart from a stated azimuth.
 - A SHEET WITH NO MODEL BEHIND IT (issue #63): a set sometimes has to
   explain a SYSTEM rather than a part — a block diagram for review, a flow
   overview at the front of a set, a wiring scheme. Every sheet this
@@ -1837,7 +1888,8 @@ co-author line to git commits.
 | 1 analyse | /analyse <dir> | src/analyse.py (+fc_analyse.py in FreeCAD) | reports/analysis.json+.md |
 | 2 judge | /judge | src/judge.py | reports/judgement.json+.md |
 | 3 finalise | /finalise | src/manifest.py propose/lock (interactive) | manifests/manifest.json (locked) |
-| 4 draw | /draw | src/draw.py (+fc_project.py in FreeCAD, src/diagram.py + src/symbols.py for diagram sheets) | output/musa/*.musa + sheets.json |
+| 3b render | (before /draw, render sheets) | src/shaded.py (+fc_scene.py in FreeCAD, src/render.py, pyvista) | output/work/render/*.png + *.camera.json |
+| 4 draw | /draw | src/draw.py (+fc_project.py in FreeCAD, src/diagram.py + src/symbols.py for diagram sheets, src/render.py for render sheets) | output/musa/*.musa + sheets.json |
 | 4b values | (inside /draw) | src/verify.py (+ src/stroke_font.py) | sheets.json "values" per sheet |
 | 4c layout | (inside /draw) | src/layout_check.py | sheets.json "layout_faults" per sheet |
 | 5 export | /export | src/export.py → tools/bin/musa_plot, pdfunite | output/pdf/*.pdf + print_set.pdf |

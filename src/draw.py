@@ -27,6 +27,7 @@ from common import (MANIFESTS_DIR, MUSA_PLOT, OUTPUT_MUSA_DIR,
                     SCRATCH_DIR, analysis_for, die, dump_dims, paper_key,
                     png_size, read_json, run_freecad, today, write_json)
 import diagram
+import render
 import fc_tree
 import layout_check
 import musa_writer as mw
@@ -11055,6 +11056,118 @@ def build_diagram_sheet(m: dict, spec: dict):
     return ctx, replaced, layout.report(), meta
 
 
+# --------------------------------------------------- render sheets (#83)
+
+RENDER_DIR = SCRATCH_DIR / "render"
+
+
+def render_notes_h(ctx, spec) -> float:
+    """The room the notes ask for at the bottom of a render sheet: its
+    lines at the notes' own height and wrap, so the pictures leave it."""
+    notes = spec.get("fab_notes") or []
+    if not notes:
+        return 0.0
+    h = ctx.mm(NOTES_HEIGHTS[0])
+    limit = max(16, int((ctx.draw_area[2] - ctx.draw_area[0])
+                        / (0.62 * h)) - 6)
+    lines = 1 + sum(len(_wrap(re.sub(r"^\d+\.\s*", "", str(t)), limit))
+                    for t in notes)
+    return lines * 1.55 * h + ctx.mm(6.0)
+
+
+def render_geometry(m: dict, spec: dict) -> dict:
+    """Where a render sheet's pictures go (issue #83): the boxes, the
+    title's anchor and the sheet units' millimetre, worked out from the
+    sheet alone — so src/shaded.py renders each picture at exactly the
+    shape the sheet will stamp it in, and /draw lays the sheet out round
+    the same boxes."""
+    sheet = dict(spec, scale="1:1", scale_label="NTS")
+    ctx = sheet_context(m, sheet, 1, 1)
+    geom, problem = render.layout(spec, ctx.draw_area, ctx.mm,
+                                  render_notes_h(ctx, spec))
+    if problem:
+        die(f"{spec.get('drg_no')}: {problem}")
+    geom["mm"] = ctx.mm
+    return geom
+
+
+def build_render_sheet(m: dict, spec: dict, render_dir: Path = None):
+    """One RENDER sheet (issue #83): (ctx, replaced fields, layout report,
+    meta).
+
+    Its pictures are made BEFORE the sheet (src/shaded.py), at exactly
+    the shape of their boxes, and stamped into them by /export; the sheet
+    itself carries the title block (SCALE: NTS), an optional title, a
+    thin frame round each picture with its caption under it, and the
+    notes — all of it placed and checked like any other sheet's text."""
+    render_dir = Path(render_dir or RENDER_DIR)
+    sheet = dict(spec, scale="1:1", scale_label="NTS")
+    ctx = sheet_context(m, sheet, 1, 1)
+    ctx.dimstyles = sheet_dimstyles(ctx)
+    layout = Layout(ctx)
+    replaced = ctx.add_template(titleblock_replacements(m, sheet),
+                                positional=rev_row_positional(m, spec, ctx))
+    ctx.entities += mw.date_records(ctx, today())
+    who = str(spec.get("drg_no") or "render")
+    geom, problem = render.layout(spec, ctx.draw_area, ctx.mm,
+                                  render_notes_h(ctx, spec))
+    if problem:
+        die(f"{who}: {problem}")
+    meta = {"scenes": 0, "captions": 0, "title": False}
+    title = str(spec.get("title") or "").strip()
+    if title:
+        h = ctx.mm(render.TITLE_MM)
+        at = geom["title_at"]
+        ctx.entities.append(mw.mtext(at, title, h, attach=1,
+                                     props=mw.P_ANNO))
+        ink = mw.mtext_ink(at, [title], h, attach=1)
+        layout.claim(ink, "render-title", "anno")
+        layout.labels.append((ink, title))
+        meta["title"] = True
+    stamps, boxes = [], []
+    for k, (sc, (box, cap_at)) in enumerate(zip(spec["scenes"],
+                                                geom["boxes"])):
+        key = render.stem(spec, k)
+        png = render_dir / f"{key}.png"
+        size = png_size(png) if png.exists() else None
+        if size is None:
+            die(f"{who}: the picture of scene {k + 1} is not rendered — "
+                f"run python3 src/shaded.py first ({png})")
+        want = render.pixels(box, ctx.mm)
+        if tuple(size) != tuple(want):
+            die(f"{who}: the picture of scene {k + 1} was rendered "
+                f"{size[0]} x {size[1]} px for a box that now asks for "
+                f"{want[0]} x {want[1]} — the sheet changed since; run "
+                "python3 src/shaded.py again")
+        ctx.entities.append(mw.polyline(
+            [(box[0], box[1]), (box[2], box[1]), (box[2], box[3]),
+             (box[0], box[3])], closed=True, props=mw.P))
+        layout.claim(box, f"render-scene-{k + 1}", "reserved")
+        stamps.append({"png": str(png),
+                       "rect": [box[0], box[1], box[2] - box[0],
+                                box[3] - box[1]]})
+        boxes.append(box)
+        meta["scenes"] += 1
+        cap = str(sc.get("caption") or "").strip()
+        if cap:
+            h = ctx.mm(render.CAPTION_MM)
+            ctx.entities.append(mw.mtext(cap_at, cap, h, attach=1,
+                                         props=mw.P_ANNO))
+            ink = mw.mtext_ink(cap_at, [cap], h, attach=1)
+            layout.claim(ink, f"render-caption-{k + 1}", "anno")
+            layout.labels.append((ink, cap))
+            meta["captions"] += 1
+    notes = spec.get("fab_notes") or []
+    if notes:
+        ctx.entities += place_notes(ctx, layout, notes, 0.0)
+    ctx._stamps = stamps
+    ctx._boxes = boxes
+    ctx._stamp_rect = None
+    ctx._own_labels = list(layout.labels)
+    ctx.furniture = list(getattr(ctx, "furniture", []))
+    return ctx, replaced, layout.report(), meta
+
+
 def sheet_layout_check(ctx, path: Path, waivers=None):
     """Read a finished sheet back and report what it LOOKS like (issue
     #22). Returns (live faults, waived, warnings)."""
@@ -11062,7 +11175,7 @@ def sheet_layout_check(ctx, path: Path, waivers=None):
     found = layout_check.check_sheet(
         path.read_text(), ctx.sheet_area, ctx.num / ctx.den,
         table_band=getattr(ctx, "_table_band", None),
-        boxes=[box] if box else (),
+        boxes=list(getattr(ctx, "_boxes", None) or ([box] if box else ())),
         blocks=getattr(ctx, "blocks", ()),
         furniture=getattr(ctx, "furniture", ()),
         cells=getattr(ctx, "_table_cells", ()),
@@ -11094,15 +11207,16 @@ def main() -> None:
     # states parts or an assembly is read exactly as before.
     m.setdefault("parts", [])
     diagrams = diagram.sheets(m)
+    renders = render.sheets(m)
     # an assembly sheet switched off draws nothing, so it asks for no
     # model either: a manifest of diagrams that carries one is still a
     # manifest of diagrams
     asm_on = (m.get("assembly_sheet") or {}).get("enabled", True) \
         if m.get("assembly_sheet") else False
     has_model = bool(m["parts"] or asm_on or m.get("sub_assembly_sheets"))
-    if not (has_model or diagrams):
-        die("the manifest draws nothing: no parts, no assembly sheet and no "
-            "diagram sheets")
+    if not (has_model or diagrams or renders):
+        die("the manifest draws nothing: no parts, no assembly sheet, no "
+            "diagram sheets and no render sheets")
     analysis = {"assembly": {}, "parts": []}
     if has_model:
         # the analysis this manifest was made from: a drawing set has one
@@ -11336,6 +11450,47 @@ def main() -> None:
               + f"({meta['blocks']} blocks, {meta['connectors']} "
                 f"connectors, {meta['panels']} panels, "
                 f"{meta['groups']} groups)")
+    # the RENDER sheets (issue #83): a 3D picture as a sheet of its own.
+    # Its pictures are made before /draw (src/shaded.py), at exactly the
+    # shape of their boxes, and stamped by /export.
+    for spec in renders:
+        ctx, replaced, lay, meta = build_render_sheet(m, spec)
+        drg = spec["drg_no"]
+        si, sn = diagram.sheet_of_pair(spec.get("sheet_of")) or (1, 1)
+        stem = drg if si == 1 else f"{drg}_{si}"
+        shown = drg if sn == 1 else f"{drg} SH{si}"
+        out = OUTPUT_MUSA_DIR / f"{stem}.musa"
+        out.write_text(ctx.render())
+        lay_live, lay_waived, lay_warn = sheet_layout_check(
+            ctx, out, spec.get("layout_waivers") or m.get("layout_waivers"))
+        layout_findings += [f"{shown}: {ln}"
+                            for ln in layout_check.report(lay_live)]
+        layout_warnings += [f"{shown}: {ln}"
+                            for ln in layout_check.report(lay_warn)]
+        values = verify.check_render(spec, out.read_text(), tpl_texts)
+        live, done = verify.waived(
+            values, spec.get("value_waivers") or m.get("value_waivers"))
+        value_findings += [f"{shown}: {ln}" for ln in verify.report(live)]
+        sheets.append({
+            **({"sheet_of": [si, sn]} if sn > 1 else {}),
+            "file": str(out), "drg_no": drg, "kind": "render",
+            "description": spec["description"],
+            "scale": "1:1", "scale_label": "NTS",
+            "window": ctx.window, "paper": ctx.paper,
+            "orientation": ctx.orientation,
+            "layout_faults": lay_live, "layout_waived": lay_waived,
+            "layout_warnings": lay_warn,
+            "template_problems": list(getattr(ctx, "field_overflow", [])),
+            "replaced_fields": replaced, "layout": lay,
+            "values": live, "values_waived": done,
+            "stamps": ctx._stamps, "render_report": meta,
+            "logo": ctx.logo_stamp()})
+        if lay["unresolved"]:
+            problems.append(f"{shown}: {lay['unresolved']}")
+        engine_faults += [f"{shown}: {f}" for f in lay.get("faults") or []]
+        print(f"render: {out.name}  {ctx.paper} {ctx.orientation}  "
+              + (f"SHEET {si} OF {sn}  " if sn > 1 else "")
+              + f"({meta['scenes']} scene(s))")
     # the value check, per assembly DRAWING: each sheet of the set states
     # its own values and is read against them (issue #46), its own
     # continuation sheets read together with it
