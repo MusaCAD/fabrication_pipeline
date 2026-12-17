@@ -5,6 +5,50 @@ All notable changes to this project. Versions follow
 when the drawing output or the manifest format gains something, the patch
 number for fixes.
 
+## v0.47.0 — 2026-12-17
+
+Words print where they were placed again.
+
+### Fixed
+
+- **A notes block printed on the parts list's top rule, and the layout
+  check passed it**
+  ([#87](https://github.com/MusaCAD/fabrication_pipeline/issues/87)).
+  The cause was wider than the notes: MusaCAD now measures an MTEXT
+  block as AutoCAD does — from the cap top of its first line to the
+  baseline of its last — so a bottom-attached line sits ON its anchor
+  and a middle-attached one is centred on it. The pipeline still
+  modelled the old layout, so with a harness built against current
+  MusaCAD every bottom-attached label printed two thirds of a letter
+  lower than it had been placed and claimed, and every middle-attached
+  one a third of a letter lower: the notes block on the rule, a
+  matrix's row names on the wires they name, balloon numbers and frame
+  cells off centre. `mtext_ink` now models the current layout, the hand
+  coded lifts are gone (the notes, a table's title, a callout's stacked
+  lines, a detail's letter, the multipole pole count, a matrix's row
+  and column names, `cell_text`), and the shallow descenders (Q , $ _ |)
+  are counted.
+- The layout check reads a word the drawing prints against the title
+  block, the parts table and the revision table: one within 0.5 mm of
+  them is `text-on-furniture`, naming the words. It used to drop any
+  word lying on the furniture as the furniture's own.
+
+### Added
+
+- `musa_plot --dump-mtext`: each MTEXT's real ink from MusaCAD's own
+  layout (`common.dump_mtext`). `tests/test_mtext_layout.py` holds the
+  pipeline's text model to it for every attachment, line count and
+  turn, so the next layout change in MusaCAD fails a test instead of
+  printing words on a rule.
+- `samples/sample_notes_furniture.py`.
+
+### Upgrading
+
+**Rebuild the harness** (`tools/build.sh`): the pipeline now models
+MusaCAD's current text layout, which a harness built before MusaCAD
+bdf02a5 (2026-12-16) does not draw. Sheets redraw with their labels
+where the engine placed them; no manifest change.
+
 ## v0.46.0 — 2026-12-17
 
 A title-block field stays inside its own cell.

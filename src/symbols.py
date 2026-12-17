@@ -175,14 +175,23 @@ def _plug_socket():
             {"a": (-LEAD - r, 0.0), "b": (LEAD + r, 0.0)}, [])
 
 
+# how far over its own line a matrix ROW's name stands, in modules: the
+# baseline 1.25 mm over the conductor's centre, which clears half the
+# heaviest common signal line (0.6 mm) and the clearance any word keeps
+# from a wire (diagram.WIRE_TEXT_CLEAR_MM)
+ROW_NAME_LIFT = 0.5
+
+
 def _multipole(ways=6):
     """03-03-08 Multipole plug and socket, single-line representation:
     the plug-and-socket symbol on one line, with an oblique stroke across
     the lead and the number of poles above it."""
     prims, ports, _t = _plug_socket()
     prims += [seg((-LEAD - 0.6, -0.5), (-LEAD + 0.1, 0.5))]
-    # the count stands above the oblique stroke, clear of the arc
-    return (prims, ports, [(-LEAD - 0.25, 0.65, str(int(ways)), 0.9, 7)])
+    # the count stands above the oblique stroke, clear of the arc: its
+    # BASELINE is the anchor of a bottom attachment (MusaCAD bdf02a5), so
+    # it is set 0.4 of a module over the stroke's top (issue #87)
+    return (prims, ports, [(-LEAD - 0.25, 0.9, str(int(ways)), 0.9, 7)])
 
 
 def _link(form=2):
@@ -555,8 +564,12 @@ def matrix(spec: dict, m: float) -> dict:
         # ABOVE the line a wire arrives along, just short of its terminal
         # (issue #82): beside the terminal, on the line, every wire to a
         # row ran straight through the row's own name (attach 8 =
-        # bottom-right)
-        texts.append((-w / 2.0 - pitch - r - 0.2, y + 0.1, name, th, 8, 0.0))
+        # bottom-right). A bottom attachment puts the BASELINE on its
+        # anchor (MusaCAD bdf02a5), so the anchor is ROW_NAME_LIFT over the
+        # line — at 0.1, as it was written for the old layout, the name sat
+        # on the very wire it names (issues #87, #92)
+        texts.append((-w / 2.0 - pitch - r - 0.2, y + ROW_NAME_LIFT, name,
+                      th, 8, 0.0))
         ports[f"row:{name}"] = (-w / 2.0 - pitch - r, y)
         dirs[f"row:{name}"] = (-1.0, 0.0)
     for j, name in enumerate(cols):
@@ -575,7 +588,11 @@ def matrix(spec: dict, m: float) -> dict:
             texts.append((x + 0.4, -h / 2.0 - pitch - r - 0.3, name, th,
                           0, 0.0))
         else:
-            texts.append((x + 0.4 + th * 0.85, -h / 2.0 - pitch - r - 0.4,
+            # a middle attachment is centred on its point (MusaCAD
+            # bdf02a5): turned a quarter, half the cap height either side
+            # of it, so the point stands half a letter right of the
+            # 0.4-module clearance from its own wire
+            texts.append((x + 0.4 + th * 0.5, -h / 2.0 - pitch - r - 0.4,
                           name, th, 5, math.pi / 2.0))
         ports[f"col:{name}"] = (x, -h / 2.0 - pitch - r)
         dirs[f"col:{name}"] = (0.0, -1.0)

@@ -159,6 +159,12 @@ CELL_SLOP_MM = 0.15
 # given (issue #68): a line ON the sheet's border merges with it, so the
 # box it belongs to loses the side it is drawn with
 BORDER_CLEAR_MM = 1.0
+# how near the title block, the parts table or the revision table a word
+# the drawing prints may come (issue #87): a notes block placed in the
+# room a widened title block leaves had its last line ON the parts list's
+# top rule, and its column divider ran up into the words — read through
+# as a strike-out, or as one more line of the table
+FURNITURE_TEXT_CLEAR_MM = 0.5
 CROWD_MM = 0.8          # two annotations closer than this read as one
 # ... and so do two closer than this FRACTION of their height, whatever
 # the sheet's text size: the lines of one callout's own stack stand 0.8
@@ -746,6 +752,41 @@ def check_sheet(musa_text: str, draw_area, unit_mm=1.0, table_band=None,
                 f"the drawing is drawn into {name}: ink{whose} at "
                 f"{worst[0][0] * unit_mm:.0f}, {worst[0][1] * unit_mm:.0f} mm "
                 f"reaches {deepest * unit_mm:.1f} printed mm into it")
+
+    # 0b. THE DRAWING'S OWN WORDS ON THE FURNITURE (issue #87). Every
+    # text check below drops a word lying on a block as the furniture's
+    # own, which is right for the title block's fields and the table's
+    # cells and wrong for a note the engine put there: a notes block's
+    # last line printed on the parts list's top rule and the sheet passed.
+    # The pipeline's own records are known (`furniture`), so any OTHER
+    # word that reaches within FURNITURE_TEXT_CLEAR_MM of a block is the
+    # drawing's, standing on the furniture.
+    own_text = {(r.kind, tuple(r.nums), r.content)
+                for r in (parse("\n".join(furniture)) if furniture else ())
+                if r.kind in TEXT_KINDS}
+    clear_t = u(FURNITURE_TEXT_CLEAR_MM)
+    for r in recs:
+        if r.kind not in TEXT_KINDS \
+                or (r.kind, tuple(r.nums), r.content) in own_text:
+            continue
+        ink = text_ink(r)
+        if ink is None:
+            continue
+        for name, rect in ((("the parts table", table_band),)
+                           + tuple(("the " + n, b) for n, b in blocks)):
+            if rect is None or not overlaps(ink, rect, clear_t):
+                continue
+            words = unescape(r.content).replace("\n", " ").strip()
+            gap = max(rect[1] - ink[3], ink[1] - rect[3],
+                      rect[0] - ink[2], ink[0] - rect[2])
+            how = (f"{gap * unit_mm:.2f} mm from it" if gap * unit_mm >= 0.01
+                   else "touching it" if gap * unit_mm > -0.01
+                   else f"{-gap * unit_mm:.2f} printed mm into it")
+            add("text-on-furniture",
+                f"the text {words[:40]!r} stands on {name}: its ink is "
+                f"{how}, under the {FURNITURE_TEXT_CLEAR_MM} mm a word "
+                "keeps from the title block's own lines")
+            break
 
     # 0a. THE DRAWING'S OWN INK ON THE BORDER (issue #68). A diagram's
     # boxes are spread over the room the sheet gives them, and that room

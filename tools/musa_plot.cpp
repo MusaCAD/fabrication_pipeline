@@ -28,6 +28,10 @@
 //                                       only way to check what a sheet really reads
 //                                       -- e.g. an enlarged DETAIL view, whose style
 //                                       carries DIMLFAC)
+//     --dump-mtext                      print one line per MTEXT with the INK MusaCAD's
+//                                       own layout_mtext draws for it (the AABB of its
+//                                       glyph strokes), then exit without plotting --
+//                                       what the pipeline's mtext_ink must agree with
 //
 // Prints one "[musa_plot] ..." summary line with the EFFECTIVE mm-per-unit and paper
 // geometry so the pipeline can record/verify the true plotted scale.
@@ -56,6 +60,7 @@
 #include "musacad/core/io/native_format.hpp"
 #include "musacad/core/native_kernel_2d.hpp"
 #include "musacad/core/scene_snapshot.hpp"
+#include "musacad/core/text/mtext.hpp"
 #include "musacad/ui/plot.hpp"
 
 using namespace musacad;
@@ -89,6 +94,7 @@ struct Options {
     double min_lw_mm = 0.0;   // floor for hairline strokes (stroke-font
                               // text plots at 0 width upstream)
     bool dump_dims = false;   // report dimension labels instead of plotting
+    bool dump_mtext = false;  // report each MTEXT's drawn ink instead of plotting
 };
 
 // Local copy of ui::paint_plot (musa_cad/src/ui/plot.cpp, LGPL-3.0) with one
@@ -219,7 +225,7 @@ void usage() {
                  "  [--scale fit|<N>:<D>] [--window minx,miny,maxx,maxy] [--dpi <n>]\n"
                  "  [--style none|mono|gray] [--no-center] [--offset x,y] [--no-lineweights]\n"
                  "  [--stamp png,x,y,w,h] [--underlay png,x,y,w,h]\n"
-                 "  [--dump-dims]\n");
+                 "  [--dump-dims] [--dump-mtext]\n");
 }
 
 bool parse_paper(const std::string& s, Options& o) {
@@ -350,6 +356,8 @@ bool parse_args(int argc, char** argv, Options& o) {
             o.underlays.push_back(st);
         } else if (a == "--dump-dims") {
             o.dump_dims = true;
+        } else if (a == "--dump-mtext") {
+            o.dump_mtext = true;
         } else {
             std::fprintf(stderr, "[musa_plot] unknown argument '%s'\n", a.c_str());
             return false;
@@ -414,6 +422,43 @@ int main(int argc, char** argv) {
             ++n;
         }
         std::printf("[musa_plot] dims %zu <- %s\n", n, o.in_path.c_str());
+        return 0;
+    }
+
+    if (o.dump_mtext) {
+        // Where each MTEXT's glyphs really are, laid out by MusaCAD's own
+        // code (text/mtext.cpp layout_mtext, as scene_snapshot.cpp calls
+        // it). The pipeline places and claims text by a MODEL of that
+        // layout (musa_writer.mtext_ink); when MusaCAD's layout changes,
+        // the model has to follow, and this is how a test sees it.
+        const auto& arena = store.mtexts();
+        std::size_t n = 0;
+        for (std::uint32_t i = 0; i < arena.slot_count(); ++i) {
+            if (!arena.alive(i)) {
+                continue;
+            }
+            const core::MTextData& m = arena.data()[i];
+            const core::text::MTextLayout lay = core::text::layout_mtext(
+                m.text, store.string_of(m.text), nullptr, store.font_name(m.text.font));
+            double x0 = 1e300, y0 = 1e300, x1 = -1e300, y1 = -1e300;
+            for (const core::Vec2& v : lay.segments) {
+                x0 = std::min(x0, v.x); y0 = std::min(y0, v.y);
+                x1 = std::max(x1, v.x); y1 = std::max(y1, v.y);
+            }
+            for (const core::Vec2& v : lay.fills) {
+                x0 = std::min(x0, v.x); y0 = std::min(y0, v.y);
+                x1 = std::max(x1, v.x); y1 = std::max(y1, v.y);
+            }
+            if (x0 > x1) {
+                x0 = y0 = x1 = y1 = 0.0;
+            }
+            std::printf("[musa_plot] mtext %zu pos=%.6f,%.6f h=%.6f attach=%d lines=%d "
+                        "ink=%.6f,%.6f,%.6f,%.6f\n",
+                        n, m.text.pos.x, m.text.pos.y, m.text.height,
+                        static_cast<int>(m.text.attach), lay.line_count, x0, y0, x1, y1);
+            ++n;
+        }
+        std::printf("[musa_plot] mtexts %zu <- %s\n", n, o.in_path.c_str());
         return 0;
     }
 

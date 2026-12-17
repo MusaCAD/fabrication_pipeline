@@ -678,6 +678,10 @@ shows a sleeve with a quarter removed and its pin whole.
 | Python 3.12 + pyvista/VTK + Pillow | shaded pictorials (offscreen), calibration tooling |
 
 Build the plot harness once: `tools/build.sh` → `tools/bin/musa_plot`.
+Rebuild it after every MusaCAD pull: the pipeline places every word by a
+model of MusaCAD's own text layout, and `tests/test_mtext_layout.py` asks
+the harness (`--dump-mtext`) where the ink really is, so a change in
+MusaCAD shows up as a failing test rather than as words printed on a rule.
 
 ## Layout
 
@@ -715,7 +719,9 @@ samples/      sample_sheet.py: a sample part sheet through the real
               view with motion arrows (#84); sample_render_cutaway.py:
               a quarter cut away, the pin kept whole (#85);
               sample_titleblock.py: a three-line description held in
-              its own title-block cell (#80).
+              its own title-block cell (#80); sample_notes_furniture.py:
+              a notes block beside a widened title block, clear of the
+              parts list's top rule (#87).
               Each
               writes the PDF it produces
 tools/        musa_plot: headless .musa -> PDF harness (paper, scale,
@@ -796,7 +802,9 @@ another callout than the one it belongs to or on that callout's own
 line, a callout column so
 narrow the note comes out one word a line, a section hatch with no line
 of its own inside its boundary, text outside the drawing area
-or on the title block, and — as a warning — two leaders running together
+or on the title block, a word the drawing prints within half a millimetre
+of the title block, the parts table or the revision table (a notes block
+whose last line sat on the parts list's top rule), and — as a warning — two leaders running together
 closer than 2 mm. Each finding names the leader, and a balloon by its own
 number, so one crossing can be waived without waiving the kind. Each
 names the dimension it crosses, by what that dimension measures.

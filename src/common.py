@@ -295,6 +295,41 @@ def dump_dims(musa_file: Path) -> list[dict]:
     return dims
 
 
+def dump_mtext(musa_file: Path) -> list[dict]:
+    """Every MTEXT on a sheet with the INK MusaCAD's own layout draws for
+    it (musa_plot --dump-mtext, which calls layout_mtext as the plot path
+    does): pos, h, attach, the number of lines and the AABB of its glyph
+    strokes.
+
+    The pipeline places and claims every word by a MODEL of that layout
+    (musa_writer.mtext_ink). When MusaCAD changed how it measures a block
+    (bdf02a5, 2026-12-16) the model did not follow, and every bottom- and
+    middle-attached label printed lower than it had been placed — a notes
+    block on the parts list's rule, a matrix's row names on their wires —
+    while both checks, reading the same model, passed them (issue #87).
+    This is how a test holds the model to the engine."""
+    env = dict(os.environ)
+    env["QT_QPA_PLATFORM"] = "offscreen"
+    proc = subprocess.run([str(MUSA_PLOT), "--file", str(musa_file),
+                           os.devnull, "--dump-mtext"],
+                          capture_output=True, text=True, env=env)
+    if proc.returncode != 0:
+        raise RuntimeError(f"musa_plot --dump-mtext failed:\n{proc.stdout}\n"
+                           f"{proc.stderr}")
+    out = []
+    for line in proc.stdout.splitlines():
+        if not line.startswith("[musa_plot] mtext "):
+            continue
+        toks = line[len("[musa_plot] mtext "):].split()
+        d: dict = {"index": int(toks[0])}
+        for tok in toks[1:]:
+            k, _, v = tok.partition("=")
+            d[k] = ([float(x) for x in v.split(",")] if "," in v
+                    else float(v) if k == "h" else int(v))
+        out.append(d)
+    return out
+
+
 def write_json(path: Path, data) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data, indent=2, sort_keys=False) + "\n")

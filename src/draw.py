@@ -1846,8 +1846,10 @@ def detail_marker(ctx, layout, spec, parent_job, parent_off, sheet=None):
     # which mtext draws two thirds of a millimetre lower. So the fan was
     # tested against a box the letter is not in: it avoided rows the
     # letter does not spoil and took rows it does.
-    layout.labels.append((mw.mtext_ink((rect[0], rect[1]), [label], h,
-                                       attach=3), label))
+    # an attach=3 letter is centred on its point (MusaCAD bdf02a5), so the
+    # point is the middle of the box the ladder claimed for it (issue #87)
+    at = (rect[0], (rect[1] + rect[3]) / 2.0)
+    layout.labels.append((mw.mtext_ink(at, [label], h, attach=3), label))
     if tie:
         # from the circle's edge to the side of the letter it faces
         lx = min(max(cx, rect[0]), rect[2])
@@ -1855,8 +1857,7 @@ def detail_marker(ctx, layout, spec, parent_job, parent_off, sheet=None):
         ang = math.atan2(ly - cy, lx - cx)
         recs.append(mw.line((cx + r * math.cos(ang), cy + r * math.sin(ang)),
                             (lx, ly), mw.P_ANNO))
-    recs.append(mw.mtext((rect[0], rect[1]), label, h, attach=3,
-                         props=mw.P_ANNO))
+    recs.append(mw.mtext(at, label, h, attach=3, props=mw.P_ANNO))
     return recs
 
 
@@ -3750,7 +3751,7 @@ def place_callouts(ctx, layout, callouts, view_jobs, offs, reserve=None,
             for k, ln in enumerate(lines_):
                 if k == 0 and not sym0:
                     continue
-                cy_l = ky - k * lh
+                cy_l = ky - k * lh + h / 2.0      # this line's cap middle
                 tx = x1
                 if ln.get("sym"):
                     boxes.append((x1, cy_l - s / 2, x1 + s, cy_l + s / 2))
@@ -3904,7 +3905,12 @@ def place_callouts(ctx, layout, callouts, view_jobs, offs, reserve=None,
             for k, ln in enumerate(lines):
                 if k == 0 and not first_sym:
                     continue
-                cy_l = knee[1] - k * lh
+                # line k's BASELINE sits k pitches under the knee, as the
+                # leader's own label sits on it; an attach=3 line is
+                # centred on its point (MusaCAD bdf02a5), so the point is
+                # the middle of its caps, and the symbol cell is centred
+                # there with it (issue #87)
+                cy_l = knee[1] - k * lh + h / 2.0
                 tx = x1
                 if ln.get("sym"):
                     recs.extend(mw.callout_sym(ln["sym"],
@@ -5670,10 +5676,14 @@ def place_notes(ctx, layout, notes, rows_h):
     _, spot, rows, h, lh = best
     layout.claim(spot, "notes-block")
     # the block is one attach=6 MTEXT per row at pitch lh: its INK runs from
-    # the bottom row's baseline to the top row's cap, and every row renders
-    # 0.667 h above its own anchor (mtext.cpp kSingleSpacing)
-    lift = (mw.MTEXT_LINE_SPACING - 1.0) * h
-    base = (spot[0], spot[1] - lift)
+    # the bottom row's baseline to the top row's cap, and a bottom-attached
+    # row puts its baseline ON its anchor (mtext.cpp, MusaCAD bdf02a5). The
+    # old 0.667 h lift modelled the layout before that, and once the
+    # harness followed it the block printed two thirds of a letter lower
+    # than its claim — on a widened sheet, onto the parts list's top rule
+    # (issue #87). The anchor is worked out from the ink model, so the
+    # block and its claim cannot drift apart again.
+    base = mw.mtext_anchor_for_ink(spot, h, attach=6)
     return [mw.mtext((base[0], base[1] + k * lh), t, h, attach=6)
             for k, t in enumerate(rows)]
 
@@ -5743,8 +5753,13 @@ def place_table(ctx, layout, title, headers, rows, rows_h, label,
             continue
         layout.claim(spot, label)
         x0, y0 = spot[0], spot[1]
-        out = [mw.mtext((x0, y0 + height - 1.7 * h), title, h, attach=6)]
         top = y0 + rh * (len(rows) + 1)
+        # the title's baseline 0.6 h over the grid's top rule, its caps
+        # inside the claim: a bottom-attached line sits ON its anchor
+        # (MusaCAD bdf02a5), so the anchor IS that baseline (issue #87)
+        out = [mw.mtext(mw.mtext_anchor_for_ink((x0, top + 0.6 * h), h,
+                                                attach=6),
+                        title, h, attach=6)]
         for k in range(len(rows) + 2):               # horizontal rules
             yy = top - k * rh
             out.append(mw.line((x0, yy), (x0 + width, yy)))

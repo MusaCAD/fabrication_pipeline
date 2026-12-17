@@ -150,6 +150,25 @@ co-author line to git commits.
   how an enlarged DETAIL view reads true millimetres — geometry at k times
   size, style at lfac = 1/k. musa_writer.dimunits() writes it; it must come
   AFTER the DIMSTYLE records (SheetContext.dimunits renders it there).
+- MTEXT IS MEASURED AS AUTOCAD MEASURES IT (issue #87, MusaCAD bdf02a5,
+  2026-12-16): a block's height runs from the cap top of its first line
+  to the baseline of its LAST — (n-1) * 5/3 h + h, mw.mtext_block_h — so
+  a BOTTOM attachment puts the last baseline ON its anchor and a MIDDLE
+  one the middle of that height. It used to carry a whole line gap under
+  the last line (bottom-attached text sat 0.667 h above its anchor,
+  middle 0.333 h), the pipeline modelled that, and once the harness was
+  rebuilt every such label printed lower than it was placed and claimed:
+  a notes block's last line on the parts list's top rule, a matrix's row
+  names on their wires, every balloon number a third of a letter low
+  (mw.MC_DY was the old fudge, now 0). mw.mtext_ink models the new
+  layout; mtext_anchor_for_ink turns an ink box into an anchor, so a
+  caller never hand-codes a lift; glyph_descent knows the shallow
+  descenders too (Q , $ _ | drop 1/6 h). `musa_plot --dump-mtext` prints
+  each MTEXT's real ink from layout_mtext itself (common.dump_mtext), and
+  tests/test_mtext_layout.py holds the model to it for every attachment,
+  line count and turn — REBUILD THE HARNESS after every musa_cad pull.
+  A LEADER's own label is a plain text run, not layout_mtext, and did
+  not move.
 - Angles in radians. `%%p` ±, `%%c` ⌀, `%%d` °. ANSI31 = section hatch.
 - THE CODES ARE EXPANDED AT THE FILE'S EDGE (issue #54, MusaCAD #164):
   MusaCAD runs a TEXT, an MTEXT, a LEADER and a dimension's OWN prefix
@@ -1855,6 +1874,14 @@ co-author line to git commits.
                                   leading of a callout's own stack is
                                   what two strangers need to read apart,
                                   and one pair is reported once.
+  AND A WORD ON THE FURNITURE (issue #87): every text test drops a word
+  lying on a title-block, parts-table or revision-table block as that
+  furniture's own, so a notes block placed in the room a widened title
+  block leaves printed its last line on the parts list's top rule and
+  passed. The pipeline's own records are known (SheetContext.furniture),
+  so any OTHER word whose ink comes within FURNITURE_TEXT_CLEAR_MM
+  (0.5 mm) of a block is `text-on-furniture`, naming the words and the
+  block.
   AND A DIAGRAM'S WIRES (issue #82): `wire-on-wire`, `wire-through-text`,
   `wire-across-unit` and `text-on-text`, read off the lines the engine
   names (see the diagram sheets above).

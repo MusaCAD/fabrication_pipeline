@@ -1276,14 +1276,19 @@ GLYPH_INK_X0, GLYPH_INK_X1 = 0.52 / 6.0, 0.52 * 5.0 / 6.0
 # core/text/stroke_font.cpp: cell(gx, gy) = (gx/6*kGlyphW, (gy-2)/6), so the
 # baseline is gy 2 and the lowercase descenders (g j p q y, which drop to
 # gy 0) reach 2/6 = 0.333 h BELOW it. Every ink box has to allow for that or
-# an annotation parked under a callout lands on its descender.
+# an annotation parked under a callout lands on its descender. A few
+# capitals and marks drop ONE grid row, 1/6 h — the tail of Q, the comma,
+# the dollar's bar, the underscore and the vertical bar (issue #87: the
+# last line of a notes block ends in a comma or names a QTY, and that
+# sixth of a letter is what touched the rule under it).
 GLYPH_DESCENT = 2.0 / 6.0
-_DESCENDERS = set("gjpqy")
+_DESCENDERS = {c: GLYPH_DESCENT for c in "gjpqy"}
+_DESCENDERS.update({c: 1.0 / 6.0 for c in "Q,$_|"})
 
 
 def glyph_descent(s: str, h: float) -> float:
     """How far this string's ink drops below the baseline."""
-    return GLYPH_DESCENT * h if any(c in _DESCENDERS for c in s) else 0.0
+    return max((_DESCENDERS.get(c, 0.0) for c in s), default=0.0) * h
 
 
 def glyph_ink_span(s: str, h: float):
@@ -1296,9 +1301,23 @@ def glyph_ink_span(s: str, h: float):
 
 
 # core/text/mtext.cpp kSingleSpacing: MTEXT baselines sit 5/3 of the cap
-# height apart, so even a ONE-line block is 1.667h tall — an attach=6 (bottom)
-# block therefore renders its glyphs 0.667h ABOVE the anchor, not on it.
+# height apart. The block's HEIGHT runs from the cap top of its first line
+# to the baseline of its last, as AutoCAD measures it (MusaCAD bdf02a5,
+# 2026-12-16): a bottom attachment puts the LAST BASELINE on the anchor and
+# a middle one the middle of that height. Before that commit the height
+# counted a full line gap after the last line, so a bottom-attached block
+# rendered 0.667h above its anchor and a middle one 0.333h above — and the
+# pipeline modelled that, so once the harness was rebuilt every such label
+# printed lower than the engine had placed and claimed it (issue #87: a
+# notes block's last line on the parts list's top rule).
 MTEXT_LINE_SPACING = 5.0 / 3.0
+
+
+def mtext_block_h(n_lines: int, h: float, line_spacing: float = 1.0) -> float:
+    """Height of an n-line block as layout_mtext measures it: the cap top
+    of the first line to the baseline of the last."""
+    pitch = h * MTEXT_LINE_SPACING * (line_spacing if line_spacing > 0 else 1.0)
+    return (max(n_lines, 1) - 1) * pitch + h
 
 
 def mtext_ink(pos, lines, h: float, *, attach: int = 0,
@@ -1307,7 +1326,7 @@ def mtext_ink(pos, lines, h: float, *, attach: int = 0,
     """AABB of the glyph ink mtext(pos, ..., attach=attach) will render.
 
     Mirrors core/text/mtext.cpp layout_mtext: line pitch 5/3 h, box height
-    n*pitch, the attachment point maps to (ax, ay) in a box spanning
+    (n-1)*pitch + h (mtext_block_h), the attachment point maps to (ax, ay) in a box spanning
     x 0..box_w and y -total_h..0, and line i's BASELINE is at
     -i*pitch - h. Model the ink, never the anchor — a claim built from the
     anchor alone is off by up to 1.67 h.
@@ -1319,7 +1338,7 @@ def mtext_ink(pos, lines, h: float, *, attach: int = 0,
     the engine placed afterwards knew where the words really were."""
     lines = list(lines) or [""]
     pitch = h * MTEXT_LINE_SPACING * (line_spacing if line_spacing > 0 else 1.0)
-    total_h = len(lines) * pitch
+    total_h = mtext_block_h(len(lines), h, line_spacing)
     adv = [glyph_w(s, h) * width_factor for s in lines]
     box_w = width if width > 0 else max(adv)
     col, row = attach % 3, attach // 3
@@ -1349,10 +1368,11 @@ def mtext_ink(pos, lines, h: float, *, attach: int = 0,
 def mtext_anchor_for_ink(rect, h: float, *, attach: int = 6,
                          line_spacing: float = 1.0):
     """Inverse of mtext_ink for the common left-justified cases: the pos that
-    lands a block's ink bottom-left at rect's bottom-left."""
-    pitch = h * MTEXT_LINE_SPACING * (line_spacing if line_spacing > 0 else 1.0)
+    lands a ONE-LINE block's ink bottom-left at rect's bottom-left: a
+    bottom attachment puts the baseline on the anchor, a top one the cap
+    top, a middle one the middle of the cap height."""
     row = attach // 3
-    lift = (pitch - h) if row == 2 else (-h if row == 0 else (pitch - h) / 2.0)
+    lift = 0.0 if row == 2 else (-h if row == 0 else -h / 2.0)
     return (rect[0], rect[1] - lift)
 
 
@@ -1518,11 +1538,17 @@ def notes_block(pos, notes, h: float, title: str = "NOTES:"):
     return recs, w, (len(lines_txt) + 1) * lh
 
 
-# MusaCAD's MTEXT middle-center anchor centers the line BOX (trailing
-# advance + descender allowance included), so glyphs render low-left of the
-# geometric anchor. Empirically calibrated compensation (center_test.musa):
+# MusaCAD's MTEXT middle-center anchor centers the line BOX, whose width
+# carries the trailing advance, so glyphs render a little left of the
+# geometric anchor: MC_DX puts them back (center_test.musa). Vertically the
+# box used to carry a whole line gap under the last line, so a middle
+# attachment rendered a third of a letter HIGH and MC_DY was -0.33 h to
+# pull it down. MusaCAD bdf02a5 (2026-12-16) measures the box from the cap
+# top to the last baseline, so a one-line block is centred on its point
+# and the compensation would now print every balloon number, frame cell
+# and datum letter a third of a letter LOW (issue #87).
 MC_DX = 0.05   # x h
-MC_DY = -0.33  # x h
+MC_DY = 0.0    # x h
 
 
 def cell_text(center, s: str, h: float, props: str = P) -> str:

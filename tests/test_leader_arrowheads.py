@@ -460,6 +460,10 @@ class DimensionInkOnTextTest(unittest.TestCase):
     GRAZE_DIM = mw.dim(0, (142.95, 446.74), (142.95, 295.74),
                        (111.17, 371.24))
     BIG_AREA = (0.0, 0.0, 1000.0, 1000.0)
+    # the sheet was drawn when a bottom-attached line rendered 2/3 of its
+    # height above its anchor; it sits ON the anchor now (issue #87), so
+    # the letter is put back where that sheet printed it
+    LIFT = 8.0 * 2.0 / 3.0
 
     def test_a_line_grazing_the_top_of_a_letter_is_not(self):
         """The real one. The line is INSIDE the glyph box — the letter is
@@ -467,7 +471,7 @@ class DimensionInkOnTextTest(unittest.TestCase):
         glyph: an "A" has nothing up there but its apex. A check that
         reports this reports every sheet."""
         text = sheet(self.GRAZE_DIM,
-                     mw.mtext((126.07, 433.99), "A", 8.0, attach=7))
+                     mw.mtext((126.07, 433.99 + self.LIFT), "A", 8.0, attach=7))
         self.assertEqual(of_kind(lc.check_sheet(text, self.BIG_AREA, 0.5),
                                  "ink-on-text"), [])
 
@@ -475,7 +479,7 @@ class DimensionInkOnTextTest(unittest.TestCase):
         """Lower the label by half its height and the line runs through
         the middle of the glyph."""
         text = sheet(self.GRAZE_DIM,
-                     mw.mtext((126.07, 437.4), "A", 8.0, attach=7))
+                     mw.mtext((126.07, 437.4 + self.LIFT), "A", 8.0, attach=7))
         hit = of_kind(lc.check_sheet(text, self.BIG_AREA, 0.5),
                       "ink-on-text")
         self.assertTrue(hit)

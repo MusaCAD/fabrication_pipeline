@@ -444,8 +444,10 @@ class TheCaptionIsNotARoadTest(SheetFixture):
     def test_but_a_balloon_is_worth_more_than_a_clear_label(self):
         """Where no arrangement can keep off a label without losing a
         balloon, the balloon wins — the fan's own order of worth, from
-        issue #44 — and the check reports what that costs."""
-        lay, _meta, found = self.sheet(10, 400.0, 40.0, "2:1",
+        issue #44 — and the check reports what that costs. (Ten used to
+        be enough to force it; with the labels where MusaCAD draws them
+        ten draw clean, and it takes eleven — issue #87.)"""
+        lay, _meta, found = self.sheet(11, 400.0, 40.0, "2:1",
                                        ["06", "07"])
         self.assertEqual([u for u in lay["unresolved"]
                           if u.startswith("balloon")], [])
