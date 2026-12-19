@@ -641,7 +641,9 @@ co-author line to git commits.
     layout_check._with_arrow, with the same exception for the words
     standing at the leader's own knee), and where the column cannot pass
     that row over the balloon is drawn and NAMED with its levers, which
-    is what issue #30's rule promises. Keeping a millimetre off every
+    is what issue #30's rule promises; draw.balloons_on_labels says it
+    for whichever arrangement is KEPT, since the plain fan never asked
+    about labels and so named nothing. Keeping a millimetre off every
     label asks for MORE rows than keeping out of their ink and the rows
     that do it are LOWER, so a balloon stepped off one of them
     (issue #20) could cross a letter the looser rows cleared: the two
@@ -1908,6 +1910,27 @@ co-author line to git commits.
   line is NAMED with its neighbour and its levers (a shorter note, the
   arrow moved, the other view, a bigger sheet). A sheet with no label
   on another's line is the sheet it always was, byte for byte.
+  AND OFF THE CUTTING PLANE'S LINE, AND A PITCH UNDER A NOTE (issue
+  #34): a lip's diameter ran across the end of the cutting plane's line,
+  which was nobody's ink, and an outside diameter stood flush under a
+  two-line note, 1.38 mm below it where the note's own lines stand
+  2.56 mm apart, and read as its third line. The part of that line
+  BESIDE the view (CUT_OVERSHOOT_MM, foot of the sight arrow to the
+  outline) is in `Layout.keep_off` now as draw.CUT_LINE_INK — no "arrow"
+  in the name, since that word makes a balloon ROW spoilt — and over the
+  view it stays a chain line a leader may cross. Two callouts of a
+  column keep STACK_LEADING (0.8 h, the white of a note's own 1.8 h
+  pitch) between them unless one stands a knee further out
+  (Layout.reads_as_next, layout_check.reads_as_next_line). It is asked
+  in further COMPOSITIONS (`keep_pitch`), drawn only where two callouts
+  stand that close (draw.close_labels), and the fan orders are drawn
+  once more with the pitch and the own-view rule where the finished
+  sheet still has a fault: a callout whose one clean knee was taken by
+  the one placed before it needs all three together.
+  A BALLOON across that line is drawn again with its arrow on its
+  knee's own side of it (`land_side`, draw.balloons_over_cut_line), and
+  that is tried BEFORE any other arrangement: it moves one arrow, where
+  moving the column took every balloon to the far side of the article.
 - THE LAYOUT CHECK (issue #22, src/layout_check.py, run inside /draw):
   what the manifest states is the value check's business; this one reads
   how the sheet LOOKS, off the finished .musa, because the engine only
@@ -2015,6 +2038,13 @@ co-author line to git commits.
   so any OTHER word whose ink comes within FURNITURE_TEXT_CLEAR_MM
   (0.5 mm) of a block is `text-on-furniture`, naming the words and the
   block.
+  AND THE CUTTING PLANE'S LINE, AND A NOTE'S NEXT LINE (issue #34):
+  `leader-across-dimension` covers that line beside the view
+  (cut_line_ends: the chain line with a thick shaft square on its end,
+  which a centre line has not), and `label-reads-as-next-line` is a
+  callout flush under another's note of two lines or more and nearer to
+  it than those lines stand to each other (callout_stacks reads each
+  note's lines off the sheet).
   AND A DIAGRAM'S WIRES (issues #82, #92): `wire-on-wire`,
   `wire-corner-on-wire`, `wire-through-text`,
   `wire-across-unit` and `text-on-text`, read off the lines the engine
@@ -2201,6 +2231,16 @@ composition/rework), qa-checker (verify PDFs after every /export).
   (manifest.width_ambiguity_problem) and at /draw: a datum or a frame on
   a feature the sheet does not state points at nothing. A REFERENCE
   dimension carries neither — a bracketed value is held by nothing.
+  THE CAPTION GIVES WAY TO THAT FRAME (issue #42): a width dimensioned at
+  the foot of a view has its frame where "DETAIL B (5:1)" or "SECTION
+  A-A" already stands, and the sheet failed. The frame has that one
+  place and a caption has a ladder, so where such a frame or datum found
+  no room the sheet is composed again (`late_caption`) with the room
+  under the dimension claimed before the callouts (draw.width_slots) and
+  that view's caption placed after the GD&T (LATE_STANDOFFS). And a
+  dimension whose ink runs through a callout's WORDS is told to the next
+  composition like one its leader crosses (draw.crossed_dim_ink): an
+  extension line through a bore's callout left its frame no room.
   DATUMS: a datum triangle is SET BACK along its leader until its own ink
   clears the callout's text (issue #17): on the knee, where the leader's
   label starts, the filled triangle covered the first glyph — on a size

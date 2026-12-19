@@ -832,13 +832,16 @@ sheet can draw.
 The LAYOUT check reads how the sheet looks: leaders crossing each other,
 a leader running along the outline it points at, reaching its feature
 through another view, or crossing a dimension line, an extension line, a
-sight arrow or the pictorial box, a leader through another leader's
+sight arrow, the end of the cutting plane's line or the pictorial box, a
+leader through another leader's
 arrowhead (or two arrows landing in one place), a leader running UNDER
 the pictorial, whose stamped image is opaque, a size leader that crosses
 the view it points into where the near end of its own feature would not,
 a symbol or balloon lying on text, a dimension's own line through a
 label, two annotations too close to read apart — closer than half the
-leading between the lines of one note — a datum box sitting nearer
+leading between the lines of one note — a callout flush under another's
+note and closer than that note's own lines, so it reads as its next line,
+a datum box sitting nearer
 another callout than the one it belongs to or on that callout's own
 line, a callout column so
 narrow the note comes out one word a line, a section hatch with no line

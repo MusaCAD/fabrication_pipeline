@@ -32,8 +32,9 @@ the engine's opinion of the sheet does not come into it. What it reports:
                     (issue #33);
   leader-across-dimension
                     a leader crosses a dimension LINE, or the arrows of
-                    the cutting plane, or the pictorial box — ink that
-                    belongs to something else entirely;
+                    the cutting plane, or its line where that runs on
+                    past the view (issue #34), or the pictorial box —
+                    ink that belongs to something else entirely;
   leader-across-extension-line
                     a leader crosses an extension line, named by the
                     dimension that draws it — a FAULT (issue #29), not
@@ -77,6 +78,12 @@ the engine's opinion of the sheet does not come into it. What it reports:
                     itself keeps between them, so they read as one block
                     — a diameter dim's label dropped into a callout
                     column, say (issue #29);
+  label-reads-as-next-line
+                    a callout's label flush under the last line of
+                    another callout's note, nearer to it than that
+                    note's own lines stand to each other (issue #34):
+                    an outside diameter under "... FLUSH" read as the
+                    note's third line;
   datum-beside-wrong-callout
                     a datum box nearer another callout's text than its
                     own, or on that other callout's own LINE, so the
@@ -126,6 +133,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import musa_writer as mw
 
 P_ANNO = mw.P_ANNO
+# the cutting plane's own pens, which draw.py draws it with: what tells its
+# line and its sight arrows' shafts from the part's ink (issue #34)
+P_CUTLINE = "0 5 255 255 255 2 35"   # explicit Center linetype
+P_THICK = "0 3 255 255 255 0 50"     # explicit 0.5 mm lineweight
 
 # printed millimetres
 VIEW_GAP = 6.0          # ink further apart than this is another view
@@ -171,6 +182,17 @@ CROWD_MM = 0.8          # two annotations closer than this read as one
 # of a height apart, so a stranger nearer than half of that is read as
 # one of them (issue #33, draw.ANNO_READ_FRAC)
 CROWD_FRAC = 0.4
+# How far a cutting plane's line runs on past the view it cuts, to the foot
+# of its sight arrow (draw.cutting_plane draws it, this reads it back). That
+# much of the line is the sheet's own ink and not the part's, so a leader
+# across it is across something that is not its own (issue #34)
+CUT_OVERSHOOT_MM = 9.0
+# The leading of a callout's own stack, as a fraction of its text height:
+# the white between one line and the next (draw.place_callouts' 1.8 h
+# pitch). Another callout's label starting closer than this under the last
+# line, flush with it, is read as the note's next line (issue #34)
+STACK_PITCH = 1.8
+STACK_LEADING = STACK_PITCH - 1.0
 # How wide a gap two labels need ALONG ONE LINE to read as two callouts
 # and not as one sentence, as a fraction of the text height (issue #59).
 # The stroke font gives every glyph, the space included, 0.62 of the
@@ -1020,6 +1042,8 @@ def check_sheet(musa_text: str, draw_area, unit_mm=1.0, table_band=None,
     #    into the pictorial was reported for the dimension alone, and the
     #    pictorial — which hides it altogether — went unsaid (issue #30).
     arrows = cut_arrows(recs)
+    cut_line = [(a, b, "")
+                for a, b in cut_line_ends(recs, u(CUT_OVERSHOOT_MM))]
     box_edges = []
     for b in boxes:
         pts = [(b[0], b[1]), (b[2], b[1]), (b[2], b[3]), (b[0], b[3])]
@@ -1037,6 +1061,8 @@ def check_sheet(musa_text: str, draw_area, unit_mm=1.0, table_band=None,
                 ("leader-across-dimension", "a dimension line", dims),
                 ("leader-across-dimension", "the cutting plane's arrow",
                  [(a, b, "") for a, b in arrows]),
+                ("leader-across-dimension", "the cutting plane's line",
+                 cut_line),
                 ("leader-across-dimension", "the pictorial box",
                  [] if hidden > u(HIDDEN_MM) else box_edges),
                 ("leader-across-extension-line", "an extension line",
@@ -1331,6 +1357,32 @@ def check_sheet(musa_text: str, draw_area, unit_mm=1.0, table_band=None,
                 f"{max(CROWD_MM, CROWD_FRAC * _text_h(r) * unit_mm):.2f} mm "
                 "two annotations need to read apart, so they read as one "
                 "block")
+
+    # 11a. a label that reads as the LAST LINE of the note above it
+    #     (issue #34): the outside diameter, flush under a two-line note
+    #     and nearer to it than its own two lines are to each other, so
+    #     the column says "... FLUSH / %%c75.5". Only a note of two lines
+    #     or more has a leading for the reader to measure by.
+    stacks = callout_stacks(recs, texts, u(1.0))
+    for i, (name, h, lines) in enumerate(stacks):
+        if len(lines) < 2:
+            continue
+        base_y, last = lines[-1]
+        lead = STACK_LEADING * h
+        for j, (other, _h2, theirs) in enumerate(stacks):
+            if i == j or tuple(sorted((name[:24], other[:24]))) in crowded:
+                continue
+            # from the BASELINE, as a leading is: a comma's tail does not
+            # bring the next line nearer
+            if not reads_as_next_line((last[0], base_y, last[2], last[3]),
+                                      theirs[0][1], h, lead):
+                continue
+            add("label-reads-as-next-line",
+                f"the label {other[:24]!r} starts "
+                f"{(base_y - theirs[0][1][3]) * unit_mm:.2f} mm under the "
+                f"last line of the note {name[:24]!r}, whose own lines stand "
+                f"{lead * unit_mm:.2f} mm apart, so it reads as one more "
+                "line of that note")
 
     # 11b. two labels that READ AS ONE (issue #59). Crowding is measured
     #     in every direction at once above, which is right for a stranger
@@ -1760,6 +1812,110 @@ def cut_arrows(recs):
                     far = q
         out.append((tip, far))
     return out
+
+
+def cut_line_ends(recs, overshoot):
+    """The parts of a cutting plane's line that lie OUTSIDE the view it
+    cuts: from the foot of each sight arrow back to the outline (issue
+    #34). Inside the view the line is a chain line across the part, which
+    a leader may cross as it may a centre line.
+
+    The line is the chain line with a THICK shaft standing square on its
+    end; a centre line, a hole's cross and a half section's split have
+    none. `overshoot` is how far past the view it runs, in sheet units."""
+    chain, thick = [], []
+    for r in recs:
+        if r.kind != "LINE":
+            continue
+        if r.props == P_CUTLINE:
+            chain += segments(r)
+        elif r.props == P_THICK:
+            thick += segments(r)
+    out = []
+    for a, b in chain:
+        ln = math.dist(a, b)
+        if ln <= 0.0:
+            continue
+        ux, uy = (b[0] - a[0]) / ln, (b[1] - a[1]) / ln
+        for end, sx, sy in ((a, ux, uy), (b, -ux, -uy)):
+            if not any(min(math.dist(p, end), math.dist(q, end)) < 1e-6
+                       and abs((q[0] - p[0]) * ux + (q[1] - p[1]) * uy)
+                       < 1e-6 for p, q in thick):
+                continue
+            run = min(overshoot, ln)
+            out.append((end, (end[0] + sx * run, end[1] + sy * run)))
+    return out
+
+
+def callout_stacks(recs, texts, tol):
+    """Every callout on the sheet as the LINES the reader sees: [(name,
+    text height, [ink, ...])], top line first (issue #34).
+
+    A callout is a LEADER whose first line has its baseline on the knee —
+    the leader's own label, or a text beside the knee where the engine
+    draws the line itself — with the rest of the stack a fixed pitch
+    apart below it. Only a line ON that pitch is the callout's: a
+    stranger's label that fell in under it is not."""
+    heads = []
+    for r in recs:
+        if r.kind == "LEADER":
+            heads.append((r, tuple(r.nums[2:4]), unescape(r.content).strip(),
+                          text_ink(r)))
+
+    def beside(ink, knee, h):
+        """Do these words start (or, left of a view, end) at this knee?
+        A line may open with a symbol cell, 1.65 h of it."""
+        reach = 4.0 * tol + 1.7 * h
+        return 0.0 < ink[0] - knee[0] < reach or 0.0 < knee[0] - ink[2] < reach
+
+    def base(t, ink):
+        return ink[1] + mw.glyph_descent(unescape(t.content), _text_h(t))
+
+    words = [(t, ink) for t, ink in texts if t.kind == "MTEXT" and t.anno]
+    firsts = {}                     # the lines that OPEN somebody's stack
+    for i, (_r, knee, body, _ink) in enumerate(heads):
+        if body:
+            continue
+        for k, (t, ink) in enumerate(words):
+            h = _text_h(t)
+            if abs(base(t, ink) - knee[1]) < 0.15 * h \
+                    and beside(ink, knee, h):
+                firsts[k] = i
+                break
+    out = []
+    for i, (r, knee, body, ink) in enumerate(heads):
+        if body and ink is not None:
+            h, lines, name = _text_h(r), [(knee[1], ink)], body
+        else:
+            own = [k for k, j in firsts.items() if j == i]
+            if not own:
+                continue            # a balloon: a leader with no words
+            t, ink = words[own[0]]
+            h, lines = _text_h(t), [(knee[1], ink)]
+            name = unescape(t.content).strip()
+        while True:
+            want = knee[1] - len(lines) * STACK_PITCH * h
+            nxt = next((q for k, (t, q) in enumerate(words)
+                        if k not in firsts and abs(_text_h(t) - h) < 1e-6
+                        and abs(base(t, q) - want) < 0.15 * h
+                        and beside(q, knee, h)), None)
+            if nxt is None:
+                break
+            lines.append((want, nxt))
+        out.append((name, h, lines))
+    return out
+
+
+def reads_as_next_line(upper, lower, h, lead) -> bool:
+    """Does the label `lower` read as one more line of the note whose last
+    line is `upper` (issue #34)? It does when it starts flush with it —
+    or ends flush with it, left of a view — and the white between the two
+    is less than `lead`. A label stepped a knee further out is not in
+    that note's column, however close it stands."""
+    gap = upper[1] - lower[3]
+    if not -0.5 * h < gap < lead - 1e-6:
+        return False
+    return abs(upper[0] - lower[0]) < h or abs(upper[2] - lower[2]) < 0.1 * h
 
 
 def narrow_columns(recs, texts, tol):

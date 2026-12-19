@@ -452,6 +452,13 @@ class TheCaptionIsNotARoadTest(SheetFixture):
         self.assertEqual([u for u in lay["unresolved"]
                           if u.startswith("balloon")], [])
         self.assertEqual(len(self.kinds(found, "leader-across-text")), 1)
+        # ... and the engine names the balloon and what to do about it,
+        # which is what the reader of `placement:` has to go on
+        # (issue #76)
+        named = [f for f in lay["faults"] if f.startswith("balloon-")
+                 and "the label " in f]
+        self.assertEqual(len(named), 1, lay["faults"])
+        self.assertIn("balloon_in", named[0])
 
 
 if __name__ == "__main__":

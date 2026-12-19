@@ -5,6 +5,47 @@ All notable changes to this project. Versions follow
 when the drawing output or the manifest format gains something, the patch
 number for fixes.
 
+## v0.53.0 — 2026-12-19
+
+Leaders keep off the cutting plane's line, and a caption gives way to a
+frame.
+
+### Fixed
+
+- **A leader ran across the end of the cutting plane's line**
+  ([#34](https://github.com/MusaCAD/fabrication_pipeline/issues/34)).
+  The line beside the view, up to the foot of each sight arrow, is now
+  ink that callouts and balloons keep off. A balloon whose arrow was on
+  the far side of it takes the edge of its part on the near side.
+- **A diameter read as the last line of the note above it** (#34). Two
+  callouts in one column keep at least the space a note keeps between
+  its own lines, or stand a step apart sideways.
+- **A frame on a width could not be placed under its dimension**
+  ([#42](https://github.com/MusaCAD/fabrication_pipeline/issues/42)).
+  Where the view's caption stands in that spot, the caption is now
+  placed after the frame, below it.
+- **A frame under a callout found no room, since v0.47.0.** The
+  extension line of an overall dimension ran through the callout's
+  words; the callout now moves clear of it.
+- A balloon left on a label is always named under `placement:`, with
+  what to do about it
+  ([#76](https://github.com/MusaCAD/fabrication_pipeline/issues/76)).
+  The plain arrangement of a fan used to say nothing.
+
+### Added
+
+- The layout check reports a leader across the cutting plane's line
+  beside the view (`leader-across-dimension`) and a callout that reads
+  as the next line of another's note (`label-reads-as-next-line`).
+
+### Changed
+
+- Sheets with one of these faults come out differently, and so does a
+  part sheet with two callouts closer than that space. Every other sheet
+  is unchanged. A manifest that drew clean on v0.52.0 can now be refused
+  at /export if a leader crosses the cutting plane's line and no
+  arrangement avoids it.
+
 ## v0.52.0 — 2026-12-17
 
 An assembly sheet uses the room round its views.

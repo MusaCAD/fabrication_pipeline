@@ -39,8 +39,8 @@ FC_PROJECT = Path(__file__).resolve().parent / "fc_project.py"
 
 # props tails beyond the default
 P_HIDDEN = "0 5 255 255 255 3 25"   # explicit Hidden linetype, rest ByLayer
-P_CUTLINE = "0 5 255 255 255 2 35"  # explicit Center linetype
-P_THICK = "0 3 255 255 255 0 50"    # explicit 0.5 mm lineweight
+P_CUTLINE = layout_check.P_CUTLINE  # explicit Center linetype
+P_THICK = layout_check.P_THICK      # explicit 0.5 mm lineweight
 
 
 def parse_scale(s: str) -> tuple[int, int]:
@@ -2126,14 +2126,45 @@ def detail_callouts(callouts, dspec, k, view="detail"):
     return out
 
 
-def detail_caption_records(ctx, layout, job, off):
+# The stand-offs (printed mm) of a caption placed after the GD&T under its
+# view (issue #42): the usual ones, and on past a dimension with a stack of
+# frames hung on it
+LATE_STANDOFFS = (8.0, 12.0, 16.0, 20.0, 24.0, 28.0, 32.0, 36.0, 40.0, 46.0)
+
+
+def width_slots(ctx, gdt, anchors) -> list:
+    """The room each WIDTH dimension needs under its label for the frames
+    hung there (issue #42), as place_fcfs will ask for it: what
+    gdt_reserve keeps under a size callout."""
+    h, gap = ctx.mm(3.0), ctx.mm(1.2)
+    stacks: dict = {}
+    for f in gdt.get("frames", []):
+        if _target_width(f.get("target"))[0] is not None:
+            stacks.setdefault((f.get("view", "front"), f["target"]),
+                              []).append(f)
+    out = []
+    for (view, tgt), frames in stacks.items():
+        anc, _problem = resolve_width_anchor(anchors, view, tgt)
+        if anc is None:
+            continue                # place_fcfs says what is wrong
+        x0, y0 = anc["rect"][0], anc["rect"][1]
+        w = max(mw.fcf((0, 0), f["symbol"], f["tol"], f.get("refs", []),
+                       h)[1] for f in frames)
+        tall = len(frames) * 1.8 * h + (len(frames) - 1) * gap
+        out.append((x0, y0 - tall - ctx.mm(2.5), x0 + w, y0))
+    return out
+
+
+def detail_caption_records(ctx, layout, job, off, late=False):
     """The caption of a detail view: in the band place_detail_view kept
     for it, or — if a callout with nowhere else to go took that band —
-    wherever the view-label ladder can put it."""
+    wherever the view-label ladder can put it. `late` is a caption that
+    gave its band up to the GD&T (issue #42) and has none to give back."""
     cap, rect = job.get("caption", (None, None))
     if not cap:
         return []
-    layout.unclaim(rect, f"label-{cap}")
+    if not late:
+        layout.unclaim(rect, f"label-{cap}")
     if not layout.collides(rect):
         layout.claim(rect, f"label-{cap}")
         layout.labels.append((rect, cap))
@@ -2145,7 +2176,8 @@ def detail_caption_records(ctx, layout, job, off):
     # than no caption at all
     mark = len(layout.unresolved)
     recs = _view_label(ctx, layout, job, off, cap,
-                       standoffs=(5.0, 8.0, 12.0, 16.0, 20.0, 24.0),
+                       standoffs=((5.0,) + LATE_STANDOFFS if late else
+                                  (5.0, 8.0, 12.0, 16.0, 20.0, 24.0)),
                        shifts=(0.0, 0.25, -0.25, 0.45, -0.45))
     if len(layout.unresolved) > mark:
         del layout.unresolved[mark:]
@@ -2220,6 +2252,9 @@ class Layout:
         self.faults: list[str] = []
         self.flips: list[str] = []      # dims moved to the view's near edge
         self.nudges = 0
+        # ask the column's own LINE PITCH between two callouts, and not
+        # only the clearance (issue #34); the composer turns it on
+        self.keep_pitch = False
         for name, b in self.blocks:
             self.claim(b, name, "reserved")
 
@@ -2288,6 +2323,34 @@ class Layout:
                 continue
             if self._overlap(grown, c[:4], 0.0):
                 return c[4]
+        return None
+
+    def called_out(self) -> list:
+        """The words of every callout on the sheet, as (rect, label): the
+        claims a leader of the same name runs to. A datum's box, a
+        dimension's own label and a note have no leader of their own."""
+        names = {lab for _t, _k, lab in self.leaders
+                 if str(lab).startswith(("callout-", "dim-"))}
+        return [(c[:4], c[4]) for c in self.claims
+                if c[5] == "anno" and c[4] in names]
+
+    def reads_as_next(self, r):
+        """Which callout this one would be read as one more LINE of, over
+        it or under it, or None (issue #34).
+
+        The clearance two labels need not to crowd each other is less
+        than the white between the lines of one note, so a diameter that
+        cleared the note above it by 1.38 mm stood nearer to it than the
+        note's own two lines stand, flush with them, and printed as its
+        third. In one column two callouts keep at least the pitch their
+        own lines keep; stepped a knee out, a label is in a column of its
+        own and may stand closer (layout_check.reads_as_next_line)."""
+        h = self.ctx.mm(CALLOUT_TEXT_MM)
+        lead = layout_check.STACK_LEADING * h
+        for c, name in self.called_out():
+            if layout_check.reads_as_next_line(c, r, h, lead) \
+                    or layout_check.reads_as_next_line(r, c, h, lead):
+                return name
         return None
 
     def hits(self, r, kinds=("line",)) -> bool:
@@ -3161,6 +3224,7 @@ VIEW_INK_OWN_MM = 2.5       # ink this near the arrow is the feature's own
 # apart (place_callouts' 1.8h pitch), so a stranger nearer than half of
 # that is read as one of them (issue #33).
 ANNO_READ_FRAC = 0.4
+CALLOUT_TEXT_MM = 3.2       # a callout's own letters, printed
 
 
 def view_ink_crossings(ctx, segs, tip, knee) -> int:
@@ -3641,6 +3705,8 @@ def dim_circles(ctx, layout, job, off, suppress=(), limit=4, lfac=1.0,
                         # callout column, did not.
                         if layout.reads_as_one(ink, h):
                             continue
+                        if layout.keep_pitch and layout.reads_as_next(ink):
+                            continue         # (issue #34)
                         if geom and view_ink_crossings(ctx, geom, tip,
                                                        (kx, ky)):
                             continue
@@ -4230,7 +4296,7 @@ def place_callouts(ctx, layout, callouts, view_jobs, offs, reserve=None,
         taken: dict = {}
 
         def try_rung(dy, kdx, last_resort=False, over_caption=False,
-                     strict=False, off_dims=False):
+                     strict=False, off_dims=False, pitch=False):
             """Place this callout with its knee at (kdx, dy) from the
             feature, unless its leader would be unreadable there.
             `strict` also turns down a rung that would cross an extension
@@ -4252,6 +4318,9 @@ def place_callouts(ctx, layout, callouts, view_jobs, offs, reserve=None,
                     _seg_rect_dist(a, b, ink) <= ctx.mm(0.8)
                     for a, b in ext_ahead):
                 return None          # under a dimension still to come
+            if layout.keep_pitch and (strict or off_dims or pitch) \
+                    and layout.reads_as_next(ink):
+                return None          # one more line of a note (issue #34)
             # A LABEL ON THE LINE OF ANOTHER READS AS ONE WITH IT
             # (issue #77). The ladder asked `layout.place`, which keeps
             # the clearance two blocks of ink need and says nothing
@@ -4336,6 +4405,8 @@ def place_callouts(ctx, layout, callouts, view_jobs, offs, reserve=None,
                 here[0] = anchor
         if placed is None and ext_ahead:
             placed = ladder(off_dims=True)
+        if placed is None and layout.keep_pitch:
+            placed = ladder(pitch=True)
         if placed is None:
             placed = ladder()
         if placed is None:
@@ -6418,6 +6489,11 @@ def cutting_plane_zones(ctx, front_job, f_off, label="A",
     return probe.rects
 
 
+# what the cutting plane's line is called among the ink to keep off: no
+# "arrow" in it, since that is what makes a row one no balloon may have
+CUT_LINE_INK = "the cutting plane's line"
+
+
 def cutting_plane(ctx, layout, front_job, f_off, label, projection="below",
                   frac=0.5, half=None):
     """ISO-style cutting plane: Center-linetype line across the view with
@@ -6440,7 +6516,8 @@ def cutting_plane(ctx, layout, front_job, f_off, label, projection="below",
     so no dimension's extension line may be drawn along the cut line."""
     mn, mx = front_job["bounds"]
     ox, oy = f_off
-    ext = ctx.mm(9.0)        # line overshoot beyond the view outline
+    # line overshoot beyond the view outline
+    ext = ctx.mm(layout_check.CUT_OVERSHOOT_MM)
     end = ctx.mm(6.0)        # thick end-stroke length along the line
     shaft = ctx.mm(7.0)      # arrow shaft length
     asz = ctx.mm(4.0)        # solid arrowhead length
@@ -6470,6 +6547,12 @@ def cutting_plane(ctx, layout, front_job, f_off, label, projection="below",
             arrows.append(((xa, y), (xa, y + shaft + asz)))
             layout.keep_off.append(((xa, y), (xa, y + shaft + asz),
                                     "the cutting plane's sight arrow"))
+            # ... and the line it stands on, as far as the outline: past
+            # the view that is nobody's ink but the plane's, and a leader
+            # ran across the end stroke beside the arrow (issue #34)
+            layout.keep_off.append(
+                ((xa, y), (xa + ext if xa < mn[0] + ox else xa - ext, y),
+                 CUT_LINE_INK))
             layout.claim((xa - band, y, xa + band, y + shaft + asz),
                          f"cutarrow-{label}", "line")
             ink = mw.mtext_ink(tpos, [label], h, attach=7)
@@ -6502,6 +6585,8 @@ def cutting_plane(ctx, layout, front_job, f_off, label, projection="below",
             layout.keep_off.append(((x, ya),
                                     (x + adx * (shaft + asz), ya),
                                     "the cutting plane's sight arrow"))
+            layout.keep_off.append(((x, ya), (x, ya - side * ext),
+                                    CUT_LINE_INK))          # (issue #34)
             xr = sorted((x, x + adx * (shaft + asz)))
             layout.claim((xr[0], ya - band, xr[1], ya + band),
                          f"cutarrow-{label}", "line")
@@ -6859,8 +6944,17 @@ def own_ink_spot(ctx, asm_job, off, k, knee, cell_mm):
     part's nearest corner is often the very spot a callout names, and two
     arrows in one place say nothing about which is which. `_busy` on the
     view is where those land; a part with no ink anywhere else keeps the
-    spot it had."""
+    spot it had.
+
+    `_land_side` says which side of the cutting plane's line this part
+    is to be named on, where its knee is (issue #34): a shell's other
+    edge is the same shell."""
     busy = asm_job.get("_busy") or ()
+    side = (asm_job.get("_land_side") or {}).get(k)
+    if side:
+        spot = own_ink_near(ctx, asm_job, off, k, knee, cell_mm, busy, side)
+        if spot is not None:
+            return spot
     if busy:
         spot = own_ink_near(ctx, asm_job, off, k, knee, cell_mm, busy)
         if spot is not None:
@@ -6906,10 +7000,10 @@ def own_ink_points(ctx, asm_job, off, k, cell_mm) -> list:
     return out
 
 
-def own_ink_near(ctx, asm_job, off, k, knee, cell_mm, busy=()):
+def own_ink_near(ctx, asm_job, off, k, knee, cell_mm, busy=(), side=None):
     """The one of own_ink_points nearest `knee`, snapped onto the edge it
-    is of, and clear of the arrows in `busy`. None when the part draws no
-    such ink."""
+    is of, and clear of the arrows in `busy`; `side` is a line and the
+    side of it to look on. None when the part draws no such ink."""
     best, bestd = None, None
     for p in own_ink_points(ctx, asm_job, off, k, cell_mm):
         d = math.hypot(p[0] - knee[0], p[1] - knee[1])
@@ -6918,6 +7012,8 @@ def own_ink_near(ctx, asm_job, off, k, knee, cell_mm, busy=()):
         if any(math.dist(p, q) < ctx.mm(BALLOON_OFF_ARROW_MM)
                for q in busy):
             continue                        # another arrow lands here
+        if side and side_of(side[0], p) != side[1]:
+            continue                        # the cut line is in the way
         best, bestd = p, d
     if best is None:
         return None
@@ -7216,6 +7312,31 @@ FAN_SIDE_TRIES = 5
 # the starts a run of balloons tries in a free column, in quarter rows up
 # (+) or down (-) from level with its view, nearest first
 BALLOON_STARTS = (0, -1, 1, -2, 2, -3, 3, -4, 4, -5, -6, -7, -8, -10, -12)
+
+
+def balloons_on_labels(layout, base, spoilt) -> list:
+    """What the sheet says about a balloon whose leader is left on one of
+    the pipeline's own labels (issue #76), one line each.
+
+    A fan settled against the rows names such a leader as it places it.
+    The fan as it always was is drawn without asking about labels, and
+    where no arrangement reads better it is the one kept — so a leader
+    ran through "DETAIL B (5:1)", /export refused the sheet, and nothing
+    under `placement:` said why or what to do."""
+    out = []
+    for t, k, lab in layout.leaders[base[0]:]:
+        why, pid = spoilt(t, k), _balloon_of(lab)
+        if not pid or "the label " not in str(why) or any(
+                f.startswith(f"balloon-{pid}: its leader is ")
+                for f in layout.faults):
+            continue
+        out.append(
+            f"balloon-{pid}: its leader is {why}, and no arrangement of "
+            "this fan keeps it clear — put it in the other column "
+            "(`balloon_sides`), balloon it in another view "
+            "(`balloon_in`), move the detail's `center` a little, or give "
+            "the sheet a bigger paper")
+    return out
 
 
 def run_mark(layout, base, spoilt=None) -> tuple:
@@ -8976,7 +9097,12 @@ def crossed_dim_ink(layout):
     The WHOLE of each dimension goes back, line and extension lines
     alike, not only the segment that was crossed (issue #33): seeded with
     one extension line, a callout stepped one rung and crossed the next
-    one along, which is the same dimension saying the same thing."""
+    one along, which is the same dimension saying the same thing.
+
+    A dimension that runs through a callout's WORDS is one of them too
+    (issue #42): on a hinge plate's sheet the 25 mm width's extension line
+    ran down through both lines of the bore's callout, no leader crossed it,
+    and so the pass that would have moved the callout was never drawn."""
     ink = [(a, b, _ink_dim(w))
            for a, b, w in list(layout.ext_lines) + list(layout.dim_lines)]
     names = set()
@@ -8984,7 +9110,30 @@ def crossed_dim_ink(layout):
         if not str(lab).startswith(("callout-", "dim-")):
             continue
         names |= {w for a, b, w in ink if _segs_cross(tip, knee, a, b, 0.0)}
+    for rect, _lab in layout.called_out():
+        names |= {w for a, b, w in ink
+                  if layout_check.seg_in_rect(a, b, rect, 0.0)}
     return [(a, b) for a, b, w in ink if w in names]
+
+
+def close_labels(layout) -> int:
+    """How many callouts of this sheet stand flush over one another closer
+    than the lines of one note do (issue #34, Layout.reads_as_next)."""
+    h = layout.ctx.mm(CALLOUT_TEXT_MM)
+    lead = layout_check.STACK_LEADING * h
+    words = layout.called_out()
+    return sum(1 for a, _n in words for b, _m in words
+               if a != b and layout_check.reads_as_next_line(a, b, h, lead))
+
+
+def width_gdt(part) -> set:
+    """The views whose GD&T hangs on a WIDTH's own dimension (issue #38):
+    the datums and frames that stand at a location dimension, where the
+    view's caption also wants to be (issue #42)."""
+    g = part.get("gdt") or {}
+    return {x.get("view", "front")
+            for x in (g.get("datums") or []) + (g.get("frames") or [])
+            if _target_width(x.get("target"))[0] is not None}
 
 
 def _ink_dim(what) -> str:
@@ -9068,6 +9217,7 @@ def balance_regresses(trial, best, trial_gap, best_gap) -> bool:
     return (bool(trial.unresolved) or trial_gap >= best_gap
             or len(trial.faults) > len(best.faults)
             or len(crossed_dim_ink(trial)) > len(crossed_dim_ink(best))
+            or close_labels(trial) > close_labels(best)
             or leader_quality(trial) > leader_quality(best))
 
 
@@ -9079,6 +9229,7 @@ def build_part_sheet(m, part, proj):
     (round-5 QA D3). Iterates on the measured imbalance and keeps the best
     fully-resolved pass."""
     reserve, co_order, ext_ahead, off_ink = None, None, (), False
+    late, pitch = False, False
 
     def score(p):
         u = p[2].unresolved
@@ -9119,6 +9270,16 @@ def build_part_sheet(m, part, proj):
             # fewer failures wins; on a tie the pass that placed more of the
             # GD&T does, so the message names what is really in the way
             best, reserve = retry, trial_reserve
+    if width_gdt(part) and any(u.startswith(("datum-", "fcf-"))
+                               for u in best[2].unresolved):
+        # A frame on a WIDTH hangs under that width's own dimension, and at
+        # the foot of a view that is where the caption already stands. The
+        # GD&T has that one place and the caption has a ladder, so it is
+        # drawn with the caption placed last (issue #42).
+        retry = _compose_part_sheet(m, part, proj, reserve=reserve,
+                                    co_order=co_order, late_caption=True)
+        if score(retry) < score(best):
+            best, late = retry, True
     # Two things the first pass could not know: where the overall
     # dimensions' extension lines would be, since the callouts are
     # placed before them (issue #29), and how much of its OWN view each
@@ -9136,10 +9297,44 @@ def build_part_sheet(m, part, proj):
             continue
         trial = _compose_part_sheet(m, part, proj, reserve=reserve,
                                     co_order=co_order, ext_ahead=sd,
-                                    avoid_view_ink=av)
+                                    avoid_view_ink=av, late_caption=late)
         if (score(trial), sheet_quality(*trial[::2])) \
                 < (score(best), sheet_quality(*best[::2])):
             best, ext_ahead, off_ink = trial, sd, av
+    # A LABEL THAT READS AS THE NEXT LINE OF THE NOTE ABOVE IT (issue #34):
+    # the same combinations again with the column's own pitch kept between
+    # two callouts, weighed as before and then by how many still stand
+    # that close. Asked only of a sheet that has one.
+    def read(p):
+        return (score(p), sheet_quality(*p[::2]), close_labels(p[2]))
+
+    if close_labels(best[2]):
+        for sd, av in (((), False), ((), True), (seeds, False),
+                       (seeds, True)):
+            if sd != () and not seeds:
+                continue
+            trial = _compose_part_sheet(m, part, proj, reserve=reserve,
+                                        co_order=co_order, ext_ahead=sd,
+                                        avoid_view_ink=av, late_caption=late,
+                                        keep_pitch=True)
+            if read(trial) < read(best):
+                best, ext_ahead, off_ink, pitch = trial, sd, av, True
+    # AND IN FAN ORDER, WHERE THE FINISHED SHEET STILL READS BADLY (issue
+    # #34): the fan orders above were tried for what the ENGINE could not
+    # place, before it was told about its own view's ink, the dimensions
+    # to come or the column's pitch. A leader with one clean knee, taken
+    # by the callout placed before it, needs the order and the rest
+    # together.
+    if sheet_quality(*best[::2])[0]:
+        for order in ("fan", "fan-across"):
+            for sd in ((), seeds) if seeds else ((),):
+                trial = _compose_part_sheet(
+                    m, part, proj, reserve=reserve, co_order=order,
+                    ext_ahead=sd, avoid_view_ink=True, late_caption=late,
+                    keep_pitch=True)
+                if read(trial) < read(best):
+                    best, co_order = trial, order
+                    ext_ahead, off_ink, pitch = sd, True, True
     if best[2].unresolved:
         return best[0], best[1], best[2].report()
     ctx = best[0]
@@ -9159,7 +9354,7 @@ def build_part_sheet(m, part, proj):
         trial = _compose_part_sheet(
             m, part, proj, dx=dx + shift, reserve=reserve,
             co_order=co_order, ext_ahead=shift_segs(ext_ahead, dx + shift),
-            avoid_view_ink=off_ink)
+            avoid_view_ink=off_ink, late_caption=late, keep_pitch=pitch)
         tlo, thi = content_balance(trial[2])
         if balance_regresses(trial[2], best[2], abs(thi - tlo),
                              abs(hi - lo)):
@@ -9170,10 +9365,14 @@ def build_part_sheet(m, part, proj):
 
 
 def _compose_part_sheet(m, part, proj, dx=0.0, reserve=None,
-                        co_order=None, ext_ahead=(), avoid_view_ink=False):
+                        co_order=None, ext_ahead=(), avoid_view_ink=False,
+                        late_caption=False, keep_pitch=False):
     """One placement pass; `dx` shifts the whole view group (and therefore
     everything anchored to it) horizontally, and `reserve` keeps a slot
     under named size callouts for the GD&T hung on them (gdt_reserve).
+    `late_caption` places the caption of a view after the GD&T that hangs
+    on a width dimension of it (issue #42), and `keep_pitch` keeps a
+    note's own line pitch between two callouts of a column (issue #34).
     Returns (ctx, replaced, layout) — the live Layout, so the caller can
     measure the balance."""
     num, den = parse_scale(part["scale"])
@@ -9259,6 +9458,8 @@ def _compose_part_sheet(m, part, proj, dx=0.0, reserve=None,
 
     ctx.dimstyles = sheet_dimstyles(ctx)
     layout = Layout(ctx)
+    layout.keep_pitch = keep_pitch
+    after_gdt = width_gdt(part) if late_caption else set()
     rows_h = mw.PARTS_ROW_H * ctx.t
     ax0, ay0, ax1, _ = ctx.draw_area
     ctx._table_band = table_band(ctx, rows_h)
@@ -9431,6 +9632,14 @@ def _compose_part_sheet(m, part, proj, dx=0.0, reserve=None,
         ctx, layout, loc_specs, view_jobs, offs, geom,
         cut_arrows, lfacs=lfacs)
     ctx.entities += loc_recs
+    if after_gdt:
+        # the caption's reservation is given up to the GD&T, and what the
+        # GD&T needs is kept clear of the callouts placed before it (#42)
+        if "detail" in after_gdt and det_job is not None:
+            cap, cap_rect = det_job["caption"]
+            layout.unclaim(cap_rect, f"label-{cap}")
+        for slot in width_slots(ctx, gdt, width_anchors):
+            layout.claim(slot, "slot-width", "slot")
     # a tabulated drawing's letter dimension goes down with the location
     # dims: it is a dimension, and it competes for the same gutters
     ctx.entities += place_letter_dim(ctx, layout, part, view_jobs, offs,
@@ -9534,12 +9743,20 @@ def _compose_part_sheet(m, part, proj, dx=0.0, reserve=None,
                                lfac=lfacs["detail"], geom=geom)
         ctx.entities += recs
         dim_rects.update({("detail", k): v for k, v in rr.items()})
-    if second_label:
+    def caption(view):
+        """The caption of one view, where the ladder puts it."""
+        if view == "detail":
+            return [] if det_job is None else detail_caption_records(
+                ctx, layout, det_job, det_off, late=view in after_gdt)
+        return _view_label(
+            ctx, layout, view_jobs[view], offs["section"], second_label,
+            standoffs=LATE_STANDOFFS if view in after_gdt else None)
+
+    if second_label and second_name not in after_gdt:
         # caption last of the view's own annotations: it belongs BELOW the
         # dimension band, not between the view and its dims
-        ctx.entities += _view_label(ctx, layout, view_jobs[second_name],
-                                    offs["section"], second_label)
-    elif lone and lone != "front":
+        ctx.entities += caption(second_name)
+    elif lone and lone != "front" and not second_label:
         # a continuation sheet's only view still has to say which view it
         # is: it is the blank, not the part (issue #35). The sheet that
         # keeps the FRONT view needs no caption, as it never had one.
@@ -9556,9 +9773,8 @@ def _compose_part_sheet(m, part, proj, dx=0.0, reserve=None,
     # FCF stacks that belong UNDER a callout go before the datum boxes: the
     # stack is a wide, rigidly-anchored block, a datum box is a small square
     # with a dozen candidate spots along its edge
-    if det_job is not None:
-        ctx.entities += detail_caption_records(ctx, layout, det_job,
-                                               det_off)
+    if "detail" not in after_gdt:
+        ctx.entities += caption("detail")
     frames = gdt.get("frames", [])
     anchored = [f for f in frames if f["target"] != "datum_A_face"]
     on_datum = [f for f in frames if f["target"] == "datum_A_face"]
@@ -9577,6 +9793,9 @@ def _compose_part_sheet(m, part, proj, dx=0.0, reserve=None,
                                offs, co_rects, datum_pos, dim_rects, lfacs,
                                anchors=anchors)
     layout.release("slot")       # the GD&T is placed; free what it left
+    for view in (second_name, "detail"):
+        if view in after_gdt:
+            ctx.entities += caption(view)
     if flat or part.get("_single_view") == "flat":
         ctx.entities += place_bend_table(ctx, layout, part, rows_h)
     ctx.entities += place_variants_table(ctx, layout, part, rows_h)
@@ -9899,6 +10118,29 @@ def build_assembly_sheet(m, proj, asm=None, tag="assembly"):
     ahead = [(a, b) for a, b, _w in
              list(layout.dim_lines) + list(layout.ext_lines)]
     spec = asm if asm is not None else m["assembly_sheet"]
+
+    def near_side(how):
+        """A BALLOON ACROSS THE CUTTING PLANE'S LINE (issue #34): the edge
+        of its part it took is on the far side of that line, and the part
+        may well draw another on the side its own knee is. So the sheet is
+        drawn again with those landings on that side, and kept if it
+        reads better."""
+        nonlocal best, mark
+        over = {}
+        for ctx, *_rest in best:
+            over.update(balloons_over_cut_line(ctx._layout))
+        if over:
+            trial = compose_assembly_sheet(m, proj, asm, tag,
+                                           dict(how, land_side=over))
+            got = assembly_mark(trial)
+            if better(got):
+                best, mark = trial, got
+
+    # first of all, since it moves one arrow and nothing else
+    near_side({})
+    if not words and not any(mark[:2]):
+        return best
+    kept = {}
     for plan in assembly_plans(
             spec, best[0][3].get("balloons", {}).get("one_holds", True),
             not any(mark[:2])):
@@ -9907,10 +10149,40 @@ def build_assembly_sheet(m, proj, asm=None, tag="assembly"):
         trial = compose_assembly_sheet(m, proj, asm, tag, plan)
         got = assembly_mark(trial)
         if better(got):
-            best, mark = trial, got
+            best, mark, kept = trial, got, plan
             if done(plan):
                 break
+    if kept:
+        near_side(kept)
     return best
+
+
+def whole_cut_line(layout):
+    """The cutting plane's line from end to end, as one segment: the two
+    ends beside the view and what lies between them. None without one."""
+    pts = [p for a, b, w in layout.keep_off if w == CUT_LINE_INK
+           for p in (a, b)]
+    return max(((p, q) for p in pts for q in pts),
+               key=lambda s: math.dist(*s)) if pts else None
+
+
+def side_of(line, p) -> int:
+    """Which side of `line` the point stands on: 1, -1, or 0 for on it."""
+    (ax, ay), (bx, by) = line
+    across = (bx - ax) * (p[1] - ay) - (by - ay) * (p[0] - ax)
+    return (across > 0.0) - (across < 0.0)
+
+
+def balloons_over_cut_line(layout) -> dict:
+    """The balloons whose leaders cross the cutting plane's line beside
+    the view it cuts, each with the side of it its knee stands on
+    (issue #34)."""
+    ends = [(a, b) for a, b, w in layout.keep_off if w == CUT_LINE_INK]
+    return {str(lab)[len("balloon-"):].rsplit("-", 1)[0]:
+            side_of(whole_cut_line(layout), k)
+            for t, k, lab in layout.leaders
+            if str(lab).startswith("balloon-")
+            and any(_segs_cross(t, k, a, b, 0.0) for a, b in ends)}
 
 
 def compose_assembly_sheet(m, proj, asm=None, tag="assembly", plan=None):
@@ -10390,6 +10662,7 @@ def compose_assembly_sheet(m, proj, asm=None, tag="assembly", plan=None):
             # where the callouts' arrows land, for the balloons' to keep
             # off (issue #89)
             job["_busy"] = [t for t, _k, _w in layout.leaders]
+            job["_land_side"] = {}
         # on a general arrangement the paths ARE the item numbers: the
         # view's instances were collapsed to them (issue #46)
         plan = balloon_plan(m, all_views, id_by_path if items is None
@@ -10407,6 +10680,14 @@ def compose_assembly_sheet(m, proj, asm=None, tag="assembly", plan=None):
                             ctx, all_views["section"], all_offs["section"],
                             k2) in ("edge", "area"):
                     plan[pid] = ("section", k2)
+        for pid, (view, k) in plan.items():
+            # in the arrangement drawn for it, a balloon whose leader
+            # crossed the cutting plane's line lands on the side of that
+            # line its knee is on (issue #34)
+            side = (how.get("land_side") or {}).get(disp_no(pid))
+            line = whole_cut_line(layout)
+            if side and line:
+                all_views[view]["_land_side"][k] = (line, side)
         # a balloon on a detail that is drawn on sheet 2 is drawn THERE
         elsewhere = {f"detail:{str(sp.get('label', 'B'))}"
                      for sp, _of, _p, _j in later}
@@ -10811,6 +11092,7 @@ def compose_assembly_sheet(m, proj, asm=None, tag="assembly", plan=None):
                 quality, recs, blocked, sides, full = attempt(
                     plan, two_sided, settle, rows_too)
         ctx.entities += recs
+        layout.faults += balloons_on_labels(layout, base, spoilt_leader)
         # A PIN THE DRAWING IGNORED (issue #50): one naming a part no
         # balloon on this sheet carries, or one made when the fan came out
         # as a single column, used to be dropped without a word — so did
