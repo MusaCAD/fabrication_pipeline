@@ -29,7 +29,9 @@ decision-by-decision finalisation step.
 ```
 
 Subagents: `model-analyst` (FreeCAD interrogation), `draftsman` (.musa
-composition), `qa-checker` (21-point output verification, render-and-inspect).
+composition), `qa-checker` (18-point output verification, render-and-inspect; an
+assembly sheet is checked as the kind it is, isometric or an
+orthographic general arrangement).
 
 ## What the drawings contain
 
@@ -162,8 +164,11 @@ detail that the band cannot hold goes there instead of failing the sheet.
   fan passes over the knee rows whose leaders would meet a sight arrow or
   disappear under the pictorial, and says so when the column is too short
   to; its arrows land on ink that is their own part's and no other's, or
-  on a dot inside that part's own cut area (ISO 6433), and a balloon with
-  neither is reported rather than pointed at the part's axis. A leader
+  on a dot inside that part's own cut area (ISO 6433) — on the middle of
+  its wall, however thin the wall and however it runs — and a balloon with
+  neither is reported rather than pointed at the part's axis; one a local
+  section was meant to cut, but whose plane misses it, is reported with
+  that section's depth as the lever. A leader
   also keeps a reading gap — a millimetre of printed paper — from any
   label that names something else, a cutting plane's letter counted
   together with the sight arrow beside it; and two labels sharing a line
@@ -781,7 +786,10 @@ samples/      sample_sheet.py: a sample part sheet through the real
               callouts and balloons using the room round the views (#89);
               sample_swept_wires.py + make_wire_model.py: a general
               arrangement with swept hook-up wires, one bend of which
-              OCC cannot convert to a B-spline (#96). Each
+              OCC cannot convert to a B-spline (#96);
+              sample_thin_collar.py + make_collar_model.py: a sleeve
+              0.27 mm thick pressed into a bore, ballooned by a dot on
+              its own wall in a local section at 1:1 (#98). Each
               writes the PDF it produces
 tools/        musa_plot: headless .musa -> PDF harness (paper, scale,
               window, raster stamps over the ink and underlays under it)

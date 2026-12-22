@@ -557,6 +557,27 @@ co-author line to git commits.
     kept whatever it costs. A thin cut gets its dot at the deepest point
     it has: a 0.3 mm wall holds no point a millimetre clear of its walls,
     and that tube is the part this fallback exists for.
+    AND THE MIDDLE OF A WALL THE GRID STEPS OVER (issue #98):
+    cut_area_spots laid its grid over the cut area's BOX, so a ring
+    0.27 mm wide in a 2.2 mm box (a receptacle's collar cut across its
+    axis at 1:1, its outside the housing's bore and its inside a hair
+    off the probe) had no grid point in it but on its own outline — no
+    dot at all, or one on the boundary. Where the grid gets no point at
+    least WALL_GRID_DEPTH_FRAC as deep as the wall's own middle,
+    draw.wall_middle_spots finds that middle from the wall itself: a ray
+    square to each boundary edge, both ways (no winding is promised),
+    halfway to the first boundary on the far side, kept inside the area
+    and off its islands, from at most WALL_RAYS edges a loop. A cut the
+    grid reads is the cut it always was, byte for byte. A part a LOCAL
+    SECTION was meant to cut but whose plane passes in front of or
+    behind it has no cut area at all, and its fault now says so — the
+    section, its `depth_frac` and that the depth is the lever
+    (draw.uncut_local_lever) — rather than telling the reader to cut it
+    with the local section it already has. At 1:1 a dot (MusaCAD's Dot:
+    a diamond 0.7 x the arrow size across) is wider than such a ring,
+    and touches the dot of a part inside it; a detail view is what
+    makes the pair read apart. samples/sample_thin_collar.py draws the
+    issue's ring.
     A balloon leader never crosses a view it does not point into
     (issue #20): every knee is tested against the other views' ink
     (draw.crosses_other_view), and a balloon the section was in the way
@@ -2213,7 +2234,14 @@ co-author line to git commits.
 | all | /pipeline <dir> | stages 1–5 with MANDATORY pause after /judge | — |
 
 Subagents: model-analyst (FreeCAD interrogation), draftsman (.musa
-composition/rework), qa-checker (verify PDFs after every /export).
+composition/rework), qa-checker (verify PDFs after every /export). The
+qa-checker checks an assembly sheet against the rules of ITS OWN kind
+(issue #99): `"view": "iso"` is the isometric wireframe, and any other is
+an orthographic general arrangement from `front_view` — section, details,
+local sections, `extent_dims`, balloons and `not_shown` as the manifest
+states them — which it used to fail for not being isometric. Coverage
+counts the sheets sheets.json lists, so a bought-out part (`sheet: false`)
+is not a missing PDF, and a diagram or render sheet's SCALE reads NTS.
 
 ## Ground rules
 - READ-ONLY scope (precise): existing MODEL documents under

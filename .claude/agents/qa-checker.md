@@ -26,12 +26,19 @@ upstream (/draw, /finalise).
    that sheet's own `paper=<P> <orientation>` and a single mm_per_unit
    equal to scale_num/scale_den of the manifest scale (uniform by
    construction; mismatch = FAIL).
-3. **Coverage**: exactly one PDF per manifest part (drg_no match) + exactly
-   one assembly sheet + print_set.pdf containing all sheets (pdfinfo page
-   count of print_set == number of sheets).
+3. **Coverage**: exactly one PDF per sheet in output/musa/sheets.json
+   (drg_no match) — every manifest part WITH a sheet (a bought-out part,
+   `"sheet": false`, has a parts-table row and no sheet of its own), the
+   assembly sheet and each `sub_assembly_sheets` entry, any diagram or
+   render sheets; a drawing of several sheets is `<DRG>_SH1.pdf`,
+   `<DRG>_SH2.pdf`, ... merged into `<DRG>.pdf` — plus print_set.pdf
+   containing all sheets (pdfinfo page count of print_set == number of
+   entries in sheets.json).
 4. **Title block SCALE**: extract text (`pdftotext -layout`) and confirm
    each sheet states "SCALE : <num>:<den>" matching BOTH the manifest and
-   the mm_per_unit actually plotted. Note: text may come out as vector-only
+   the mm_per_unit actually plotted — or "NTS" where sheets.json records
+   `"scale_label": "NTS"` (a diagram or render sheet, which has no model
+   to be to scale). Note: text may come out as vector-only
    if extraction is empty — then verify by rendering (pdftoppm -r 100) and
    reading the title block in the image.
 5. **Title block completeness**: DESCRIPTION, DRG. NO., REV, SHEET field,
@@ -81,10 +88,47 @@ upstream (/draw, /finalise).
     and note references must carry NO leading zeros (stroke font slashes
     zeros; "02" reads as ⌀2). DRG NOs may keep zeros. Any "Ø-looking"
     P.NO./QTY/note reference = FAIL.
-15. **Assembly sheet**: ISOMETRIC HLR wireframe (visible solid + hidden
-    dashed) — an orthographic elevation = FAIL; "ISOMETRIC VIEW" caption;
-    SCALE field reads "NTS"; no dimensions on the iso; balloons leadered
-    into the iso view.
+15. **Assembly sheet**: there are TWO kinds, and each is checked against
+    its own rules (issue #99). Which kind a sheet is comes from the
+    manifest — `assembly_sheet`, or its own `sub_assembly_sheets` entry:
+    a. `"view": "iso"` — an ISOMETRIC HLR wireframe (visible solid +
+       hidden dashed), captioned "ISOMETRIC VIEW", no dimensions on it,
+       balloons leadered into it. An orthographic elevation on such a
+       sheet = FAIL.
+    b. Any other sheet is drawn from its `front_view` — a GENERAL
+       ARRANGEMENT in orthographic views. An orthographic elevation is
+       what it must be, never a fault on its own. Check:
+       - the front view, and when `section.enabled` the section on the
+         side `section.projection` states (below by default), captioned
+         "SECTION X-X", with its cutting-plane line (thin chain, thick
+         ends), sight arrows and letters on the front view; each cut
+         part hatched on its own, the `not_sectioned` parts left whole.
+         A `half` section is half cut and half outside, split by a
+         centre line, and its plane runs half way across the front view
+         with one arrow and one letter — unless the split is parallel to
+         that view's screen, when the plane runs the full length;
+       - every `detail_views` entry: its circle and letter on the view
+         it is taken from (the letter reads "B (SH 2)" when the detail
+         is on the continuation sheet), and the detail captioned
+         "DETAIL B (k:1)";
+       - every `local_sections` entry: a thin freehand boundary on the
+         front view, hatched inside, with NO cutting-plane line and NO
+         letter (ISO 128-50);
+       - the SCALE field states the manifest's `scale` (check 4);
+       - dimensions only where `extent_dims` puts them (the front view's
+         overall width and height when it states nothing, none for
+         "none"), plus the sheet's own `location_dims`; anything else
+         = FAIL;
+       - every P.NO. in the parts table ballooned exactly ONCE on the
+         sheet, in whatever view carries it (`balloon_in` names it where
+         the manifest decided), EXCEPT a P.NO. in `not_shown`, which has
+         no balloon, a row reading "NOT SHOWN, SEE NOTE" (or the part's
+         own stated remarks) and a fab note it points to. A sheet with
+         `"items": "sub_assembly"` balloons ITEM numbers, one per
+         sub-assembly. A balloon ending in a filled dot inside a hatched
+         area is correct (ISO 6433, check 17).
+    FAIL a sheet for breaking the rules of ITS OWN kind, never for being
+    the other kind.
 16. **Shaded pictorial**: every sheet has the shaded render inside its
     top-right corner box — image present (raster visible in the PDF),
     fully inside the box frame, white background, nothing intruding into
@@ -117,7 +161,7 @@ upstream (/draw, /finalise).
     (issue #31, #32).
 
 ## Verdict format
-Present the FULL checklist (items 1-8) with per-sheet PASS/FAIL and
+Present the FULL checklist (every item above) with per-sheet PASS/FAIL and
 evidence (pdfinfo lines, grep hits, image observations) — the user wants to
 see what was verified, not just the conclusion. End with an overall verdict
 and the exact list of defects for the main thread to act on. Be strict: a

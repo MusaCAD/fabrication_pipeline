@@ -5,6 +5,45 @@ All notable changes to this project. Versions follow
 when the drawing output or the manifest format gains something, the patch
 number for fixes.
 
+## v0.53.2 — 2026-12-22
+
+A balloon finds a thin ring's wall, and the QA checker knows a general
+arrangement.
+
+### Fixed
+
+- **A thin ring in a section got no balloon dot**
+  ([#98](https://github.com/MusaCAD/fabrication_pipeline/issues/98)).
+  The search for a point inside a part's own cut area laid its grid over
+  the area's bounding box, so a ring 0.27 mm wide in a 2.2 mm box (a
+  receptacle's collar, cut in a local section at 1:1) had no grid point
+  in it except on its outline. The balloon fell back to an edge the part
+  shares and /draw reported it. Where the grid does not reach at least
+  half way into a wall, the middle of the wall is now found from the
+  wall itself, whatever its shape or slant. A cut area the grid already
+  read is unchanged.
+- The fault for a part ballooned in a local section whose plane does
+  not pass through it now names that section and its `depth_frac` as
+  the thing to change. It used to advise cutting the part with a local
+  section, which it already had.
+- **The QA checker failed every orthographic assembly sheet**
+  ([#99](https://github.com/MusaCAD/fabrication_pipeline/issues/99)).
+  Check 15 required an isometric view on every assembly sheet. It now
+  checks a `"view": "iso"` sheet as an isometric wireframe, and any other
+  as a general arrangement from `front_view`: its section, detail views,
+  local sections, dimensions as `extent_dims` states, and every P.NO.
+  ballooned once or listed in `not_shown` with its note. Coverage now
+  counts the sheets `sheets.json` lists, so a bought-out part with no
+  sheet of its own is not a missing PDF. A diagram or render sheet's
+  SCALE may read NTS. The verdict lists every check, not the first
+  eight.
+
+### Added
+
+- `samples/sample_thin_collar.py` draws the issue's ring: a sleeve
+  pressed into a bore with a shaft through it, ballooned in a local
+  section at 1:1.
+
 ## v0.53.1 — 2026-12-22
 
 A view with a swept wire in it projects.

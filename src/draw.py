@@ -6909,6 +6909,7 @@ def cut_area_spots(ctx, job, off, name):
     inset = ctx.mm(BALLOON_DOT_INSET_MM)
     out: list = []
     deepest: list = []           # (clearance, point), when none is clear
+    wall_areas: list = []        # (outer, holes, edges) per area (#98)
     for g in job.get("hatch_groups", []):
         if g.get("instance") != name:
             continue
@@ -6919,6 +6920,7 @@ def cut_area_spots(ctx, job, off, name):
                  for i in range(len(outer))]
         for h in holes:
             edges += [(h[i], h[(i + 1) % len(h)]) for i in range(len(h))]
+        wall_areas.append((outer, holes, edges))
         x0, y0, x1, y1 = _loop_rect(outer)
         # a grid fine enough to find the middle of a thin wall and coarse
         # enough to stay cheap: at least four rows across the narrow way,
@@ -6937,11 +6939,116 @@ def cut_area_spots(ctx, job, off, name):
                     out.append(p)
                 elif clear > 0.0:
                     deepest.append((clear, p))
+    if not out and wall_areas:
+        # THE GRID CAN STEP OVER A WALL (issue #98): its pitch is taken
+        # across the BOX, so a ring 0.27 mm wide in a 2.2 mm box has no
+        # grid point in it but on its own outline — a dot there sits on
+        # the boundary, or no dot at all. The middle of the wall is
+        # found from the wall itself (wall_middle_spots) wherever the
+        # grid did not get at least half as deep; a grid answer that did
+        # is kept as it was.
+        middle = wall_middle_spots(wall_areas)
+        if middle:
+            mid_best = max(c for c, _p in middle)
+            if not deepest or (max(c for c, _p in deepest)
+                               < mid_best * WALL_GRID_DEPTH_FRAC):
+                deepest = middle
     if not out and deepest:
         best = max(c for c, _p in deepest)
         out = [p for c, p in deepest if c >= best * 0.8]
     cache[key] = out
     return out
+
+
+WALL_GRID_DEPTH_FRAC = 0.5      # a grid point this deep, as a fraction of
+                                # the wall's own middle, is kept (#98)
+WALL_RAYS = 256                 # most edges a wall's middle is sought from
+
+
+def wall_middle_spots(areas) -> list:
+    """Points on the MIDDLE LINE of each cut area's walls, as (clearance,
+    point) — the fallback cut_area_spots takes when its grid steps over a
+    wall thinner than its pitch (issue #98).
+
+    `areas` is [(outer, holes, edges)] in sheet coordinates. From the
+    middle of every boundary edge a ray is cast square to it, into the
+    area, to the first boundary it meets on the far side: halfway along
+    is the middle of the wall there, however the wall runs — a ring, a
+    slanting web, a wall along no grid row or column. Both ways are
+    cast, since a loop's winding is not something the projection
+    promises, and the way out of the area finds nothing inside it. Each
+    point is kept only when it lies inside its area and off every
+    island, and is measured as the grid's are, by its distance to the
+    nearest edge."""
+    out: list = []
+    for outer, holes, edges in areas:
+        # a ray from every edge is ample on a ring of a few hundred; a
+        # loop of thousands is sampled evenly, so the cost stays bounded
+        step = max(1, -(-len(edges) // WALL_RAYS))
+        for a, b in edges[::step]:
+            vx, vy = b[0] - a[0], b[1] - a[1]
+            L = math.hypot(vx, vy)
+            if L <= 0.0:
+                continue
+            m = ((a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0)
+            eps = L * 1e-6
+            for nx, ny in ((-vy / L, vx / L), (vy / L, -vx / L)):
+                far = None
+                for c, d in edges:
+                    # its own edge, and anything behind it, is at t <= eps
+                    t = _ray_hits_seg(m, (nx, ny), c, d)
+                    if t is not None and t > eps and (far is None
+                                                      or t < far):
+                        far = t
+                if far is None:
+                    continue
+                p = (m[0] + nx * far / 2.0, m[1] + ny * far / 2.0)
+                if not _point_in_poly(outer, p):
+                    continue
+                if any(_point_in_poly(h, p) for h in holes):
+                    continue
+                clear = min(_seg_pt_dist(c, d, p) for c, d in edges)
+                if clear > 0.0:
+                    out.append((clear, p))
+    return out
+
+
+def _ray_hits_seg(o, d, a, b):
+    """How far along the line o + t*d (d a unit vector) it meets segment
+    a-b — negative behind o — or None where it does not."""
+    sx, sy = b[0] - a[0], b[1] - a[1]
+    den = d[0] * sy - d[1] * sx
+    if abs(den) < 1e-15:
+        return None                     # parallel
+    qx, qy = a[0] - o[0], a[1] - o[1]
+    u = (qx * d[1] - qy * d[0]) / den
+    if u < 0.0 or u > 1.0:
+        return None
+    return (qx * sy - qy * sx) / den
+
+
+def uncut_local_lever(job, k) -> str:
+    """The lever for a balloon a LOCAL SECTION was meant to give a cut of
+    its own, where that section's plane does not pass through the part
+    inside the region (issue #98). The plain fault told the reader to cut
+    the part with a local section, which it already had: what has to
+    change is the depth. "" for any other view, or a part the section
+    does cut."""
+    spec = job.get("local_spec")
+    if spec is None:
+        return ""
+    name = job.get("instances", [])[k].get("name")
+    if any(g.get("instance") == name for g in job.get("hatch_groups", [])):
+        return ""
+    label = spec.get("label", "S")
+    return (f" — the local section {label} does not cut it: its plane, at "
+            f"depth_frac {float(spec.get('depth_frac', 0.5)):g}, passes in "
+            "front of or behind the part inside the region, so the part is "
+            "drawn as the edges it shares with its neighbours. Set that "
+            "section's `depth_frac` so the plane passes through the part, "
+            "draw the region as a detail view, or list the part in the "
+            'table with no balloon ("not_shown") and say in a fab note '
+            "where it goes")
 
 
 def balloon_landing(ctx, asm_job, off, k, knee):
@@ -7976,13 +8083,14 @@ def balloons_fan(ctx, layout, asm_job, off, items, start_y=None,
                                if kind == "centre" else
                                ", so its arrow lands on an edge it shares "
                                "with its neighbour")
-                            + " — cut it where it is with a local section "
-                              "(`local_sections`), draw that region as a "
-                              "detail view and balloon the part there, point "
-                              "the balloon at a view that shows it "
-                              "(`balloon_in`), or list it in the table with no "
-                              'balloon ("not_shown") and say in a fab note '
-                              "where it goes")
+                            + (uncut_local_lever(job, k)
+                               or " — cut it where it is with a local "
+                                  "section (`local_sections`), draw that "
+                                  "region as a detail view and balloon the "
+                                  "part there, point the balloon at a view "
+                                  "that shows it (`balloon_in`), or list it "
+                                  'in the table with no balloon ("not_shown") '
+                                  "and say in a fab note where it goes"))
                     why = knee_spoilt(ctx, tip, (kx, ky), step_off,
                                       hide, labels, marks)
                     if why:
@@ -10486,6 +10594,7 @@ def compose_assembly_sheet(m, proj, asm=None, tag="assembly", plan=None):
         # not a view beside it (issue #81)
         job["nested_in"] = "front"
         job["region_r"] = r
+        job["local_spec"] = spec        # for the faults that name it (#98)
         off = (offs["front"][0] + cen[0], offs["front"][1] + cen[1])
         emit_prims(ctx, job["visible"], off)
         hrecs, lrep = detail_hatches(ctx, job, off, styles=sec_styles)

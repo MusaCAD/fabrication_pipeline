@@ -24,6 +24,7 @@ section, and a part the front view does not draw at all.
 import math
 import sys
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -247,6 +248,232 @@ class ThinCutTest(unittest.TestCase):
         job["hatch_groups"] = []            # the cache answers now
         self.assertEqual(draw.cut_area_spots(self.ctx, job, (0.0, 0.0),
                                              "A/Sleeve"), first)
+
+
+def ring(r, n=64, c=(0.0, 0.0), rev=False):
+    pts = [[c[0] + r * math.cos(2 * math.pi * i / n),
+            c[1] + r * math.sin(2 * math.pi * i / n)] for i in range(n)]
+    return pts[::-1] if rev else pts
+
+
+def circle_segs(r, n=64, c=(0.0, 0.0)):
+    pts = ring(r, n, c)
+    return [seg(a, b) for a, b in zip(pts, pts[1:] + pts[:1])]
+
+
+# the receptacle of issue #98, cut across its axis through its collar: a
+# ring from r 0.835 to r 1.1, its outside the housing's bore and its
+# inside 0.005 off the probe's barrel
+BORE_R, COLLAR_R, PROBE_R = 0.835, 1.1, 0.83
+WALL_MID = (BORE_R + COLLAR_R) / 2.0
+
+
+class ThinRingTest(unittest.TestCase):
+    """A ring 0.27 mm wide in a box 2.2 mm across (issue #98): the grid
+    was laid over the BOX, at a pitch of 0.55 mm, and stepped clean over
+    the wall — no point at all, or one standing on the outline."""
+
+    def setUp(self):
+        self.ctx = mw.SheetContext(1, 1)
+
+    def spots(self, c=(0.0, 0.0), n=64):
+        job = {"hatch_groups": [{"outer": ring(COLLAR_R, n, c),
+                                 "holes": [ring(BORE_R, n, c, rev=True)],
+                                 "instance": "A/KS112"}]}
+        return draw.cut_area_spots(self.ctx, job, (0.0, 0.0), "A/KS112")
+
+    def assert_on_the_wall(self, spots, c):
+        self.assertTrue(spots)
+        for p in spots:
+            self.assertAlmostEqual(math.dist(p, c), WALL_MID, delta=0.01,
+                                   msg=p)
+
+    def test_off_the_origin_it_finds_the_middle_of_the_wall(self):
+        """Where no grid point falls on the ring at all."""
+        for n in (64, 128):
+            self.assert_on_the_wall(self.spots((37.3, -12.9), n),
+                                    (37.3, -12.9))
+
+    def test_a_coarse_loop_s_own_middle(self):
+        """A 16-gon's wall is narrower at its chords' middles (r cos
+        pi/16), and that is where its middle is: inside the wall, clear
+        of both loops."""
+        c = (37.3, -12.9)
+        spots = self.spots(c, 16)
+        self.assertTrue(spots)
+        k = math.cos(math.pi / 16)
+        for p in spots:
+            self.assertGreater(math.dist(p, c), BORE_R + 0.05)
+            self.assertLess(math.dist(p, c), COLLAR_R * k - 0.05)
+
+    def test_at_the_origin_it_does_not_stand_on_the_outline(self):
+        """Where a grid point is a VERTEX of the outer loop: its
+        clearance is a rounding error, and it was taken as the deepest
+        point the area had — a dot on the boundary, half on the bore."""
+        self.assert_on_the_wall(self.spots(), (0.0, 0.0))
+
+    def test_the_grid_alone_finds_nothing_better(self):
+        """The fixture is the fault: without the wall's middle the grid
+        finds no point, or one at the outline."""
+        with mock.patch.object(draw, "wall_middle_spots", return_value=[]):
+            for c in ((37.3, -12.9), (0.0, 0.0)):
+                job = {"hatch_groups": [{
+                    "outer": ring(COLLAR_R, 64, c),
+                    "holes": [ring(BORE_R, 64, c, rev=True)],
+                    "instance": "A/KS112"}]}
+                got = draw.cut_area_spots(self.ctx, job, (0.0, 0.0),
+                                          "A/KS112")
+                self.assertFalse([p for p in got
+                                  if abs(math.dist(p, c) - WALL_MID) < 0.1],
+                                 got)
+
+    def test_the_loops_winding_is_not_trusted(self):
+        """The projection promises no winding: the same ring with each
+        loop wound the other way finds the same middle."""
+        for outer_rev, hole_rev in ((True, False), (False, False),
+                                    (True, True)):
+            c = (3.0, 4.0)
+            job = {"hatch_groups": [{
+                "outer": ring(COLLAR_R, 64, c, rev=outer_rev),
+                "holes": [ring(BORE_R, 64, c, rev=hole_rev)],
+                "instance": "A/KS112"}]}
+            self.assert_on_the_wall(
+                draw.cut_area_spots(self.ctx, job, (0.0, 0.0), "A/KS112"),
+                c)
+
+    def test_a_slanting_wall_on_no_grid_row(self):
+        """A web 0.3 wide at 30 degrees, in a box ten times its width."""
+        a = math.radians(30.0)
+        ux, uy, nx, ny = math.cos(a), math.sin(a), -math.sin(a), math.cos(a)
+        L, w = 10.0, 0.3
+        quad = [[0.0, 0.0], [L * ux, L * uy],
+                [L * ux + w * nx, L * uy + w * ny], [w * nx, w * ny]]
+        job = {"hatch_groups": [{"outer": quad, "holes": [],
+                                 "instance": "A/Web"}]}
+        spots = draw.cut_area_spots(self.ctx, job, (0.0, 0.0), "A/Web")
+        self.assertTrue(spots)
+        for p in spots:
+            across = p[0] * nx + p[1] * ny
+            self.assertAlmostEqual(across, w / 2.0, delta=0.02, msg=p)
+
+    def test_the_offset_moves_the_spots_with_the_view(self):
+        job = {"hatch_groups": [{"outer": ring(COLLAR_R),
+                                 "holes": [ring(BORE_R, rev=True)],
+                                 "instance": "A/KS112"}]}
+        got = draw.cut_area_spots(self.ctx, job, (37.3, -12.9), "A/KS112")
+        self.assert_on_the_wall(got, (37.3, -12.9))
+
+    def test_a_cut_the_grid_reads_is_the_cut_it_always_was(self):
+        """Byte for byte: a wide cut never asks the wall, and a thin
+        strip whose grid point is as deep as the wall's middle keeps the
+        grid's answer."""
+        ctx = mw.SheetContext(1, 5)
+        wide = {"hatch_groups": [{"outer": box(0.0, 0.0, 200.0, 40.0),
+                                  "holes": [], "instance": "A/Sleeve"}]}
+        with mock.patch.object(draw, "wall_middle_spots",
+                               side_effect=AssertionError("asked")):
+            self.assertTrue(draw.cut_area_spots(ctx, wide, (0.0, 0.0),
+                                                "A/Sleeve"))
+        for t in (1.5, 2.0, 3.0):
+            def job():
+                return {"hatch_groups": [{"outer": box(0.0, 0.0, 200.0, t),
+                                          "holes": [],
+                                          "instance": "A/Sleeve"}]}
+            plain = draw.cut_area_spots(ctx, job(), (0.0, 0.0), "A/Sleeve")
+            with mock.patch.object(draw, "wall_middle_spots",
+                                   return_value=[]):
+                grid = draw.cut_area_spots(ctx, job(), (0.0, 0.0),
+                                           "A/Sleeve")
+            self.assertEqual(plain, grid, t)
+
+    def test_a_long_loop_is_sampled_not_swept_whole(self):
+        """WALL_RAYS bounds the rays a loop casts; the middle is still
+        found."""
+        n = 300
+        job = {"hatch_groups": [{"outer": ring(COLLAR_R, n),
+                                 "holes": [ring(BORE_R, n, rev=True)],
+                                 "instance": "A/KS112"}]}
+        calls = []
+        real = draw._ray_hits_seg
+
+        def counted(*a):
+            calls.append(1)
+            return real(*a)
+        with mock.patch.object(draw, "_ray_hits_seg", side_effect=counted), \
+                mock.patch.object(draw, "WALL_RAYS", 32):
+            got = draw.cut_area_spots(self.ctx, job, (5.0, 5.0), "A/KS112")
+        self.assert_on_the_wall(got, (5.0, 5.0))
+        # 2n edges, a ray each way from at most WALL_RAYS of them
+        self.assertLessEqual(len(calls), 2 * 32 * 2 * n)
+
+
+class ThinRingLandingTest(unittest.TestCase):
+    """The whole landing on that ring: no edge of the receptacle's own —
+    its outside is the housing's bore and its inside a hair off the
+    probe — so the balloon ends in a dot on the middle of its wall."""
+
+    def job(self):
+        housing = edges_of(-6.0, -6.0, 6.0, 6.0) + circle_segs(COLLAR_R)
+        recep = circle_segs(COLLAR_R) + circle_segs(BORE_R)
+        probe = circle_segs(PROBE_R)
+        return {"visible": housing + circle_segs(BORE_R) + probe,
+                "hidden": [], "bounds": [[-6.0, -6.0], [6.0, 6.0]],
+                "instances": [
+                    {"name": "HOUSING", "center": [0.0, 0.0],
+                     "edges": housing},
+                    {"name": "RECEPTACLE", "center": [0.0, 0.0],
+                     "edges": recep},
+                    {"name": "PROBE", "center": [0.0, 0.0],
+                     "edges": probe}],
+                "hatch_groups": [
+                    {"outer": box(-6.0, -6.0, 6.0, 6.0),
+                     "holes": [ring(COLLAR_R, rev=True)],
+                     "instance": "HOUSING"},
+                    {"outer": ring(COLLAR_R),
+                     "holes": [ring(BORE_R, rev=True)],
+                     "instance": "RECEPTACLE"}]}
+
+    def test_it_lands_in_the_wall_with_a_dot(self):
+        ctx = mw.SheetContext(1, 1)
+        for knee in ((40.0, 10.0), (-40.0, -3.0), (0.0, 50.0)):
+            p, kind = draw.balloons_land(ctx, self.job(), (0.0, 0.0), 1,
+                                         knee)
+            self.assertEqual(kind, "area", knee)
+            self.assertAlmostEqual(math.hypot(*p), WALL_MID, delta=0.01)
+
+    def test_the_view_reads_the_same(self):
+        self.assertEqual(draw.landing_kind(mw.SheetContext(1, 1),
+                                           self.job(), (0.0, 0.0), 1),
+                         "area")
+
+
+class UncutLocalLeverTest(unittest.TestCase):
+    """A local section whose plane passes in front of or behind the part
+    gives it no cut: the fault names the section and the depth, which is
+    the lever — not "cut it with a local section", which it has."""
+
+    def job(self, cut):
+        j = ThinRingLandingTest().job()
+        if not cut:
+            j["hatch_groups"] = j["hatch_groups"][:1]
+        j["local_spec"] = {"label": "L1", "center": [0, 0], "radius": 4.0,
+                           "depth_frac": 0.3}
+        return j
+
+    def test_it_names_the_section_and_its_depth(self):
+        said = draw.uncut_local_lever(self.job(cut=False), 1)
+        self.assertIn("local section L1 does not cut it", said)
+        self.assertIn("depth_frac 0.3", said)
+        self.assertIn("`depth_frac`", said)
+        self.assertNotIn("with a local section", said)
+
+    def test_a_part_the_section_cuts_is_not_told_so(self):
+        self.assertEqual(draw.uncut_local_lever(self.job(cut=True), 1), "")
+
+    def test_any_other_view_keeps_the_old_levers(self):
+        j = self.job(cut=False)
+        j.pop("local_spec")
+        self.assertEqual(draw.uncut_local_lever(j, 1), "")
 
 
 class DotTerminatorTest(unittest.TestCase):
