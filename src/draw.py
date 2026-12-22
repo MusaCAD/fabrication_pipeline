@@ -508,10 +508,29 @@ def section_job(part: dict) -> dict:
                         "plane_normal": nrm}}
 
 
+# What fc_project had to draw another way in the last run_projections
+# (issue #96): a solid whose faces OCC cannot convert to a B-spline is
+# projected from its exact surfaces instead, and each one is named here,
+# printed by /draw and recorded in sheets.json.
+PROJECTION_WARNINGS: list = []
+
+
+def projection_record(has_model: bool) -> dict:
+    """What sheets.json records of the last projections: the faces drawn
+    another way (issue #96), under `projection_warnings` — not a fault,
+    since nothing is left out, but the record says which. Nothing at all
+    where there are none, so a set that projects cleanly writes the
+    sheets.json it always did."""
+    if has_model and PROJECTION_WARNINGS:
+        return {"projection_warnings": list(PROJECTION_WARNINGS)}
+    return {}
+
+
 def run_projections(m: dict, analysis: dict) -> dict:
     """Two fc_project passes: front views first (their bounds fix the cut
     plane point), then sections."""
     SCRATCH_DIR.mkdir(parents=True, exist_ok=True)
+    PROJECTION_WARNINGS.clear()
 
     def run(jobs, tag):
         req = SCRATCH_DIR / f"proj_req_{tag}.json"
@@ -523,6 +542,9 @@ def run_projections(m: dict, analysis: dict) -> dict:
         for j in res["jobs"]:
             if "error" in j:
                 die(f"projection {j['id']} failed: {j['error']}")
+            for w in j.get("warnings") or []:
+                print(f"projection: warning: {w}")
+                PROJECTION_WARNINGS.append(w)
             by_id[j["id"]] = j
         return by_id
 
@@ -13122,11 +13144,18 @@ def main() -> None:
               "could not place as it wanted:")
         for line in engine_faults:
             print(f"  {line}")
+    said = projection_record(has_model)
+    warned = said.get("projection_warnings", [])
+    if warned:
+        print(f"projection: {len(warned)} warning(s) — faces the B-spline "
+              "conversion refused, drawn another way (nothing left out):")
+        for line in warned:
+            print(f"  {line}")
     write_json(OUTPUT_MUSA_DIR / "sheets.json",
                {"manifest": str(man_path), "sheets": sheets,
                 "values_ok": not value_findings,
                 "layout_ok": not layout_findings,
-                "deliver_to": m.get("deliver_to")})
+                "deliver_to": m.get("deliver_to"), **said})
     print(f"wrote {len(sheets)} sheets + output/musa/sheets.json")
     if problems:
         die("layout unresolved (never ship an overlapping sheet):\n  "

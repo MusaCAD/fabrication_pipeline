@@ -289,8 +289,24 @@ the centre line, with one sight arrow and one letter (ASME Y14.3 / ISO
 128-50). The lock refuses a half that is not one of the four, or a half
 asked for where there is no section.
 `samples/sample_half_section.py` builds a real model, runs the real
-projections and draws a complete one (it is the one sample that needs
-FreeCAD).
+projections and draws a complete one (it needs FreeCAD).
+
+### Faces the projection cannot convert
+
+Every view is drawn from the model with its surfaces converted to
+B-splines. OpenCASCADE refuses a few faces: the rounded bend of a swept
+hook-up wire can be a torus face whose parameter range comes out one
+rounding past a whole turn, and the whole view used to fail with
+`Convert_TorusToBSplineSurface`. A shape that converts is drawn exactly
+as before. A part that does not is taken apart face by face. Faces that
+convert are converted. A refused face that covers its whole parameter
+range (a pipe bend, a fillet) is rebuilt over exactly one turn and
+converted. Any other refused face is drawn from its exact surface.
+Nothing is left out of the view. /draw names each such face as a
+`projection: warning:` and records it in `sheets.json`
+(`projection_warnings`). These are warnings, not faults: the view is
+complete. `samples/sample_swept_wires.py` draws a general arrangement
+with such a wire (it needs FreeCAD).
 
 ### A region that is not a part
 
@@ -762,8 +778,10 @@ samples/      sample_sheet.py: a sample part sheet through the real
               sample_render_column.py: a tall stack in the column beside
               the title block (#90); sample_zone_leaders.py: callouts
               to features inside zones (#88); sample_assembly_room.py:
-              callouts and balloons using the room round the views (#89).
-              Each
+              callouts and balloons using the room round the views (#89);
+              sample_swept_wires.py + make_wire_model.py: a general
+              arrangement with swept hook-up wires, one bend of which
+              OCC cannot convert to a B-spline (#96). Each
               writes the PDF it produces
 tools/        musa_plot: headless .musa -> PDF harness (paper, scale,
               window, raster stamps over the ink and underlays under it)

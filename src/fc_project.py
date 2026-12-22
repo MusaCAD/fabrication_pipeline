@@ -27,6 +27,9 @@ polylines) in 2D view coordinates, plus hatch loops for section cut faces
 and per-instance 2D bbox/centroid for assemblies (balloon anchors). A
 half section also reports `half_split` — its symmetry plane's point and
 normal in view coordinates, which is where the sheet draws the split.
+A job that had to draw a face another way — one OCC will not convert to a
+B-spline (issue #96, to_view) — also reports `warnings`, one line per
+solid naming its faces; a job with none carries no such key.
 Read-only: documents are never saved.
 """
 
@@ -165,10 +168,176 @@ def _fit_closed_circle(pl):
     return {"t": "circle", "c": [cx, cy], "r": r}
 
 
-def project_shape(shape, view_dir, up):
-    """HLR-project `shape`; returns (visible, hidden) 2D primitive lists."""
+SURFACE_KINDS = {"Part::GeomToroid": "torus", "Part::GeomCylinder": "cylinder",
+                 "Part::GeomCone": "cone", "Part::GeomSphere": "sphere",
+                 "Part::GeomPlane": "plane",
+                 "Part::GeomSurfaceOfRevolution": "surface of revolution",
+                 "Part::GeomSurfaceOfExtrusion": "surface of extrusion",
+                 "Part::GeomOffsetSurface": "offset surface"}
+
+
+# How far short of a whole period a rebuilt face is trimmed (radians, or
+# whatever the surface's own parameter is): a whole period plus one unit in
+# the last place is what OCC refuses, and 1e-12 of it on a 2 mm bend is a
+# few femtometres of the article.
+PERIOD_TRIM = 1e-12
+# A face is its own parameter rectangle when the rectangle's area is the
+# face's, to this fraction.
+RECT_AREA_TOL = 1e-6
+
+
+def _convert(shape, m):
+    """The B-spline conversion every view has always been drawn through —
+    one function, so the fallbacks below can be driven by the tests."""
+    return shape.transformGeometry(m)
+
+
+def _one_period(face):
+    """`face` rebuilt on its own surface over its own parameter rectangle,
+    with a range that runs past the surface's period trimmed back to one
+    period — or None where that is not the same face.
+
+    This is what OCC refuses (issue #96): BRepTools reports the v range
+    of a pipe's torus bend as v0 .. v0 + 2pi, and where v0 starts part
+    way round (3.28 on the wire it was found on) the subtraction comes out
+    one unit in the last place over 2pi, which Convert_TorusToBSpline-
+    Surface rejects. The face itself is fine. A face that is its whole
+    rectangle — a pipe bend, a fillet, a turned band — is the rectangle
+    of its own surface, so trimmed a hair short of the period it is the
+    same face, and it converts. A face trimmed INSIDE its rectangle (a
+    hole in it, a boolean through it) is not, and is left alone."""
+    try:
+        srf = face.Surface
+        u0, u1, v0, v1 = face.ParameterRange
+        over = False
+        if srf.isUPeriodic() and u1 - u0 >= srf.UPeriod():
+            u1, over = u0 + srf.UPeriod() * (1 - PERIOD_TRIM), True
+        if srf.isVPeriodic() and v1 - v0 >= srf.VPeriod():
+            v1, over = v0 + srf.VPeriod() * (1 - PERIOD_TRIM), True
+        if not over:
+            return None
+        rebuilt = Part.RectangularTrimmedSurface(srf, u0, u1, v0, v1).toShape()
+        if abs(rebuilt.Area - face.Area) > RECT_AREA_TOL * face.Area:
+            return None
+        return rebuilt
+    except Exception:  # noqa: BLE001 - OCC raises its own types
+        return None
+
+
+def _faces_to_view(shape, m):
+    """Each face of `shape` moved into the view frame on its own: the
+    B-spline conversion where it works, the face rebuilt over one period
+    where that is the same face (_one_period), its exact surface where
+    neither is. Returns the moved faces and, for every face that was not
+    simply converted, (name, kind of surface, how it was drawn, error)."""
+    out, notes = [], []
+    for i, f in enumerate(shape.Faces):
+        try:
+            out.append(_convert(f, m))
+            continue
+        except Exception as e:  # noqa: BLE001 - OCC raises its own types
+            err = repr(e)
+        name = f"Face{i + 1}"
+        kind = SURFACE_KINDS.get(f.Surface.TypeId, f.Surface.TypeId)
+        rebuilt = _one_period(f)
+        if rebuilt is not None:
+            try:
+                out.append(_convert(rebuilt, m))
+                notes.append((name, kind, "rebuilt", err))
+                continue
+            except Exception:  # noqa: BLE001
+                pass
+        exact = f.copy()
+        exact.transformShape(m, True)
+        out.append(exact)
+        notes.append((name, kind, "exact", err))
+    return out, notes
+
+
+HOW_DRAWN = {
+    "rebuilt": "its parameter range runs past a whole period, so it was "
+               "rebuilt on its own surface over one period and converted",
+    "exact": "drawn from its exact surface",
+}
+
+
+def to_view(shape, m, name="", warn=None, names=None):
+    """`shape` moved into the view frame of the rotation `m`.
+
+    transformGeometry is the path every sheet has always been drawn
+    from, and it still is wherever it works: it converts every surface
+    to a B-spline on the way, and what the projection makes of a
+    B-spline is what the drawings have always printed. OCC cannot
+    convert every face, though (issue #96): the rounded bend of a swept
+    hook-up wire raised Convert_TorusToBSplineSurface even under the
+    identity, and the whole view died with it.
+
+    So where the whole shape refuses, it is taken apart — a compound
+    into its children, each tried on its own (`names` gives them their
+    instance paths), and a child that still refuses into its FACES: the
+    faces that convert are converted, a refused face is rebuilt over one
+    period where that is the same face (_one_period) and otherwise moved
+    exactly — transformShape, a rigid move of the model's own surface,
+    which `m` always is — and the faces are sewn back into one shell, so
+    the edges they share are drawn once and the hidden-line pass sees
+    one article. Not one face is left out. Every face that was not
+    simply converted is reported in `warn` by name, with what was done
+    to it, so the sheet's record says which part was drawn another way.
+
+    The exact surface is the last resort and not the first: OCC's
+    hidden-line pass on an exact torus whose range starts part way round
+    draws the seam a second time as a whole circle, so the bend of the
+    wire this was found on came out with a ring round it."""
+    try:
+        return _convert(shape, m)
+    except Exception:  # noqa: BLE001 - OCC raises its own types
+        pass
+    if shape.ShapeType in ("Compound", "CompSolid"):
+        kids = shape.childShapes()
+        if kids:
+            out = []
+            for i, kid in enumerate(kids):
+                # a compound of one (a boolean's result) is that one
+                kname = (names[i] if names and i < len(names)
+                         else name if len(kids) == 1 and name
+                         else f"{name or 'shape'}[{i + 1}]")
+                out.append(to_view(kid, m, kname, warn))
+            return Part.makeCompound(out)
+    if not shape.Faces:
+        # a wire or an edge: its curves, moved exactly
+        exact = shape.copy()
+        exact.transformShape(m, True)
+        if warn is not None:
+            warn.append(f"{name or 'shape'}: its {shape.ShapeType.lower()} "
+                        "could not be converted to a B-spline; drawn from "
+                        "its exact curves, nothing left out")
+        return exact
+    faces, notes = _faces_to_view(shape, m)
+    moved = Part.makeCompound(faces)
+    try:
+        sewn = moved.copy()
+        sewn.sewShape()
+        if len(sewn.Faces) == len(faces):
+            moved = sewn
+    except Exception:  # noqa: BLE001 - unsewn, every face still drawn
+        pass
+    if warn is not None:
+        for how in ("rebuilt", "exact"):
+            mine = [n for n in notes if n[2] == how]
+            if mine:
+                said = ", ".join(f"{f} ({kind})" for f, kind, _h, _e in mine)
+                warn.append(f"{name or 'shape'}: {said} could not be "
+                            f"converted to a B-spline ({mine[0][3]}); "
+                            f"{HOW_DRAWN[how]}, nothing left out")
+    return moved
+
+
+def project_shape(shape, view_dir, up, warn=None, name="", names=None):
+    """HLR-project `shape`; returns (visible, hidden) 2D primitive lists.
+    A face the B-spline conversion refuses is drawn another way and
+    reported in `warn` (to_view, issue #96)."""
     m = to_view_matrix(view_dir, up)
-    s = shape.transformGeometry(m)
+    s = to_view(shape, m, name, warn, names)
     # projectEx returns [V, V1, VN, VO, H, H1, HN, HO]: the outline groups
     # (VO/HO) carry curved-surface silhouettes that plain project() omits
     # (e.g. bore tangent lines). First half visible, second half hidden.
@@ -320,7 +489,8 @@ def half_in_view(half, view_dir, up):
             "normal": [round(w.x, 6), round(w.y, 6)]}
 
 
-def section_loops(shape, plane_point, plane_normal, view_dir, up, half=None):
+def section_loops(shape, plane_point, plane_normal, view_dir, up, half=None,
+                  warn=None, name=""):
     """Material cross-section of the ORIGINAL solid at the cutting plane via
     Shape.slice(): closed wires -> view coords -> nested (outer, holes)
     groups by even-odd containment depth.
@@ -340,7 +510,7 @@ def section_loops(shape, plane_point, plane_normal, view_dir, up, half=None):
         hp, hn = hv["point"], hv["normal"]
     loops = []
     for w in shape.slice(n, pt.dot(n)):
-        tw = w.transformGeometry(m)   # returns a generic Shape
+        tw = to_view(w, m, name, warn)   # returns a generic Shape
         wire = tw.Wires[0] if tw.Wires else None
         if wire is None:
             continue
@@ -478,6 +648,12 @@ def run_job(job):
     view_dir = job["view_dir"]
     up = job["up"]
     out = {"id": job["id"]}
+    # what had to be drawn another way (issue #96), said once per job
+    warn = []
+    # a part sheet's solid is named by its file, an assembly's by the
+    # instance path of each part in the compound
+    pname = os.path.basename(job.get("file") or "") or "shape"
+    names = [i[0] for i in instances] if instances else None
     sec = job.get("section")
     target = shape
     cut_by_instance = {}
@@ -500,7 +676,7 @@ def run_job(job):
             cut_by_instance[name] = piece
             for g in section_loops(sh, sec["plane_point"],
                                    sec["plane_normal"], view_dir, up,
-                                   sec.get("half")):
+                                   sec.get("half"), warn, name):
                 g["instance"] = name
                 g["label"] = label
                 groups.append(g)
@@ -511,8 +687,8 @@ def run_job(job):
                              sec.get("half"))
         out["hatch_groups"] = section_loops(
             shape, sec["plane_point"], sec["plane_normal"], view_dir, up,
-            sec.get("half"))
-    vis, hid = project_shape(target, view_dir, up)
+            sec.get("half"), warn, pname)
+    vis, hid = project_shape(target, view_dir, up, warn, pname, names)
     out["visible"] = vis
     out["hidden"] = hid
     out["bounds"] = bounds_of(vis)
@@ -527,11 +703,11 @@ def run_job(job):
             # in a section view a balloon must land on what is actually
             # drawn, so the anchor follows the CUT piece
             sh = cut_by_instance.get(name, sh)
-            bb = sh.transformGeometry(m).BoundBox
+            bb = to_view(sh, m, name, warn).BoundBox
             # the instance projected ALONE: lets the sheet decide which of
             # the assembly's visible edges belong to this part only, so a
             # balloon can land on an edge that is unambiguously its own
-            ivis, _ = project_shape(sh, view_dir, up)
+            ivis, _ = project_shape(sh, view_dir, up, warn, name)
             anchors.append({"name": name, "label": label,
                             "center": [round((bb.XMin + bb.XMax) / 2, 6),
                                        round((bb.YMin + bb.YMax) / 2, 6)],
@@ -539,6 +715,10 @@ def run_job(job):
                                      round(bb.XMax, 6), round(bb.YMax, 6)],
                             "edges": ivis})
         out["instances"] = anchors
+    if warn:
+        # one line per solid however many passes met it (the view, the
+        # instance alone, its anchor box)
+        out["warnings"] = [f"{job['id']}: {w}" for w in dict.fromkeys(warn)]
     return out
 
 

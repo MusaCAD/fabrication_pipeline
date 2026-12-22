@@ -111,6 +111,37 @@ co-author line to git commits.
   joint is in the tree but constrains nothing) and `assembly` (which
   assembly document authored it; "" = the top one).
 - Origin planes/axes have 1e100 bboxes — filter to PartDesign::Body.
+- A FACE OCC WILL NOT CONVERT (issue #96): fc_project moves every shape
+  into the view frame with `transformGeometry`, which converts every
+  surface to a B-spline, and what the projection makes of a B-spline is
+  what every sheet has always printed. OCC refuses some faces: the
+  rounded bend of a swept hook-up wire is a torus whose v range BRepTools
+  reports as v0 .. v0 + 2 pi, and where v0 starts part way round (3.28)
+  the subtraction comes out ONE UNIT IN THE LAST PLACE over 2 pi, which
+  Convert_TorusToBSplineSurface rejects — even under the identity — and
+  the whole view died with it. fc_project.to_view keeps the old path
+  wherever it works, byte for byte; where the whole shape refuses it is
+  taken apart (a compound into its children, named by instance path; a
+  compound of one keeps its parent's name), and a child that still
+  refuses into its FACES: those that convert are converted, a refused
+  face that is its own whole parameter rectangle (a pipe bend, a fillet,
+  a turned band — area equal to the rectangle's) is rebuilt on its own
+  surface trimmed PERIOD_TRIM short of one period and converted
+  (`_one_period`), and any other refused face is moved EXACTLY
+  (transformShape; the view matrix is a rotation). The faces are sewn
+  back into one shell, so shared edges are drawn once. Nothing is left
+  out, and every face not simply converted is named in the job's
+  `warnings` — /draw prints them (`projection: warning:`), repeats them
+  in its summary and records them in sheets.json
+  (`projection_warnings`, absent when there are none). They are not
+  faults: the view is complete. The exact surface is the LAST resort,
+  not the first: OCC's hidden-line pass on an exact torus whose range
+  starts part way round draws the seam a second time as a whole circle,
+  so the wire came out with a ring round its bend. A converted shape's
+  BoundBox is its poles' and an exact torus's is OCC's conservative one,
+  so neither measures the drawing: the projected outline does.
+  samples/sample_swept_wires.py + make_wire_model.py draw a general
+  arrangement with the issue's wire, point for point.
 
 ### MusaCAD (source tree v0.10.0, kFormatVersion 51)
 - No scripting API, no CLI args. We author `.musa` v14 text directly

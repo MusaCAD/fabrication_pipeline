@@ -5,6 +5,30 @@ All notable changes to this project. Versions follow
 when the drawing output or the manifest format gains something, the patch
 number for fixes.
 
+## v0.53.1 — 2026-12-22
+
+A view with a swept wire in it projects.
+
+### Fixed
+
+- **A general arrangement with routed hook-up wires could not be
+  drawn** ([#96](https://github.com/MusaCAD/fabrication_pipeline/issues/96)).
+  The projection failed with `Convert_TorusToBSplineSurface` when a
+  wire's rounded bend was a torus face whose parameter range came out
+  one rounding over a whole turn. The faces that convert are now
+  converted as before, and such a bend is rebuilt over exactly one turn
+  and converted. Any other face that will not convert is drawn from its
+  exact surface. Nothing is left out of the view. Shapes that convert
+  are drawn exactly as before.
+
+### Added
+
+- /draw names each face it had to draw another way, as
+  `projection: warning:` lines and under `projection_warnings` in
+  `sheets.json`. These are warnings: the view is complete.
+- `samples/sample_swept_wires.py` draws a general arrangement with two
+  swept wires, one of them the wire from #96, point for point.
+
 ## v0.53.0 — 2026-12-19
 
 Leaders keep off the cutting plane's line, and a caption gives way to a
