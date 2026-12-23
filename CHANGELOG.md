@@ -5,6 +5,33 @@ All notable changes to this project. Versions follow
 when the drawing output or the manifest format gains something, the patch
 number for fixes.
 
+## v0.54.1 — 2026-12-23
+
+GD&T marks meet the face they name.
+
+### Fixed
+
+- **A datum or a frame on an interrupted face pointed at a gap**
+  ([#102](https://github.com/MusaCAD/fabrication_pipeline/issues/102)).
+  A named edge (`bottom_face`, `long_edge`) is the view's bounding line,
+  and on a plate standing on three pads, or a part on two feet, most of
+  that line is air. The datum's triangle and a flatness frame's arrow
+  could be put anywhere along it. Both now meet the face only where the
+  view draws it. A datum box slides along the face onto the nearest
+  part of it, with its stem kept square. A frame in line with the face
+  meets the nearest part at its end, with its leader drawn as the
+  face's extension line. A frame spot that could only reach the face
+  through the section's hatch no longer stops the search for a clear
+  one. On a continuous face both marks stand where they always did.
+- The layout check reports `gdt-mark-off-feature`: a datum triangle or a
+  frame's arrow whose point touches none of the view's ink, no leader
+  and no dimension line.
+
+### Added
+
+- `samples/sample_padded_plate.py`: a plate on three pads, with datum A
+  and a flatness frame on the pad faces in its section.
+
 ## v0.54.0 — 2026-12-23
 
 An assembly with detailed bought-out models is drawn.

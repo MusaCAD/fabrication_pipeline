@@ -4846,6 +4846,98 @@ def face_line(job, off, target, tol=0.05):
     return lines[0] if lines else None
 
 
+def face_stretches(job, off, target, tol=0.05):
+    """The parts of a face target's line the view really DRAWS, merged,
+    in sheet coordinates (issue #102).
+
+    A named edge (bottom_face, long_edge, ...) is the view's BOUNDING
+    line, and a plane is not always continuous along it: three pads under
+    a plate, two feet, a land each side of a slot all lie on it with
+    nothing between them. A datum triangle or a frame's arrow put
+    anywhere along that line stood, in a gap, in line with the faces and
+    on no material. [] when the view draws no straight edge there."""
+    spec = face_target(target)
+    if spec is None:
+        return []
+    axis, coord = spec
+    mn, mx = job["bounds"]
+    across = 0 if axis == "x" else 1      # the coordinate the line is at
+    along = 1 - across
+    value = ((mn if coord == "min" else mx)[across]
+             if isinstance(coord, str) else coord)
+    spans = []
+    for p0, p1 in prim_segments(job.get("visible", [])):
+        if abs(p0[across] - value) <= tol and abs(p1[across] - value) <= tol:
+            lo, hi = sorted((p0[along], p1[along]))
+            if hi - lo > 1e-9:
+                spans.append([lo, hi])
+    spans.sort()
+    merged = []
+    for lo, hi in spans:
+        if merged and lo <= merged[-1][1] + tol:
+            merged[-1][1] = max(merged[-1][1], hi)
+        else:
+            merged.append([lo, hi])
+    o = off[across]
+    out = []
+    for lo, hi in merged:
+        a, b = [0.0, 0.0], [0.0, 0.0]
+        a[across] = b[across] = value + o
+        a[along], b[along] = lo + off[along], hi + off[along]
+        out.append((tuple(a), tuple(b)))
+    return out
+
+
+def on_stretch(pt, stretches, tol) -> bool:
+    """Is `pt` on one of a face's drawn stretches?"""
+    return any(_seg_dist(a, b, pt) <= tol for a, b in stretches)
+
+
+def _seg_dist(a, b, p) -> float:
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    ln2 = dx * dx + dy * dy
+    t = 0.0 if ln2 <= 0 else max(0.0, min(1.0, ((p[0] - a[0]) * dx
+                                                 + (p[1] - a[1]) * dy) / ln2))
+    return math.hypot(a[0] + dx * t - p[0], a[1] + dy * t - p[1])
+
+
+def _in_line(line, p, tol) -> bool:
+    """Does `p` lie on the line through `line`, beyond or on it?"""
+    (ax, ay), (bx, by) = line
+    ln = math.hypot(bx - ax, by - ay)
+    if ln <= 0:
+        return False
+    return abs((bx - ax) * (p[1] - ay) - (by - ay) * (p[0] - ax)) / ln <= tol
+
+
+def _covers(stretches, line, tol) -> bool:
+    """Is the whole of `line` one drawn stretch (a continuous face)?"""
+    a, b = line
+    return any(on_stretch(a, [st], tol) and on_stretch(b, [st], tol)
+               for st in stretches)
+
+
+def snap_to_stretch(pt, stretches, inset):
+    """The point of the stretches nearest `pt`, kept `inset` in from the
+    ends of a stretch long enough to allow it, so the mark meets the face
+    and not its corner."""
+    best = None
+    for a, b in stretches:
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        ln = math.hypot(dx, dy)
+        if ln <= 0:
+            q = a
+        else:
+            e = min(inset, ln / 2.0) / ln
+            t = ((pt[0] - a[0]) * dx + (pt[1] - a[1]) * dy) / (ln * ln)
+            t = max(e, min(1.0 - e, t))
+            q = (a[0] + dx * t, a[1] + dy * t)
+        d = math.dist(q, pt)
+        if best is None or d < best[0]:
+            best = (d, q)
+    return best[1] if best else pt
+
+
 def hatch_polys(job, off):
     """A view's hatched cut areas (outer loops) in sheet coordinates: the
     SOLID, which a leader must not be routed through — a leader crossing a
@@ -4882,7 +4974,8 @@ def crosses_polys(ctx, polys, a, b) -> bool:
     return False
 
 
-def leader_point_on_line(ctx, layout, line, land, samples=9, avoid=()):
+def leader_point_on_line(ctx, layout, line, land, samples=9, avoid=(),
+                         on=None):
     """Where on a face's edge-on line a frame's leader should land.
 
     Walks the line from the end nearest the frame inwards and takes the
@@ -4892,16 +4985,40 @@ def leader_point_on_line(ctx, layout, line, land, samples=9, avoid=()):
     second pass tolerates more of it; crossing TEXT is refused in both,
     which is what _leader_path_clear never relaxes. `avoid` holds areas no
     route may pass through at all (the section's own hatch, issue #7).
+
+    `on` holds the stretches of the line the view really draws (issue
+    #102): a point in a gap between them is on no material and is never
+    taken, and when no point of the whole line is, each stretch is walked
+    in its turn, the nearest first.
     """
     (ax, ay), (bx, by) = line
     near_first = math.dist((ax, ay), land) <= math.dist((bx, by), land)
+    tol = ctx.mm(0.05)
+    if on and _in_line(line, land, tol) and not _covers(on, line, tol):
+        # a frame IN LINE with a face that has gaps: its leader is the
+        # face's own extension line, and the arrow meets the near end of
+        # the nearest stretch (ISO 1101) — inside it, the leader would lie
+        # along the very edge it points at
+        ends = sorted((p for st in on for p in st),
+                      key=lambda p: math.dist(p, land))
+        for pt in ends[:1]:
+            if _leader_path_clear(ctx, layout, pt, land, max_frac=0.7) \
+                    and not crosses_polys(ctx, avoid, pt, land):
+                return pt
     for max_frac in (0.35, 0.7):
         for i in range(samples):
             f = (i + 1) / (samples + 1)
             t = f if near_first else 1.0 - f
             pt = (ax + (bx - ax) * t, ay + (by - ay) * t)
+            if on and not on_stretch(pt, on, tol):
+                continue
             if _leader_path_clear(ctx, layout, pt, land, max_frac=max_frac) \
                     and not crosses_polys(ctx, avoid, pt, land):
+                return pt
+    if on:
+        for st in sorted(on, key=lambda st: _seg_dist(st[0], st[1], land)):
+            pt = leader_point_on_line(ctx, layout, st, land, samples, avoid)
+            if pt is not None:
                 return pt
     return None
 
@@ -4924,7 +5041,8 @@ def _frame_edge_towards(rect, pt):
     return (cx, rect[1] if pt[1] < cy else rect[3])
 
 
-def place_frame_near_face(ctx, layout, flines, vrect, w, h, label, avoid=()):
+def place_frame_near_face(ctx, layout, flines, vrect, w, h, label, avoid=(),
+                          on=None):
     """Put a frame beside the face it controls, leader first.
 
     A frame on an edge-on face belongs NEXT to that face, square to it: the
@@ -4972,7 +5090,7 @@ def place_frame_near_face(ctx, layout, flines, vrect, w, h, label, avoid=()):
             tip, through = None, 0
             for keep_out in (avoid, ()):
                 tip = leader_point_on_line(ctx, layout, fline, land,
-                                           avoid=keep_out)
+                                           avoid=keep_out, on=on)
                 if tip is not None:
                     break
                 through = 1
@@ -4981,7 +5099,12 @@ def place_frame_near_face(ctx, layout, flines, vrect, w, h, label, avoid=()):
             score = (through, math.dist(tip, land))
             if best is None or score < best[0]:
                 best = (score, rect, tip)
-            break        # this line's nearest free spot is its best one
+            if not through:
+                break    # this line's nearest free spot is its best one
+            # a route through the hatch is the last resort, and a spot
+            # further out may have a clear one: an interrupted face
+            # (issue #102) leaves the near spot nothing to reach but a pad
+            # behind the cut
     if best is None:
         return None, None
     layout.claim(best[1], label)
@@ -5623,11 +5746,37 @@ def place_datums(ctx, layout, gdt, view_jobs, offs, callout_rects=None,
         # each candidate is accepted only if its stem runs clear
         label = f"datum-{d['label']}"
         placed = None
-        for cx_c, cy_c in cands:
-            r = (cx_c, cy_c, cx_c + s, cy_c + s)
+        # the triangle meets the face where the view DRAWS it (issue
+        # #102): a plane in pads, feet or lands has gaps along the view's
+        # edge, and a triangle in one stands on no material. A spot whose
+        # triangle meets a drawn stretch is taken as it always was; failing
+        # every one, each box is slid along the face onto the nearest
+        # stretch, the shortest slide first, so its stem stays square.
+        stretches = face_stretches(job, (ox, oy), tgt)
+        tol = ctx.mm(0.05)
+        boxes = [(cx_c, cy_c, cx_c + s, cy_c + s) for cx_c, cy_c in cands]
+        if stretches:
+            on = [r for r in boxes if on_stretch(tip_of(r), stretches, tol)]
+            slid = []
+            for k, r in enumerate(boxes):
+                t0 = tip_of(r)
+                if on_stretch(t0, stretches, tol):
+                    continue
+                q = snap_to_stretch(t0, stretches, ctx.mm(1.0))
+                # the box's own middle goes over that point
+                if face_target(tgt)[0] == "y":      # a horizontal face
+                    dx, dy = q[0] - (r[0] + r[2]) / 2.0, 0.0
+                else:
+                    dx, dy = 0.0, q[1] - (r[1] + r[3]) / 2.0
+                slid.append((math.hypot(dx, dy), k,
+                             (r[0] + dx, r[1] + dy, r[2] + dx, r[3] + dy)))
+            boxes = on + [r for _d, _k, r in sorted(slid)]
+        for r in boxes:
             if not layout.inside(r) or layout.collides(r):
                 continue
             tip = tip_of(r)
+            if stretches and not on_stretch(tip, stretches, tol):
+                continue
             stem = ((r[0] + r[2]) / 2, r[3] if tip[1] > r[3] else r[1])
             # sample the stem short of its own box (the box is not yet
             # claimed, but its corner would still read as a hit later)
@@ -5760,6 +5909,9 @@ def place_fcfs(ctx, layout, gdt, view_jobs, offs, callout_rects, datum_pos,
         # to the NEAREST of its segments and clear of the hatch (issue #7)
         flines = face_lines(job, (ox, oy), tgt) if rad is None else []
         fline = flines[0] if flines else None
+        # where along that line the face has material (issue #102)
+        stretches = (face_stretches(job, (ox, oy), tgt) or None) \
+            if fline is not None else None
         keep_out = hatch_polys(job, (ox, oy))
         if rad is None and fline is None and face_target(tgt) is not None:
             layout.unresolved.append(
@@ -5790,7 +5942,7 @@ def place_fcfs(ctx, layout, gdt, view_jobs, offs, callout_rects, datum_pos,
             vrect = (mnb[0] + ox, mnb[1] + oy, mxb[0] + ox, mxb[1] + oy)
             rect, face_tip = place_frame_near_face(
                 ctx, layout, flines, vrect, stack_w, stack_h,
-                f"fcf-stack-{tgt}", avoid=keep_out)
+                f"fcf-stack-{tgt}", avoid=keep_out, on=stretches)
         if rect is None and face_tip is None and anchor is not None \
                 and not [p for p in job["visible"] if p["t"] == "circle"
                          and rad is not None and abs(p["r"] - rad) < 0.1]:
@@ -5858,7 +6010,8 @@ def place_fcfs(ctx, layout, gdt, view_jobs, offs, callout_rects, datum_pos,
                 elif flines:
                     for lines_try in ((flines, keep_out), (flines, ())):
                         opts = [leader_point_on_line(ctx, layout, fl, land,
-                                                     avoid=lines_try[1])
+                                                     avoid=lines_try[1],
+                                                     on=stretches)
                                 for fl in lines_try[0]]
                         opts = [p for p in opts if p is not None]
                         if opts:

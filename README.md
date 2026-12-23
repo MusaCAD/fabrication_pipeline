@@ -75,7 +75,9 @@ detail that the band cannot hold goes there instead of failing the sheet.
   does — and feature control frames (flatness, position, perpendicularity,
   coaxiality, circular runout, symmetry), including frames on a plane face, leadered
   to the nearest edge-on line of that face and never across the section
-  hatch. A datum triangle is set back along its own leader far enough to
+  hatch. On a face with gaps in it (pads, feet, lands either side of a
+  slot), the datum triangle and the frame's arrow meet the face where
+  the view draws it, never in a gap between two parts of it. A datum triangle is set back along its own leader far enough to
   clear the callout's text, so no glyph is ever covered. Where one view holds two features of the same size, the datum or
   frame says which it means (`bore_r35.75@tail`, naming a callout's `id`,
   or `@x280`, its coordinate in the view); a frame is drawn only when it
@@ -795,7 +797,9 @@ samples/      sample_sheet.py: a sample part sheet through the real
               its own wall in a local section at 1:1 (#98);
               sample_thread_blanks.py + make_thread_model.py: a plate
               clamped by screws and nuts with real threads, each drawn
-              as its blank (#104). Each
+              as its blank (#104);
+              sample_padded_plate.py: a datum and a flatness frame on
+              a plate standing on three pads (#102). Each
               writes the PDF it produces
 tools/        musa_plot: headless .musa -> PDF harness (paper, scale,
               window, raster stamps over the ink and underlays under it)

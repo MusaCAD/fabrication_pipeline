@@ -1209,6 +1209,36 @@ def check_sheet(musa_text: str, draw_area, unit_mm=1.0, table_band=None,
                     "feature as the datum")
                 break
 
+    # 7b. a datum triangle or a frame's arrow on no material (issue
+    #     #102): a plane in pads, feet or lands has gaps along the view's
+    #     edge, and a mark put in one stands in line with the faces but
+    #     touches none of them. It is ON its feature when its point lies on
+    #     the view's own ink, on a leader it is hung on (or in line with
+    #     that leader's landing, ISO 1101 5.3) or on a dimension line (a
+    #     width's median plane, issue #38).
+    for kind, letter, apex in gdt_marks(recs):
+        near = [_seg_dist(a, b, apex) for a, b in geom]
+        near += [_seg_dist(a, b, apex) for a, b, _n in dims]
+        for tip, knee, _lab, _arrow in leaders:
+            near.append(_seg_dist(tip, knee, apex))
+            if abs(apex[1] - knee[1]) <= u(GDT_ON_INK_MM) \
+                    and apex[0] >= knee[0] - u(GDT_ON_INK_MM):
+                near.append(0.0)
+        d = min(near, default=None)
+        if d is not None and d <= u(GDT_ON_INK_MM):
+            continue
+        how = (f"{d * unit_mm:.1f} mm from the nearest drawn edge"
+               if d is not None else "where the sheet draws nothing")
+        if kind == "datum":
+            add("gdt-mark-off-feature",
+                f"the triangle of datum {letter} ends {how}: it stands on "
+                "no material, so it names no feature — ISO 5459 puts it on "
+                "the feature's own outline or on an extension of it")
+        else:
+            add("gdt-mark-off-feature",
+                f"the arrow of a feature control frame's leader ends {how}"
+                ": it points at no material, so the frame controls no face")
+
     # 8. text outside the drawing area — or on the template's own
     #    furniture inside it, which is not drawing area either (#28)
     for r, ink in ((r, text_ink(r)) for r in recs if r.kind in TEXT_KINDS):
@@ -2104,6 +2134,63 @@ def datum_boxes(recs, texts):
                     break
         out.append((box, letter, own))
     return out
+
+
+GDT_ON_INK_MM = 0.3   # a GD&T mark's point this near ink is ON it
+
+
+def gdt_marks(recs):
+    """The point of every datum triangle and every feature control frame's
+    arrow (issue #102): [(kind, letter, point)], kind "datum" or "frame".
+
+    Both are a filled triangle in annotation ink at the end of a LINE
+    whose other end is on an annotation box — the datum's square, the
+    frame's cell — and the triangle's vertex on that line's end is the
+    point that touches the feature."""
+    boxes = []
+    for r in recs:
+        if not r.anno or r.kind != "POLYLINE" or int(r.nums[1]) != 4:
+            continue
+        pts = [(r.nums[2 + 2 * i], r.nums[3 + 2 * i]) for i in range(4)]
+        xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+        boxes.append((min(xs), min(ys), max(xs), max(ys)))
+    if not boxes:
+        return []
+    texts = [(r, ink) for r in recs if r.kind in TEXT_KINDS
+             for ink in [text_ink(r)] if ink is not None]
+    letters = {b: l for b, l, _o in datum_boxes(recs, texts)}
+    tris = [r.nums[0] for r in recs
+            if r.kind == "HATCH" and r.anno and len(r.nums) == 1
+            and len(r.nums[0]) == 3 and "SOLID" in r.content.upper()]
+    lines = [((r.nums[0], r.nums[1]), (r.nums[2], r.nums[3]))
+             for r in recs if r.anno and r.kind == "LINE"]
+    out = []
+    for tri in tris:
+        size = max(math.dist(p, q) for p in tri for q in tri)
+        eps = 0.02 * size
+        for a, b in lines:
+            for end, other in ((a, b), (b, a)):
+                v = next((q for q in tri if math.dist(q, end) <= eps), None)
+                if v is None:
+                    continue
+                box = next((bx for bx in boxes
+                            if _on_rect_edge(bx, other, eps)), None)
+                if box is None:
+                    continue
+                out.append(("datum" if box in letters else "frame",
+                            letters.get(box), tuple(v)))
+                break
+            else:
+                continue
+            break
+    return out
+
+
+def _on_rect_edge(rect, p, tol) -> bool:
+    inside = (rect[0] - tol <= p[0] <= rect[2] + tol
+              and rect[1] - tol <= p[1] <= rect[3] + tol)
+    return inside and min(abs(p[0] - rect[0]), abs(p[0] - rect[2]),
+                          abs(p[1] - rect[1]), abs(p[1] - rect[3])) <= tol
 
 
 def _dist(rect, p):

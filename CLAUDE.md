@@ -2201,6 +2201,10 @@ co-author line to git commits.
     label-inside-detail           a label standing inside somebody
                                   else's enlargement circle, where it
                                   reads as naming what the detail shows;
+    gdt-mark-off-feature          a datum triangle or a frame's arrow
+                                  on no material (issue #102): its
+                                  point touches none of the view's ink,
+                                  no leader and no dimension line;
     ink-in-furniture              now reads the DIMENSIONS too and names
                                   the one it belongs to (issue #57): a
                                   DIM draws no LINE record — MusaCAD
@@ -2426,6 +2430,27 @@ is not a missing PDF, and a diagram or render sheet's SCALE reads NTS.
   at no feature at all. /finalise checks every frame target's form and
   that each frame's datum letters are datums the sheet carries
   (manifest.gdt_problems).
+  A FACE WITH GAPS IN IT (issue #102): a named edge is the view's
+  BOUNDING line, and a plane is not always continuous along it. Three
+  pads under a plate, two feet, a land each side of a slot all lie on it
+  with nothing between them, so a datum triangle or a flatness arrow put
+  wherever along that line suited the layout stood in a gap: in line
+  with the faces, on no material. draw.face_stretches reads the parts of
+  the line the view really DRAWS. A datum takes a spot of its ladder
+  only where its triangle meets one of them. Failing every spot, each
+  box slides along the face onto the nearest stretch (the shortest slide
+  first), so its stem stays square. A frame's arrow is never put in a
+  gap (leader_point_on_line's `on`). A frame IN LINE with such a face
+  meets the near end of the nearest stretch, and its leader becomes the
+  face's extension line (ISO 1101). A frame spot whose only route runs
+  through the section's hatch no longer stops the search for one with a
+  clear route. A continuous face is one stretch the width of the view,
+  so its marks stand where they always stood, byte for byte. The layout
+  check reads it back as `gdt-mark-off-feature`: a datum triangle or a
+  frame's arrow whose point lies on none of the view's ink, a leader it
+  hangs on (or that leader's landing extended) or a dimension line
+  (layout_check.gdt_marks). samples/sample_padded_plate.py draws the
+  issue's plate.
 - reports/, manifests/, output/ are generated artifacts (gitignored).
 - TESTS: `python3 -m unittest discover -s tests -v` (stdlib unittest, no
   venv). tests/make_fixtures.py builds throwaway FreeCAD assemblies in a
