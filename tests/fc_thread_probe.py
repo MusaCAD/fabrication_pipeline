@@ -15,6 +15,7 @@ import os
 import sys
 
 import FreeCAD
+import Part
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "src"))
@@ -24,18 +25,22 @@ import fc_threads  # noqa: E402
 
 def guards(shapes):
     """The checks a good blank passes and a bad one does not, each made to
-    fire on purpose: a blank that leaves the helix where it was, and a
-    band stretched into the stud's collar, which the ring would cut away
-    and the restore would not put back."""
+    fire on purpose: a blank that leaves the helix where it was, a band
+    stretched into the stud's collar, which the ring would cut away and
+    the restore would not put back, and a blank that adds material
+    outside the band."""
     res = {}
     screw = shapes["screw"]
-    keep = fc_threads.blank_thread
+    keep = fc_threads.blank_thread, fc_threads.blank_kept
     fc_threads.blank_thread = lambda cur, t: cur
+    fc_threads.blank_kept = lambda cur, t: cur
+    kept = []
     try:
-        _b, _n, problem = fc_threads.blank(screw)
+        _b, _n, problem = fc_threads.blank(screw, kept)
     finally:
-        fc_threads.blank_thread = keep
+        fc_threads.blank_thread, fc_threads.blank_kept = keep
     res["helix_left"] = problem
+    res["helix_left_kept"] = len(kept)
     stud = shapes["stud"].Solids[0]
     ts = sorted(fc_threads.find_threads(stud), key=lambda t: t["z0"])
     # into the collar between the two threads, and not as far as the next
@@ -45,6 +50,21 @@ def guards(shapes):
         res["lost"] = None
     except ValueError as e:
         res["lost"] = str(e)
+    # a blank that keeps the rest and fills a nut's countersinks, which
+    # lie in the ring it cuts out but outside the thread's band: the
+    # volume grows, the solid is valid and the helix gone, and only the
+    # points it is checked at can say the part has changed
+    nut = shapes["slotted_nut"].Solids[0]
+    tubes = [Part.makeCylinder(5.6, 0.5, FreeCAD.Vector(0, 0, z0)).cut(
+        Part.makeCylinder(5.06, 0.5, FreeCAD.Vector(0, 0, z0)))
+        for z0 in (0.0, 4.5)]
+    try:
+        fc_threads._checked(nut, fc_threads.find_threads(nut),
+                            lambda cur, t: fc_threads.blank_kept(cur, t)
+                            .fuse(tubes), True)
+        res["added"] = None
+    except ValueError as e:
+        res["added"] = str(e)
     return res
 
 

@@ -443,15 +443,18 @@ def blank_thread(solid, t):
     return solid.cut(ring).fuse(blank_part)
 
 
-def _foreign(solid, t, za, zb, r_in, r_out):
+def _foreign(solid, t, za, zb, r_in, r_out, every=False, own=()):
     """A face of the solid inside the ring that is not the thread's: the
     blank would fill whatever it bounds (a cross hole, a flat, a slot).
     The thread's own faces, cylinders and cones on its axis, planes square
-    to the axis and planes lying in the band (a groove's end) are its."""
+    to the axis and planes lying in the band (a groove's end) are its.
+    With `every`, all of them as a list of faces rather than the name of
+    the first."""
     axis = t["axis"]
     c, d = axis
     lo, hi = t["r_lo"], t["r_hi"]
     eps = 1e-6 * max(1.0, r_out)
+    found = []
     for f in solid.Faces:
         if any(f.isSame(g) for g in t["faces"]):
             continue
@@ -473,27 +476,377 @@ def _foreign(solid, t, za, zb, r_in, r_out):
             if abs(abs(n.dot(d)) - 1.0) < 1e-6:
                 continue
             r = [v[1] for v in vals]
-            if min(r) >= lo - 1e-4 and max(r) <= hi + 1e-4:
+            # a plane through the axis: the end of a thread's profile.
+            # With `every` only that one is the thread's own — a FLAT
+            # lying in the band is the part's (issue #106)
+            through = abs(n.dot(c - V(s.Position))) <= 1e-3 * max(1.0, hi)
+            if min(r) >= lo - 1e-4 and max(r) <= hi + 1e-4 \
+                    and (through or not every):
                 continue
-        return f"a {tid.split('::')[-1][4:].lower()} face"
-    return ""
+        elif every and any(f.isSame(g) for g in own):
+            continue
+        if not every:
+            return f"a {tid.split('::')[-1][4:].lower()} face"
+        found.append(f)
+    return found if every else ""
 
 
-def _helix_left(shape, t):
-    """Faces that are not elementary and still lie in the band."""
+# ----------------------------------------------- a blank that keeps the rest
+#
+# The blank above fills the band all the way round. That is the blank of a
+# plain screw or nut, and it refuses a part with anything else in the band
+# (issue #106): a threaded body with a FLAT along it (a D-cut panel
+# connector), a ring nut whose SLOTS run through its thread, a cross hole.
+# Each of those is drawn by its blank too — a D-cut cylinder, a nut with
+# its slots — so where the plain blank is refused it is built again, and
+# this time the band is first CUT UP by the surfaces of every face that is
+# not the thread's, each carried right across the band (a flat's plane, a
+# slot's sides and floor, a hole's cylinder), and every piece with no
+# material of the part in it is left out of the blank. A piece the thread
+# runs through holds the part's material at every turn, so only what the
+# other features took away comes out, whatever they are and whoever
+# modelled them. A torus or sphere turning about the thread's axis inside
+# the band (an O-ring groove's floor) is the part's own outline there, as
+# a chamfer's cone is, and the blank follows it.
+#
+# The same attempt is less exact about where the band ends: a zone ending
+# a few hundred-thousandths of a millimetre short of the band's end left a
+# piece of blank that thin, which OCC's boolean cannot cut (a ring nut's
+# countersink), and a thread face reaching a little past its sampled end
+# left a sliver of helix on the crest (a cap screw from a library). Zone
+# ends that near the band's are taken to it, and the band reaches
+# Z_MARGIN_FRAC of its depth past the thread at each end.
+#
+# What it makes is checked harder than the plain blank, since it decides
+# what to leave out: it must hold the WHOLE part, and add material nowhere
+# but inside the thread's band.
+
+# below this fraction of its points in the part, a piece of the cut-up
+# band is air
+AIR_FRAC = 0.02
+# how far past the thread's sampled ends the band reaches
+Z_MARGIN_FRAC = 0.05
+
+
+def _revolves(s, axis):
+    """Does this torus or sphere turn about the thread's axis?"""
+    c = V(s.Center)
+    if s.TypeId == "Part::GeomSphere":
+        w = c - axis[0]
+        d = axis[1]
+        return (w - d * w.dot(d)).Length < 1e-5 * max(1.0, w.Length)
+    ax = V(s.Axis)
+    ax.normalize()
+    return _coaxial(c, ax, axis)
+
+
+def _round_zones(solid, t):
+    """The tori and spheres turning about the thread's axis that reach
+    into its band, as (zones, others). A ZONE is one lying within the
+    band whose inside is the part's own outline there (a groove's rounded
+    floor, as a chamfer's cone is): (z_a, z_b, region, largest radius),
+    `region` being the solid inside that surface between z_a and z_b,
+    built on the surface itself. Every OTHER face of such a surface (a
+    relief groove the thread runs out into, cut by a whole tube) cuts the
+    band up as a flat does, and is listed for that."""
     axis = t["axis"]
-    for f in shape.Faces:
-        if f.Surface.TypeId in ANALYTIC:
+    lo, hi = t["r_lo"], t["r_hi"]
+    depth = hi - lo
+    tol = 1e-4
+    groups = []
+    for f in solid.Faces:
+        s = f.Surface
+        if s.TypeId not in ("Part::GeomToroid", "Part::GeomSphere") \
+                or not _revolves(s, axis):
             continue
         vals = [_rz(p, axis) for p in _edge_points(f)]
         if not vals:
             continue
         r = [v[1] for v in vals]
         z = [v[0] for v in vals]
-        if (min(r) >= t["r_lo"] - 1e-4 and max(r) <= t["r_hi"] + 1e-4
-                and min(z) >= t["z0"] - 1e-4 and max(z) <= t["z1"] + 1e-4):
-            return True
-    return False
+        if max(r) < lo - tol or min(r) > hi + tol \
+                or max(z) < t["z0"] - depth or min(z) > t["z1"] + depth:
+            continue
+        _u0, _u1, v0, v1 = f.ParameterRange
+        for g in groups:
+            if _same_round(g["s"], s):
+                break
+        else:
+            g = {"s": s, "v": [v0, v1], "z": [min(z), max(z)],
+                 "r": [min(r), max(r)], "faces": []}
+            groups.append(g)
+        g["faces"].append(f)
+        g["v"] = [min(g["v"][0], v0), max(g["v"][1], v1)]
+        g["z"] = [min(g["z"][0], min(z)), max(g["z"][1], max(z))]
+        g["r"] = [min(g["r"][0], min(r)), max(g["r"][1], max(r))]
+    zones, others = [], []
+    for g in groups:
+        region = None
+        if g["r"][0] >= lo - tol and g["r"][1] <= hi + tol:
+            region = _inside_round(g)
+        if region is not None:
+            # its inside has to be what the blank says it is: material
+            # under an external thread, air in an internal one — read off
+            # the way its faces look, as a thread's own are (_facing)
+            facing = _facing(g["faces"], axis)
+            if not (facing >= FACING_MIN if t["kind"] == "external"
+                    else facing <= -FACING_MIN):
+                region = None
+        if region is None:
+            others += g["faces"]
+        else:
+            zones.append((g["z"][0], g["z"][1], region, g["r"][1]))
+    return zones, others
+
+
+def _inside_round(g):
+    """The solid inside a torus or sphere between its faces' own
+    parameter bounds, closed by flat caps, or None."""
+    try:
+        face = g["s"].toShape(0.0, 2 * math.pi, g["v"][0], g["v"][1])
+        caps = [Part.Face(Part.Wire([e])) for e in face.Edges
+                if e.isClosed() and isinstance(e.Curve, Part.Circle)]
+        shell = Part.Shell([face] + caps)
+        shell.sewShape()
+        region = Part.Solid(shell)
+        if region.Volume < 0:
+            region.complement()
+        if not region.isValid() or region.Volume <= 0:
+            return None
+        return region
+    except Exception:  # noqa: BLE001 - not a closed region
+        return None
+
+
+def _same_round(a, b):
+    if a.TypeId != b.TypeId or (V(a.Center) - V(b.Center)).Length > 1e-7:
+        return False
+    if a.TypeId == "Part::GeomSphere":
+        return abs(a.Radius - b.Radius) < 1e-7
+    return (abs(a.MajorRadius - b.MajorRadius) < 1e-7
+            and abs(a.MinorRadius - b.MinorRadius) < 1e-7)
+
+
+def _across(f, box):
+    """Face `f`'s surface carried right across `box` (a BoundBox): the
+    tool that cuts the band up along it."""
+    s = f.Surface
+    big = 2.0 * box.DiagonalLength + 1.0
+    centre = box.Center
+    u0, u1, v0, v1 = s.bounds()
+    try:
+        uc, vc = s.parameter(centre)
+    except Exception:  # noqa: BLE001 - no projection: use the face's own
+        uc, vc = f.Surface.parameter(f.CenterOfMass)
+
+    def clamp(a, b, mid):
+        lo_, hi_ = max(a, mid - big), min(b, mid + big)
+        return lo_, hi_
+    u0, u1 = clamp(u0, u1, uc)
+    v0, v1 = clamp(v0, v1, vc)
+    return s.toShape(u0, u1, v0, v1)
+
+
+def _fuzz(solid):
+    """The fuzzy value the booleans of a blank that keeps the rest run
+    with: the part's own tolerance, where its maker left one above
+    FUZZ_MIN (a supplier's ring nut came with edges toleranced 0.002 mm,
+    and every exact boolean against its countersink did nothing at all),
+    else none — an exact model's booleans stay exact."""
+    tol = max([v.Tolerance for v in solid.Vertexes]
+              + [e.Tolerance for e in solid.Edges] + [0.0])
+    return min(tol * 1.5, FUZZ_MAX) if tol > FUZZ_MIN else None
+
+
+# the part's own tolerance above which booleans are run fuzzy, and the
+# most they ever are
+FUZZ_MIN = 1e-5
+FUZZ_MAX = 0.01
+
+
+class _Ops:
+    """Booleans run fuzzy, or exact, as the part asks (_fuzz)."""
+
+    def __init__(self, fz):
+        self.fz = fz
+
+    def _do(self, how, a, b):
+        b = b if isinstance(b, list) else [b]
+        if self.fz:
+            return getattr(a, how)(b, self.fz)
+        return getattr(a, how)(b[0] if len(b) == 1 else b)
+
+    def cut(self, a, b):
+        return self._do("cut", a, b)
+
+    def common(self, a, b):
+        return self._do("common", a, b)
+
+    def fuse(self, a, b):
+        return self._do("fuse", a, b)
+
+
+def _air_pieces(solid, t, ring, foreign, za, zb):
+    """The pieces of `ring`, cut up along every foreign face and every
+    plane square to the axis inside it, that hold no material of the
+    part."""
+    axis = t["axis"]
+    d = axis[1]
+    tools = []
+    for f in foreign:
+        if f.Surface.TypeId not in ("Part::GeomPlane", "Part::GeomCylinder",
+                                    "Part::GeomCone", "Part::GeomToroid",
+                                    "Part::GeomSphere"):
+            raise ValueError(f"something else of the part lies in the "
+                             f"thread's band (a {f.Surface.TypeId[10:]} "
+                             f"face), which a blank cannot follow")
+        tools.append(_across(f, ring.BoundBox))
+    eps = 1e-6 * max(1.0, ring.BoundBox.DiagonalLength)
+    planes = []
+    for f in solid.Faces:
+        s = f.Surface
+        if s.TypeId != "Part::GeomPlane" \
+                or abs(abs(V(s.Axis).dot(d)) - 1.0) > 1e-6:
+            continue
+        z = _rz(f.CenterOfMass, axis)[0]
+        if za + eps < z < zb - eps \
+                and not any(abs(z - q) < eps for q in planes) \
+                and f.common(ring).Area > 0:
+            planes.append(z)
+            tools.append(_across(f, ring.BoundBox))
+    if not tools:
+        return []
+    # the result's SOLIDS are the ring's pieces (its faces the tools')
+    res, _mp = ring.generalFuse(tools)
+    return [p for p in res.Solids if p.Volume > 0 and _is_air(solid, p)]
+
+
+# how many points of a piece are asked whether they are in the part
+AIR_POINTS = 24
+AIR_TRIES = 4000
+
+
+def _halton(i, base):
+    f, r = 1.0, 0.0
+    while i > 0:
+        f /= base
+        r += f * (i % base)
+        i //= base
+    return r
+
+
+def _is_air(solid, piece):
+    """Does this piece of the band hold none of the part? Asked of points
+    inside it (a fixed Halton set, so one model is one drawing), not by a
+    boolean: OCC cannot intersect a plane with some helices (a PartDesign
+    internal thread) and then returns an empty common, which read as
+    air. A piece too thin to hold the points is kept."""
+    bb = piece.BoundBox
+    pts = []
+    for i in range(1, AIR_TRIES):
+        p = V(bb.XMin + _halton(i, 2) * bb.XLength,
+              bb.YMin + _halton(i, 3) * bb.YLength,
+              bb.ZMin + _halton(i, 5) * bb.ZLength)
+        if piece.isInside(p, 1e-7, False):
+            pts.append(p)
+            if len(pts) == AIR_POINTS:
+                break
+    if len(pts) < AIR_POINTS // 2:
+        return False
+    inside = sum(1 for p in pts if solid.isInside(p, 1e-7, True))
+    return inside < AIR_FRAC * len(pts)
+
+
+def blank_kept(solid, t):
+    """`solid` with thread `t` drawn as its blank, KEEPING whatever else of
+    the part lies in its band (see above). Raises ValueError where it
+    cannot."""
+    axis = t["axis"]
+    lo, hi, z0, z1 = t["r_lo"], t["r_hi"], t["z0"], t["z1"]
+    depth = hi - lo
+    ext = t["kind"] == "external"
+    margin = Z_MARGIN_FRAC * depth
+    ops = _Ops(_fuzz(solid))
+    zones = [(za, zb, ("cone", cone), rm) for za, zb, cone, rm
+             in _zones(solid, t)]
+    rounds, _others = _round_zones(solid, t)
+    zones += [(za, zb, ("round", region), rm) for za, zb, region, rm
+              in rounds]
+    za0 = min([z0 - margin] + [z[0] for z in zones])
+    zb1 = max([z1 + margin] + [z[1] for z in zones])
+    rmax = max([hi] + [z[3] for z in zones])
+    outer = None if ext else rmax + 0.1 * depth
+    r_out = rmax + depth if ext else outer
+    ring = _ring(axis, za0, zb1, lo - 0.1 * depth, r_out)
+    back = []
+    for a, b in _stretches(za0, zb1, zones):
+        back.append(_rev(axis, a, b, hi, hi) if ext
+                    else _ring(axis, a, b, lo, outer + 0.05 * depth))
+    for za, zb, (kind, what), rm in zones:
+        region = _frustum(what, axis, za, zb) if kind == "cone" else what
+        if ext:
+            back.append(region if rm <= hi + TOL or kind == "round" else
+                        ops.common(region, _rev(axis, za, zb, hi, hi)))
+        else:
+            back.append(ops.cut(_ring(axis, za, zb, lo, outer + 0.05 * depth),
+                                region))
+    own = [f for f in solid.Faces if f.Surface.TypeId in
+           ("Part::GeomToroid", "Part::GeomSphere")
+           and not any(f.isSame(g) for g in _others)
+           and _revolves(f.Surface, axis)]
+    foreign = _foreign(solid, t, za0, zb1, lo - 0.1 * depth, r_out,
+                       every=True, own=own)
+    blank_part = back[0] if len(back) == 1 else ops.fuse(back[0], back[1:])
+    # the blank is the BAND's: what lies inside it is the part's own and
+    # stays as it is (a cross hole through the core)
+    blank_part = ops.common(blank_part, ring)
+    air = _air_pieces(solid, t, ring, foreign, za0, zb1)
+    if air:
+        blank_part = ops.cut(blank_part, air)
+    # where the blank may differ from the part, for _checked to ask
+    t["_ring"] = (za0, zb1, lo - 0.1 * depth, r_out)
+    return ops.fuse(ops.cut(solid, ring), blank_part)
+
+
+def in_band(f, t, any_type=False):
+    """Is face `f` a face of thread `t`'s helix: not elementary, and
+    lying in its band? With `any_type`, any face lying wholly in the band:
+    the crest and root of a truncated thread are cylinder strips, and
+    their edges are the helix's own turns."""
+    if f.Surface.TypeId in ANALYTIC and not any_type:
+        return False
+    axis = t["axis"]
+    vals = [_rz(p, axis) for p in _edge_points(f)]
+    if not vals:
+        return False
+    r = [v[1] for v in vals]
+    z = [v[0] for v in vals]
+    return (min(r) >= t["r_lo"] - 1e-4 and max(r) <= t["r_hi"] + 1e-4
+            and min(z) >= t["z0"] - 1e-4 and max(z) <= t["z1"] + 1e-4)
+
+
+def _helix_left(shape, t):
+    """Faces that are not elementary and still lie in the band."""
+    return any(in_band(f, t) for f in shape.Faces)
+
+
+def moved(t, placement):
+    """Thread `t` as it stands once its part is placed by `placement`."""
+    c, d = t["axis"]
+    d2 = placement.Rotation.multVec(d)
+    d2.normalize()
+    return dict(t, axis=(placement.multVec(c), d2))
+
+
+def without_helix(shape, threads):
+    """`shape`'s faces less every face lying in these threads' bands, as
+    one compound — what the hidden-line pass is asked about where a thread
+    has to be drawn as modelled (issue #106). Not only the helix's own
+    flanks: a truncated thread's crest and root are cylinder strips
+    bounded by its turns, and left in they draw every turn again."""
+    faces = [f for f in shape.Faces
+             if not any(in_band(f, t, True) for t in threads)]
+    return Part.makeCompound(faces)
 
 
 def _within(bb, outer):
@@ -509,11 +862,117 @@ def describe(t):
             f"({len(t['faces'])} faces)")
 
 
-def blank(shape):
+# how near two faces' surfaces may be and still be merged into one face
+UNIFY_LINEAR = 1e-6
+UNIFY_ANGULAR = 1e-7
+
+
+def _unify(shape):
+    """`shape` with the faces lying on one surface merged into one. The
+    blank that keeps the rest cuts the band along COPIES of the part's own
+    surfaces, and removeSplitter does not take a copy of a torus for the
+    torus it was copied from: a relief groove came out in four faces with
+    an edge drawn between each."""
+    u = Part.ShapeUpgrade.UnifySameDomain(shape)
+    u.setLinearTolerance(UNIFY_LINEAR)
+    u.setAngularTolerance(UNIFY_ANGULAR)
+    u.build()
+    return u.shape()
+
+
+def _checked(sol, threads, make, strict):
+    """`sol` with every thread blanked by `make`, or ValueError naming
+    what is wrong with it. `strict` adds what a blank that leaves things
+    out must also be: the whole part, and nothing outside the bands."""
+    cur = sol
+    for t in threads:
+        cur = make(cur, t)
+    cur = cur.removeSplitter()
+    if strict:
+        cur = _unify(cur)
+    if not cur.isValid() or len(cur.Solids) != 1:
+        raise ValueError("the blank is not one valid solid")
+    if cur.Volume < sol.Volume - 1e-6 * max(1.0, sol.Volume):
+        raise ValueError("the blank lost material")
+    # a merged face's box can be looser than the face: the tight one
+    if not (_within(cur.optimalBoundingBox(), sol.optimalBoundingBox())
+            if strict else _within(cur.BoundBox, sol.BoundBox)):
+        raise ValueError("the blank reaches outside the part")
+    if any(_helix_left(cur, t) for t in threads):
+        raise ValueError("the helix is still there")
+    if strict:
+        for t in threads:
+            lost, added = _compare(sol, cur, t, threads)
+            if lost:
+                raise ValueError(f"the blank does not hold the whole part "
+                                 f"({lost} of {CHECK_POINTS} points in the "
+                                 f"band)")
+            if added:
+                raise ValueError(f"the blank adds material outside the "
+                                 f"thread's band ({added} of {CHECK_POINTS} "
+                                 f"points)")
+    return cur
+
+
+# how many points of a band the blank that keeps the rest is checked at
+CHECK_POINTS = 160
+
+
+def _in_some_band(p, threads):
+    """Is point p in the band of one of these threads?"""
+    for t in threads:
+        z, r, _rad = _rz(p, t["axis"])
+        depth = t["r_hi"] - t["r_lo"]
+        m = 2 * Z_MARGIN_FRAC * depth
+        if t["z0"] - m <= z <= t["z1"] + m \
+                and t["r_lo"] - 0.1 * depth <= r <= t["r_hi"] + 0.1 * depth:
+            return True
+    return False
+
+
+def _compare(sol, cur, t, threads=None):
+    """(lost, added): how many of CHECK_POINTS points where the blank may
+    differ from the part (the ring blank_kept cut out) are in the part and
+    not in the blank, and in the blank, not in the part and outside every
+    thread's band (two threads either side of a groove each fill their
+    own, which lies in the other's ring). Asked of points, not by booleans: OCC cannot intersect
+    a plane with some helices (a PartDesign internal thread), and a
+    boolean that fails returns an empty or a whole shape — which reads
+    as a part held, or a part lost, with nothing to say which."""
+    za, zb, r_in, r_out = t["_ring"]
+    c, d = t["axis"]
+    e1, e2 = _perp(d)
+    lost = added = 0
+    for i in range(1, CHECK_POINTS + 1):
+        # evenly over the ring's volume: r by the square root
+        r = math.sqrt(r_in ** 2 + _halton(i, 2) * (r_out ** 2 - r_in ** 2))
+        a = 2 * math.pi * _halton(i, 3)
+        z = za + _halton(i, 5) * (zb - za)
+        p = c + d * z + (e1 * math.cos(a) + e2 * math.sin(a)) * r
+        in_cur = cur.isInside(p, 1e-6, True)
+        in_band = _in_some_band(p, threads or [t])
+        if in_cur and in_band:
+            continue            # the blank's to fill: nothing to ask
+        # the part with its helix is the slow one to ask
+        in_sol = sol.isInside(p, 1e-6, True)
+        if in_sol and not in_cur:
+            lost += 1
+        elif in_cur and not in_sol:
+            added += 1
+    return lost, added
+
+
+def blank(shape, kept=None):
     """(shape, notes, problem): `shape` with every thread found drawn as its
     blank, a line per thread for the record, and the reason when a thread
     was found but could not be blanked (the shape is then returned as it
-    came). A shape with no thread comes back untouched, the same object."""
+    came). A shape with no thread comes back untouched, the same object.
+
+    The plain blank is tried first, and where it is refused the blank
+    that keeps what else lies in the band (issue #106); the reason given
+    is the plain blank's, followed by the other's. Every thread left as
+    modelled is appended to `kept`, when it is given, so the projection
+    can leave its helix out of the hidden lines."""
     solids = shape.Solids
     if not solids:
         return shape, [], None
@@ -523,24 +982,20 @@ def blank(shape):
         if not threads:
             out.append(sol)
             continue
-        cur = sol
         try:
-            for t in threads:
-                cur = blank_thread(cur, t)
-            cur = cur.removeSplitter()
-            if not cur.isValid() or len(cur.Solids) != 1:
-                raise ValueError("the blank is not one valid solid")
-            if cur.Volume < sol.Volume - 1e-6 * max(1.0, sol.Volume):
-                raise ValueError("the blank lost material")
-            if not _within(cur.BoundBox, sol.BoundBox):
-                raise ValueError("the blank reaches outside the part")
-            if any(_helix_left(cur, t) for t in threads):
-                raise ValueError("the helix is still there")
+            cur = _checked(sol, threads, blank_thread, False)
         except Exception as e:  # noqa: BLE001 - any OCC failure
-            problem = (f"{len(threads)} thread(s) found ({describe(threads[0])}) "
-                       f"but not drawn as a blank: {e}")
-            out.append(sol)
-            continue
+            try:
+                cur = _checked(sol, threads, blank_kept, True)
+            except Exception as e2:  # noqa: BLE001 - any OCC failure
+                problem = (f"{len(threads)} thread(s) found "
+                           f"({describe(threads[0])}) but not drawn as a "
+                           f"blank: {e}; nor keeping the rest of the band: "
+                           f"{e2}")
+                out.append(sol)
+                if kept is not None:
+                    kept += threads
+                continue
         out.append(cur.Solids[0])
         notes += [describe(t) for t in threads]
         changed = True

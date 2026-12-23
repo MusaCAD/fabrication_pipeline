@@ -13,6 +13,7 @@ eye.
 """
 
 import io
+import math
 import sys
 import unittest
 from pathlib import Path
@@ -314,3 +315,64 @@ class ExportGateTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+H = "0 5 255 255 255 3 25"          # draw.P_HIDDEN: explicit Hidden linetype
+
+
+def ring(r0, r1, step, props=H, c=(100.0, 100.0)):
+    """A modelled thread seen end on: turn upon turn of edge, one circle
+    each, between its root and its crest."""
+    out, r = [], r0
+    while r <= r1 + 1e-9:
+        out.append(mw.circle(c, r, props))
+        r += step
+    return out
+
+
+def bars(n, gap, length, x0=100.0, y0=100.0):
+    return [mw.line((x0 + i * gap, y0), (x0 + i * gap, y0 + length), H)
+            for i in range(n)]
+
+
+class HiddenLinesSolidTest(unittest.TestCase):
+    """Issue #106: a bought-in part's helix, which could not be drawn as
+    its blank, went behind the panel in the front view and printed as one
+    black ring over the flats drawn in front of it. Every check passed."""
+
+    def found(self, records, unit_mm=1.0):
+        return [f for f in lc.check_sheet(sheet(*records), AREA, unit_mm)
+                if f["kind"] == "hidden-lines-solid"]
+
+    def test_a_helix_seen_end_on_is_a_black_ring(self):
+        found = self.found(ring(4.0, 5.0, 0.03))
+        self.assertTrue(found)
+        self.assertIn("solid black patch", found[0]["what"])
+        self.assertNotIn("waivable", found[0])
+
+    def test_the_same_edges_drawn_visible_are_not_this_finding(self):
+        self.assertEqual(self.found(ring(4.0, 5.0, 0.03, props=P)), [])
+
+    def test_two_hidden_circles_touching_read(self):
+        self.assertEqual(self.found(ring(4.4, 4.7, 0.3)), [])
+
+    def test_an_iso_6410_thread_at_a_small_size_reads(self):
+        # crest and root 0.24 mm apart: one heavier band, never a patch
+        self.assertEqual(self.found(ring(1.01, 1.25, 0.24)), [])
+
+    def test_lines_crossing_at_one_point_are_not_a_patch(self):
+        recs = [mw.line((100 - 5 * math.cos(a), 100 - 5 * math.sin(a)),
+                        (100 + 5 * math.cos(a), 100 + 5 * math.sin(a)), H)
+                for a in (k * math.pi / 6 for k in range(6))]
+        self.assertEqual(self.found(recs), [])
+
+    def test_a_spot_where_a_few_lines_meet_is_not_a_patch(self):
+        # five short lines whose ink covers a millimetre disc in one spot
+        # only — a flat meeting two circles, a slot's edge on a bore
+        self.assertEqual(self.found(bars(5, 0.2, 1.2)), [])
+        self.assertTrue(self.found(bars(5, 0.2, 6.0)))
+
+    def test_it_is_judged_at_the_printed_size(self):
+        self.assertTrue(self.found(bars(8, 0.2, 6.0)))
+        # the same lines at 4:1 stand 0.8 printed mm apart
+        self.assertEqual(self.found(bars(8, 0.2, 6.0), unit_mm=4.0), [])

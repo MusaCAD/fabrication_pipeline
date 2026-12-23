@@ -1666,6 +1666,39 @@ co-author line to git commits.
   samples/sample_thread_blanks.py + make_thread_model.py draw a plate
   clamped by two screws and two nuts with PartDesign helices: 84 s and a
   helix per fastener before, 15 s and their blanks after.
+  A BLANK KEEPS WHAT ELSE IS IN THE BAND (issue #106): a bought-in
+  part's thread is seldom a plain one. A panel connector has a flat or
+  two milled across it, a relief groove and an O-ring groove; a ring nut
+  has slots through its thread; a screw may be drilled across. Each is a
+  face in the band, the blank above refused the part, and the helix,
+  drawn as modelled behind a panel, printed as ONE BLACK RING over the
+  flats in front of it. Where the plain blank is refused,
+  fc_threads.blank_kept builds it as the part's own CROSS-SECTION, kept
+  to the major diameter (the minor one for an internal thread): a
+  torus or sphere on the axis that faces the same way as the thread (a
+  groove floor) is a zone of the part's own, like a chamfer cone; a
+  plane through the axis is an end of the band, and any other face in
+  the band (a flat, a slot's side, a cross hole) splits the ring, and a
+  piece of it that is AIR in the part (asked by points, since OCC's
+  booleans between a plane and a helix solid come back empty) is left
+  out of the blank. The blank is clipped to the ring, so a cross hole
+  through the core stays a hole; the ring runs Z_MARGIN_FRAC of the
+  depth past the helix, so no sliver of thread is left at its ends;
+  booleans run fuzzy at the part's own tolerance; and the faces cut
+  along copies of the part's surfaces are merged (UnifySameDomain). It
+  is checked harder than the plain blank: one valid solid, no volume
+  lost, inside the part's tight box, no helix left, and CHECK_POINTS
+  points that agree with the part everywhere outside the bands.
+  WHERE A THREAD STILL HAS TO BE DRAWN AS MODELLED, ITS HELIX IS LEFT
+  OUT OF THE HIDDEN LINES: the visible lines are the full projection's,
+  the hidden ones come from the shape without any face lying wholly in
+  the band (fc_threads.without_helix: the crest and root of a truncated
+  thread are cylinder strips whose edges are its turns), plus the edges
+  that only the helix hid lying along an edge the full pass hid. The
+  warning says so. And the layout check reports `hidden-lines-solid`.
+  samples/sample_thread_flats.py draws a panel connector with two flats
+  and two grooves through a panel, held by a slotted round nut, both
+  drawn as their blanks at 2:1.
   A TAPPED HOLE is the other way round (`"kind": "internal"`, issue #12):
   it is modelled as its tap drill, so the solid's own edge is the MINOR
   dia and what has to be drawn is the MAJOR one — a thin continuous line
@@ -2201,6 +2234,14 @@ co-author line to git commits.
     label-inside-detail           a label standing inside somebody
                                   else's enlargement circle, where it
                                   reads as naming what the detail shows;
+    hidden-lines-solid            hidden lines that print as one black
+                                  patch (issue #106): a disc SOLID_INK_MM
+                                  across lies wholly under their ink,
+                                  drawn at the floor pen, over a patch
+                                  SOLID_PATCH_MM wide or more (a flat
+                                  meeting two circles inks one such disc
+                                  and nothing round it). A helix behind
+                                  another part is the usual cause;
     frame-unattached              a feature control frame the engine
                                   hung on its annotation further off
                                   than it touches, with no leader to it

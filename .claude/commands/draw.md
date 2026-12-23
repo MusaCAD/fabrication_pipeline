@@ -31,8 +31,11 @@ Run pipeline stage 4 (drawing generation):
    have changed. `--fresh` projects every view again. On an assembly
    sheet a modelled thread (a fastener library's screw, a supplier's
    stud) is drawn as its blank and reported as `projection:` lines; a
-   thread that cannot be blanked is drawn as modelled and reported as a
-   warning.
+   thread with a flat, a groove or a slot in it is blanked keeping
+   them; one that still cannot be blanked is drawn as modelled with its
+   helix left out of the hidden lines, and reported as a warning.
+   Hidden lines that print as a solid black patch are a layout fault,
+   `hidden-lines-solid`.
 3. TWO VIEWS PER PART is the rule. If the script reports a view/fit problem
    or the user asks for more views, discuss with the user — never add views
    silently. If a part cannot fit legibly, the fix is a smaller standard

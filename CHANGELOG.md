@@ -5,6 +5,34 @@ All notable changes to this project. Versions follow
 when the drawing output or the manifest format gains something, the patch
 number for fixes.
 
+## v0.54.3 — 2026-12-23
+
+A thread with a flat, a groove or a slot in it is drawn as its blank.
+
+### Fixed
+
+- **A bought-in part's thread printed as a solid black patch**
+  ([#106](https://github.com/MusaCAD/fabrication_pipeline/issues/106)).
+  A blank was refused whenever anything else of the part lay in the
+  thread's band, which a connector's flats and grooves and a ring nut's
+  slots always do, so the helix was drawn as modelled, and behind a
+  panel its hidden edges printed as one black ring. Where the plain
+  blank is refused, the blank is now built as the part's own
+  cross-section kept to the thread's major diameter (the minor one for
+  an internal thread): grooves on the axis are kept as they are, and a
+  flat, a slot or a cross hole stays open. It is checked against the
+  part at sampled points everywhere outside the band.
+- Where a thread still has to be drawn as modelled, its helix is left
+  out of the hidden lines, and the warning says so.
+- The layout check reports `hidden-lines-solid`: hidden lines that
+  print as one black patch at the sheet's scale.
+
+### Added
+
+- `samples/sample_thread_flats.py`: a panel connector with two flats, a
+  relief groove and an O-ring groove in its thread, through a panel and
+  held by a slotted round nut, both drawn as their blanks at 2:1.
+
 ## v0.54.2 — 2026-12-23
 
 A frame that cannot hang on its dimension is tied to it.

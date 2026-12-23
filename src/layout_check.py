@@ -88,6 +88,12 @@ the engine's opinion of the sheet does not come into it. What it reports:
                     a datum box nearer another callout's text than its
                     own, or on that other callout's own LINE, so the
                     sheet names the wrong feature as the datum;
+  hidden-lines-solid
+                    a view's HIDDEN lines lying so close together that
+                    they print as a solid black patch (issue #106): the
+                    turns of a modelled thread drawn behind a panel
+                    covered the parts in front of them and the balloon
+                    leaders that ended there;
   hatch-empty       a section hatch with no line inside its own
                     boundary (issue #55) — a cut area smaller than the
                     pattern's pitch prints as a bare outline, which a
@@ -156,6 +162,20 @@ INK_TOL = 0.15          # ink may touch text by this much (pen width)
 # and the nearest was 0.07 mm — a balloon's dot against the top corner of
 # a detail's letter B.
 LEADER_TEXT_CLEAR_MM = 1.0
+# Hidden lines that print as ONE BLACK PATCH (issue #106): a disc this
+# wide, in printed millimetres, wholly under the ink of the hidden lines
+# drawn at PEN_MM. Two lines of the floor pen touching are 0.6 mm and a
+# thread drawn by ISO 6410 at a small size is one heavier band, which
+# reads; a millimetre of nothing but ink is a patch, which hides what is
+# drawn in front of it.
+SOLID_INK_MM = 1.0
+# ...over a patch at least this wide, disc included: three hidden lines
+# meeting tangent to one another (a flat touching two circles) make one
+# such disc where they touch and nothing either side, while a helix's
+# patch runs on for millimetres
+SOLID_PATCH_MM = 2.0
+PEN_MM = 0.30           # musa_plot's --min-lw floor, which hidden lines take
+PROBE_MM = 0.1          # ... and the disc is asked at every point this apart
 # ANSI31's own perpendicular line spacing, in pattern units: the printed
 # pitch is this times the HATCH record's scale (issue #55)
 ANSI31_DELTA = 0.125
@@ -388,6 +408,103 @@ def segments(r: Rec):
             segs += list(zip(loop, loop[1:])) + [(loop[-1], loop[0])]
         return segs
     return []
+
+
+def _hidden(r: Rec) -> bool:
+    """Is this record drawn in MusaCAD's own Hidden linetype (3)?"""
+    f = str(r.props).split()
+    try:
+        return len(f) > 5 and int(f[5]) == 3 and not (int(f[1]) & 2)
+    except ValueError:
+        return False
+
+
+def _pt_seg(p, a, b) -> float:
+    ax, ay = a
+    dx, dy = b[0] - ax, b[1] - ay
+    ll = dx * dx + dy * dy
+    t = 0.0 if ll == 0 else max(0.0, min(1.0, ((p[0] - ax) * dx
+                                               + (p[1] - ay) * dy) / ll))
+    return math.hypot(p[0] - ax - t * dx, p[1] - ay - t * dy)
+
+
+def solid_patches(segs, unit_mm=1.0, disc=SOLID_INK_MM, pen=PEN_MM,
+                  patch=SOLID_PATCH_MM):
+    """Where these strokes, drawn at `pen`, print as solid ink: each patch
+    as (x, y, printed mm2), x and y in sheet units. A spot is solid where
+    a disc `disc` across, every point of it tested, lies under the ink,
+    and a patch is reported where such spots run at least `patch` across.
+    Only cells crowded with strokes are asked at all, so a sheet of
+    ordinary hidden lines costs next to nothing."""
+    if not segs or not unit_mm:
+        return []
+    half = pen / 2.0
+    rad = disc / 2.0
+    cell = 0.5                                   # printed mm
+    grid = {}
+    for a, b in segs:
+        a = (a[0] * unit_mm, a[1] * unit_mm)
+        b = (b[0] * unit_mm, b[1] * unit_mm)
+        i0 = int(math.floor((min(a[0], b[0]) - half) / cell))
+        i1 = int(math.floor((max(a[0], b[0]) + half) / cell))
+        j0 = int(math.floor((min(a[1], b[1]) - half) / cell))
+        j1 = int(math.floor((max(a[1], b[1]) + half) / cell))
+        if (i1 - i0 + 1) * (j1 - j0 + 1) > 4000:
+            continue                             # a long stroke: no patch
+        for i in range(i0, i1 + 1):
+            for j in range(j0, j1 + 1):
+                grid.setdefault((i, j), []).append((a, b))
+    # a disc the size of `disc` under ink needs strokes all across it
+    need = max(2, int(disc / pen))
+    # every point of the disc on a PROBE_MM grid: white narrower than
+    # that prints as black anyway, and a coarser probe misses the white
+    # between three lines a third of a millimetre apart
+    n = int(math.ceil(rad / PROBE_MM))
+    probes = sorted(((i * PROBE_MM, j * PROBE_MM)
+                     for i in range(-n, n + 1) for j in range(-n, n + 1)
+                     if math.hypot(i, j) * PROBE_MM <= rad + 1e-9),
+                    key=lambda q: -math.hypot(*q))
+
+    def inked(p):
+        key = (int(math.floor(p[0] / cell)), int(math.floor(p[1] / cell)))
+        return any(_pt_seg(p, a, b) <= half for a, b in grid.get(key, ()))
+
+    step = cell / 2.0
+    solid = []
+    for (i, j), here in grid.items():
+        if len(here) < need:
+            continue
+        for di in (0.25, 0.75):
+            for dj in (0.25, 0.75):
+                c = ((i + di) * cell, (j + dj) * cell)
+                if all(inked((c[0] + px, c[1] + py)) for px, py in probes):
+                    solid.append(c)
+    # one patch per touching group of solid spots
+    at = {(math.floor(c[0] / step), math.floor(c[1] / step)): c
+          for c in solid}
+    patches, seen = [], set()
+    for key in sorted(at):
+        if key in seen:
+            continue
+        group, todo = [], [key]
+        seen.add(key)
+        while todo:
+            m = todo.pop()
+            group.append(at[m])
+            for di in (-1, 0, 1):
+                for dj in (-1, 0, 1):
+                    n = (m[0] + di, m[1] + dj)
+                    if n in at and n not in seen:
+                        seen.add(n)
+                        todo.append(n)
+        xs = [g[0] for g in group]
+        ys = [g[1] for g in group]
+        if max(max(xs) - min(xs), max(ys) - min(ys)) + disc < patch:
+            continue
+        area = len(group) * step * step + math.pi * rad * rad
+        patches.append((sum(xs) / len(xs) / unit_mm,
+                        sum(ys) / len(ys) / unit_mm, area))
+    return patches
 
 
 def _seg_key(a, b):
@@ -1487,6 +1604,22 @@ def check_sheet(musa_text: str, draw_area, unit_mm=1.0, table_band=None,
                 f"apart, so the sheet prints "
                 f"{first[:24] + ' ' + second[:24]!r} and the vendor "
                 "reads one callout")
+
+    # 11b. HIDDEN lines that print as a solid black patch (issue #106):
+    #     a helix drawn as modelled behind other parts is turn upon turn
+    #     of hidden edge, and printed as one black area over everything
+    #     drawn in front of it — which both checks passed.
+    hid = [seg for r in recs if r.kind in ("LINE", "POLYLINE", "ARC",
+                                           "CIRCLE") and _hidden(r)
+           for seg in segments(r)]
+    for cx, cy, area in solid_patches(hid, unit_mm):
+        add("hidden-lines-solid",
+            f"the hidden lines round ({cx:.0f}, {cy:.0f}) print as a solid "
+            f"black patch of about {area:.1f} mm2 — under a "
+            f"{SOLID_INK_MM:.1f} mm disc there is nothing but ink, so it "
+            "covers whatever is drawn in front of it; a modelled thread "
+            "the projection could not draw as its blank is the usual "
+            "cause")
 
     # 12. a section hatch that puts no line inside its own boundary
     #     (issue #55). The engine fits the pitch to the region as it

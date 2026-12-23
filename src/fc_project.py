@@ -359,23 +359,68 @@ def to_view(shape, m, name="", warn=None, names=None):
     return moved
 
 
-def project_shape(shape, view_dir, up, warn=None, name="", names=None):
-    """HLR-project `shape`; returns (visible, hidden) 2D primitive lists.
-    A face the B-spline conversion refuses is drawn another way and
-    reported in `warn` (to_view, issue #96)."""
-    m = to_view_matrix(view_dir, up)
-    s = to_view(shape, m, name, warn, names)
-    # projectEx returns [V, V1, VN, VO, H, H1, HN, HO]: the outline groups
-    # (VO/HO) carry curved-surface silhouettes that plain project() omits
-    # (e.g. bore tangent lines). First half visible, second half hidden.
+def _hlr(s):
+    """(visible edges, hidden edges) of a shape already in the view frame.
+    projectEx returns [V, V1, VN, VO, H, H1, HN, HO]: the outline groups
+    (VO/HO) carry curved-surface silhouettes that plain project() omits
+    (e.g. bore tangent lines). First half visible, second half hidden."""
     try:
         groups = TechDraw.projectEx(s, FreeCAD.Vector(0, 0, 1))
     except Exception:
         groups = TechDraw.project(s, FreeCAD.Vector(0, 0, 1))
     vis, hid = [], []
     for gi, g in enumerate(groups):
-        bucket = vis if gi < len(groups) / 2 else hid
-        for e in g.Edges:
+        (vis if gi < len(groups) / 2 else hid).extend(g.Edges)
+    return vis, hid
+
+
+# how near (mm) an edge of the quiet pass must lie to an edge the full
+# pass hid, all along it, to be one of the edges the full pass hid
+QUIET_MATCH = 1e-3
+
+
+def _on_edges(e, boxes):
+    """Does edge `e` lie on the edges `boxes` lists ((bbox, edge) pairs),
+    at a quarter, half and three quarters of its length?"""
+    for k in (0.25, 0.5, 0.75):
+        p = e.valueAt(e.FirstParameter
+                      + k * (e.LastParameter - e.FirstParameter))
+        v = Part.Vertex(p)
+        hit = False
+        for bb, h in boxes:
+            if (bb.XMin - QUIET_MATCH <= p.x <= bb.XMax + QUIET_MATCH
+                    and bb.YMin - QUIET_MATCH <= p.y <= bb.YMax + QUIET_MATCH
+                    and h.distToShape(v)[0] <= QUIET_MATCH):
+                hit = True
+                break
+        if not hit:
+            return False
+    return True
+
+
+def project_shape(shape, view_dir, up, warn=None, name="", names=None,
+                  quiet=None):
+    """HLR-project `shape`; returns (visible, hidden) 2D primitive lists.
+    A face the B-spline conversion refuses is drawn another way and
+    reported in `warn` (to_view, issue #96).
+
+    `quiet` is `shape` without the faces in the band of a thread that had
+    to be drawn as modelled (issue #106, fc_threads.without_helix). Its visible lines are drawn as they are,
+    but its hidden ones are taken from `quiet`: a helix's hidden edges,
+    turn upon turn behind each other, printed as a solid black patch over
+    whatever stood in front of it. An edge that only the helix hid is
+    visible in `quiet`, and is kept hidden where it lies along an edge
+    the full pass hid."""
+    m = to_view_matrix(view_dir, up)
+    s = to_view(shape, m, name, warn, names)
+    vis_e, hid_e = _hlr(s)
+    if quiet is not None:
+        q_vis, q_hid = _hlr(to_view(quiet, m, name))
+        boxes = [(h.BoundBox, h) for h in hid_e]
+        hid_e = q_hid + [e for e in q_vis if _on_edges(e, boxes)]
+    vis, hid = [], []
+    for bucket, edges in ((vis, vis_e), (hid, hid_e)):
+        for e in edges:
             prim = classify_edge(e)
             if prim is not None:
                 bucket.append(prim)
@@ -632,19 +677,22 @@ def blanked(sh, key, job_id, path, warn):
     if key not in _BLANKS:
         with Step(job_id, "thread blank", instance=path,
                   faces=len(base.Faces)):
-            b, notes, problem = fc_threads.blank(base)
-        _BLANKS[key] = (None if b is base else b, notes, problem)
-    b, notes, problem = _BLANKS[key]
+            kept = []
+            b, notes, problem = fc_threads.blank(base, kept)
+        _BLANKS[key] = (None if b is base else b, notes, problem, kept)
+    b, notes, problem, kept = _BLANKS[key]
     if problem:
-        warn.append(f"{path}: {problem}; projected as modelled")
+        warn.append(f"{path}: {problem}; projected as modelled, its helix "
+                    "left out of the hidden lines")
     if b is None:
-        return sh, []
+        # what is drawn as modelled, where this instance has it
+        return sh, [], [fc_threads.moved(t, sh.Placement) for t in kept]
     out = b.copy()
     out.Placement = sh.Placement
-    return out, notes
+    return out, notes, [fc_threads.moved(t, sh.Placement) for t in kept]
 
 
-def load_shape(job, warn=None, notes=None):
+def load_shape(job, warn=None, notes=None, modelled=None):
     doc = FreeCAD.openDocument(job["file"])
     if job.get("assembly"):
         # per-target thread-blank overrides, keyed by the part file
@@ -678,10 +726,12 @@ def load_shape(job, warn=None, notes=None):
                 # thing a projection meets: an assembly draws a fastener
                 # by its blank (ISO 6410-3), as a part sheet draws its own
                 # thread blank through `project_feature`
-                sh, said = blanked(sh, (tgt or node["path"],
-                                        node.get("_object")), job.get("id"),
-                                   node["path"], warn if warn is not None
-                                   else [])
+                sh, said, kept = blanked(sh, (tgt or node["path"],
+                                              node.get("_object")),
+                                         job.get("id"), node["path"],
+                                         warn if warn is not None else [])
+                if modelled is not None:
+                    modelled += kept
                 if notes is not None:
                     notes += [f"{node['path']}: {n} drawn as its blank"
                               for n in said]
@@ -732,8 +782,11 @@ def run_job(job):
     # what had to be drawn another way (issue #96), said once per job
     warn = []
     notes = []
+    # threads drawn as modelled, placed: their helix stays out of the
+    # hidden lines (issue #106)
+    modelled = []
     with Step(jid, "load"):
-        shape, instances = load_shape(job, warn, notes)
+        shape, instances = load_shape(job, warn, notes, modelled)
     faces = len(shape.Faces)
     progress(job=jid, state="loaded", faces=faces,
              instances=len(instances) if instances else 0,
@@ -780,8 +833,11 @@ def run_job(job):
         out["hatch_groups"] = section_loops(
             shape, sec["plane_point"], sec["plane_normal"], view_dir, up,
             sec.get("half"), warn, pname)
+    quiet = fc_threads.without_helix(target, modelled) if modelled \
+        else None
     with Step(jid, "view", faces=len(target.Faces)):
-        vis, hid = project_shape(target, view_dir, up, warn, pname, names)
+        vis, hid = project_shape(target, view_dir, up, warn, pname, names,
+                                 quiet)
     out["visible"] = vis
     out["hidden"] = hid
     out["bounds"] = bounds_of(vis)

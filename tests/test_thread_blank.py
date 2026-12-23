@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import io
 import json
+import math
 import os
 import subprocess
 import sys
@@ -38,6 +39,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 import common  # noqa: E402
 import draw  # noqa: E402
+import layout_check as lc  # noqa: E402
 
 HAVE_FC = common.FREECAD_APPIMAGE.exists()
 
@@ -99,17 +101,36 @@ class ThreadsAreFoundByTheirGeometry(unittest.TestCase):
         self.assertEqual(len(self.p["stud"]["threads"]), 2)
         self.assertIsBlankOf("stud", "plain_stud")
 
-    def test_a_blank_that_would_fill_a_cross_hole_is_refused(self):
-        got = self.p["drilled_screw"]
-        self.assertEqual(len(got["threads"]), 1)
-        self.assertTrue(got["same"])
-        self.assertIn("something else of the part lies in the thread's band",
-                      got["problem"])
-        self.assertEqual(got["notes"], [])
+    # issue #106: a blank keeps what else of the part lies in the band
+    def test_a_cross_hole_through_the_thread_is_kept(self):
+        self.assertEqual(len(self.p["drilled_screw"]["threads"]), 1)
+        self.assertIsBlankOf("drilled_screw", "plain_drilled_screw")
+
+    def test_a_flat_a_relief_groove_and_a_sealing_groove_are_kept(self):
+        # a double-D: one flat under the root, one inside the band; the
+        # relief groove's tube reaches under the root, the sealing
+        # groove's round floor lies inside the band
+        (t,) = self.p["dcut"]["threads"]
+        self.assertEqual(t["kind"], "external")
+        self.assertAlmostEqual(2 * t["r_hi"], 10.0, places=6)
+        self.assertIsBlankOf("dcut", "plain_dcut")
+
+    def test_a_slot_through_a_nut_thread_is_kept(self):
+        (t,) = self.p["slotted_nut"]["threads"]
+        self.assertEqual(t["kind"], "internal")
+        self.assertIsBlankOf("slotted_nut", "plain_slotted_nut")
 
     def test_a_blank_that_leaves_the_helix_is_refused(self):
-        self.assertIn("the helix is still there",
-                      self.p["_guards"]["helix_left"])
+        said = self.p["_guards"]["helix_left"]
+        self.assertIn("the helix is still there", said)
+        # ...by both blanks, each named, and the thread handed back as
+        # drawn as modelled
+        self.assertIn("nor keeping the rest of the band", said)
+        self.assertEqual(self.p["_guards"]["helix_left_kept"], 1)
+
+    def test_a_blank_that_adds_outside_the_band_is_refused(self):
+        self.assertIn("adds material outside the thread's band",
+                      self.p["_guards"]["added"] or "")
 
     def test_a_band_over_a_collar_is_refused_for_what_it_would_take(self):
         self.assertIn("cutting the band out would take",
@@ -148,6 +169,11 @@ class TheAssemblyIsProjectedWithItsBlanks(unittest.TestCase):
         cls.res = {j["id"]: j for j in json.loads(out.read_text())["jobs"]}
         cls.done = [json.loads(line) for line in
                     Path(str(out) + ".done").read_text().splitlines()]
+        # the panel connector with every blank refused (issue #106)
+        mod = d / "modelled.json"
+        common.run_freecad(ROOT / "tests" / "fc_modelled_probe.py",
+                           cls.meta["panel_assembly"], str(mod), timeout=900)
+        cls.modelled = json.loads(mod.read_text())
 
     @classmethod
     def tearDownClass(cls):
@@ -189,6 +215,43 @@ class TheAssemblyIsProjectedWithItsBlanks(unittest.TestCase):
         self.assertTrue(self.long_polylines(raw, "SCREW1"))
         self.assertEqual(self.long_polylines(blanked, "SCREW1"), [])
         self.assertLess(len(blanked["visible"]), len(raw["visible"]))
+
+    @staticmethod
+    def patch_area(job):
+        segs = []
+        for e in job["hidden"]:
+            if e["t"] == "poly":
+                pts = [tuple(p) for p in e["pts"]]
+                segs += list(zip(pts, pts[1:]))
+            elif e["t"] == "line":
+                segs.append((tuple(e["a"]), tuple(e["b"])))
+            elif e["t"] == "circle":
+                (cx, cy), r = e["c"], e["r"]
+                pts = [(cx + r * math.cos(k * math.pi / 48),
+                        cy + r * math.sin(k * math.pi / 48))
+                       for k in range(97)]
+                segs += list(zip(pts, pts[1:]))
+        # the panel connector's sheet is drawn at 2:1
+        return sum(a for _x, _y, a in lc.solid_patches(segs, 2.0))
+
+    def test_a_thread_drawn_as_modelled_hides_no_helix(self):
+        # issue #106: refused its blank, the connector's thread was drawn
+        # as modelled behind the panel, turn upon turn of hidden edge,
+        # and printed as one black ring over the flats in front of it
+        mod, raw = self.modelled["modelled"], self.modelled["raw"]
+        said = [w for w in mod.get("warnings", [])
+                if w.endswith("its helix left out of the hidden lines")]
+        self.assertEqual(sorted(w.split(": ")[1] for w in said),
+                         ["BODY", "NUT"])
+        # what is seen is drawn as modelled...
+        self.assertEqual(mod["visible"], raw["visible"])
+        # ...and what is hidden is not the helix
+        turns = [e for e in mod["hidden"]
+                 if e["t"] == "poly" and len(e["pts"]) > 8]
+        self.assertLess(len(turns), 0.3 * sum(
+            1 for e in raw["hidden"]
+            if e["t"] == "poly" and len(e["pts"]) > 8))
+        self.assertLess(self.patch_area(mod), 0.2 * self.patch_area(raw))
 
     def test_the_load_step_names_the_heaviest_parts(self):
         loaded = [r for r in self.progress() if r.get("state") == "loaded"

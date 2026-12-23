@@ -27,11 +27,24 @@ Assembly::AssemblyObject, which is what fc_tree walks):
               what a blank of that part must come to
   stud     -- %%c3 x 20 with a %%c5 collar in the middle and a thread
               either side of it: two threads
-  drilled_screw -- the screw with a %%c0.8 cross hole through its thread:
-              a blank would fill the hole, so it must be drawn as
-              modelled
+  drilled_screw -- the screw with a %%c0.8 cross hole through its thread,
+              which its blank keeps (issue #106)
+  dcut     -- a panel connector's body, M10 x 1 (issue #106): %%c10 x 14 on
+              a %%c16 flange, a double-D — one flat under the thread's
+              root, one inside its band — and a round relief groove the
+              thread runs out into at the flange, and a sealing groove
+              with a round floor inside the thread's band at z = 10,
+              which parts the thread in two
+  slotted_nut -- a slotted round nut for it, M10 x 1, %%c16 x 5, a slot
+              2.5 wide and 2 deep across one face and through the thread
+  plain_dcut, plain_slotted_nut, plain_drilled_screw -- their blanks,
+              made directly
   screwed_plate.FCStd -- the plate, two screws through it and a nut on
               each, the screws' axes at x = +-12, y = 6
+  panel      -- 36 x 36 x 3, a double-D hole for the connector
+  panel_connector.FCStd -- the connector through the panel, its flange
+              on the front face and the slotted nut on the back
+              (issue #106)
 
 Also writes thread_models.json with each document's path.
 """
@@ -68,7 +81,9 @@ def threaded(doc, name, blank, cuts):
     body = doc.addObject("PartDesign::Body", name.upper())
     body.BaseFeature = base
     xz = [o for o in body.Origin.OriginFeatures if o.Role == "XZ_Plane"][0]
-    for k, (root, opening, z0, height) in enumerate(cuts):
+    for k, cut in enumerate(cuts):
+        root, opening, z0, height = cut[:4]
+        pitch = cut[4] if len(cut) > 4 else P
         sk = body.newObject("Sketcher::SketchObject", f"Profile{k}")
         sk.AttachmentSupport = (xz, [""])
         sk.MapMode = "FlatFace"
@@ -82,7 +97,7 @@ def threaded(doc, name, blank, cuts):
         helix.Profile = sk
         helix.ReferenceAxis = (sk, ["V_Axis"])
         helix.Mode = "pitch-height-angle"
-        helix.Pitch = P
+        helix.Pitch = pitch
         helix.Height = height
         doc.recompute()
     return body
@@ -139,6 +154,58 @@ STUD_THREADS = [(R_MIN_EXT, R_MAJ + 0.25, -P, 7 + P),
                 (R_MIN_EXT, R_MAJ + 0.25, 13, 7 + P)]
 
 
+# a panel connector's threaded body, M10 x 1 (issue #106)
+DC_R, DC_P, DC_L = 5.0, 1.0, 14.0
+DC_FLATS = (4.3, -4.6)           # x of each flat: under the root, in the band
+
+
+def dcut_blank():
+    flange = Part.makeCylinder(8.0, 3.0, V(0, 0, -3.0), Z)
+    body = Part.makeCylinder(DC_R, DC_L - 0.5, V(0, 0, 0), Z)
+    tip = Part.makeCone(DC_R, DC_R - 0.5, 0.5, V(0, 0, DC_L - 0.5), Z)
+    shape = flange.fuse([body, tip]).removeSplitter()
+    # the relief groove: a round section the thread runs out into
+    shape = shape.cut(Part.makeTorus(4.6, 0.45, V(0, 0, 0.8), Z))
+    # a sealing groove with a round floor, inside the thread's band
+    shape = shape.cut(Part.makeTorus(DC_R, 0.4, V(0, 0, 10.0), Z))
+    for x in DC_FLATS:
+        box = Part.makeBox(5.0, 20.0, DC_L, V(x if x > 0 else x - 5.0,
+                                               -10.0, 0.0))
+        shape = shape.cut(box)
+    return shape.removeSplitter()
+
+
+DCUT_THREAD = [(DC_R - 0.6134 * DC_P, DC_R + 0.25, 0.8,
+                DC_L - 0.8 + DC_P, DC_P)]
+
+# a slotted round nut for it, M10 x 1
+SN_R, SN_P, SN_H = DC_R, DC_P, 5.0
+SN_MIN = SN_R - 1.0825 * SN_P / 2
+
+
+def slotted_nut_blank():
+    body = Part.makeCylinder(8.0, SN_H, V(0, 0, 0), Z)
+    body = body.cut(Part.makeCylinder(SN_MIN, SN_H, V(0, 0, 0), Z))
+    sink = SN_R * 1.1 - SN_MIN
+    for z0, z1, r0, r1 in ((0.0, sink, SN_R * 1.1, SN_MIN),
+                           (SN_H - sink, SN_H, SN_MIN, SN_R * 1.1)):
+        body = body.cut(Part.makeCone(r0, r1, z1 - z0, V(0, 0, z0), Z))
+    slot = Part.makeBox(20.0, 2.5, 2.0, V(-10.0, -1.25, SN_H - 2.0))
+    return body.cut(slot).removeSplitter()
+
+
+SLOTTED_NUT_THREAD = [(SN_R, SN_MIN - 0.2, -SN_P, SN_H + 2 * SN_P, SN_P)]
+
+
+def panel_shape():
+    """36 x 36 x 3, a double-D hole the connector's body passes."""
+    plate = Part.makeBox(36.0, 36.0, 3.0, V(-18.0, -18.0, 0.0))
+    hole = Part.makeCylinder(DC_R + 0.2, 3.0, V(0, 0, 0), Z)
+    keep = Part.makeBox(DC_FLATS[0] + 0.15 - (DC_FLATS[1] - 0.15), 20.0,
+                        3.0, V(DC_FLATS[1] - 0.15, -10.0, 0.0))
+    return plate.cut(hole.common(keep)).removeSplitter()
+
+
 def spring_shape():
     """A coil on a seat disc: the disc's rim gives the coil an axis, so
     what must keep it from being read as a thread is that its faces look
@@ -184,7 +251,16 @@ def main():
             "stud": part(out_dir, "stud", stud_blank(), STUD_THREADS),
             "plain_stud": part(out_dir, "plain_stud", stud_blank()),
             "drilled_screw": part(out_dir, "drilled_screw", drilled,
-                                  SCREW_THREAD)}
+                                  SCREW_THREAD),
+            "plain_drilled_screw": part(out_dir, "plain_drilled_screw",
+                                        drilled),
+            "dcut": part(out_dir, "dcut", dcut_blank(), DCUT_THREAD),
+            "plain_dcut": part(out_dir, "plain_dcut", dcut_blank()),
+            "slotted_nut": part(out_dir, "slotted_nut", slotted_nut_blank(),
+                                SLOTTED_NUT_THREAD),
+            "plain_slotted_nut": part(out_dir, "plain_slotted_nut",
+                                      slotted_nut_blank())}
+    made["panel"] = part(out_dir, "panel", panel_shape())
     doc = FreeCAD.newDocument("screwed_plate")
     path = os.path.join(out_dir, "screwed_plate.FCStd")
     doc.saveAs(path)                 # an XLink needs a file of its own
@@ -202,7 +278,23 @@ def main():
         asm.addObject(link)
     doc.recompute()
     doc.save()
-    meta = {"assembly": path,
+    # the connector through the panel: its flange on the front face, the
+    # slotted nut on the back, slot outwards
+    pdoc = FreeCAD.newDocument("panel_connector")
+    ppath = os.path.join(out_dir, "panel_connector.FCStd")
+    pdoc.saveAs(ppath)
+    pasm = pdoc.addObject("Assembly::AssemblyObject", "Assembly")
+    for name, stem, at in (("PANEL", "panel", V(0, 0, 0)),
+                           ("BODY", "dcut", V(0, 0, 0)),
+                           ("NUT", "slotted_nut", V(0, 0, 3.0))):
+        link = pdoc.addObject("App::Link", name)
+        link.LinkedObject = made[stem][1]
+        link.Label = name
+        link.Placement = FreeCAD.Placement(at, FreeCAD.Rotation())
+        pasm.addObject(link)
+    pdoc.recompute()
+    pdoc.save()
+    meta = {"assembly": path, "panel_assembly": ppath,
             "parts": {k: p for k, (p, _o) in made.items()}}
     with open(os.path.join(out_dir, "thread_models.json"), "w") as f:
         json.dump(meta, f, indent=1)

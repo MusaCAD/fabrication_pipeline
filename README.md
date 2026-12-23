@@ -67,7 +67,11 @@ detail that the band cannot hold goes there instead of failing the sheet.
   really stops; on an assembly sheet a modelled thread — a fastener
   library's screw, a supplier's stud — is found by its geometry and drawn
   as its blank, which is what ISO 6410-3 draws and what keeps the view
-  from taking minutes), tabulated drawings (one sheet for a
+  from taking minutes; a flat, a groove, a slot or a cross hole in the
+  thread is kept, the blank being built as the part's own cross-section
+  to the thread's diameter, and a thread that still has to be drawn as
+  modelled leaves its helix out of the hidden lines, which the layout
+  check reads back as hidden lines that print solid), tabulated drawings (one sheet for a
   family that differs in one size: a letter dimension and a table of
   variants), GD&T datum flags — on a face,
   or on a feature of size, where the triangle goes on that feature's own
@@ -802,7 +806,10 @@ samples/      sample_sheet.py: a sample part sheet through the real
               sample_padded_plate.py: a datum and a flatness frame on
               a plate standing on three pads (#102);
               sample_slot_frame.py: a symmetry frame on a slot whose
-              width is dimensioned over the section's caption (#103). Each
+              width is dimensioned over the section's caption (#103);
+              sample_thread_flats.py: a panel connector with flats and
+              grooves in its thread and a slotted nut, both drawn as
+              their blanks (#106). Each
               writes the PDF it produces
 tools/        musa_plot: headless .musa -> PDF harness (paper, scale,
               window, raster stamps over the ink and underlays under it)
