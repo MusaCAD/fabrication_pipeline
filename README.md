@@ -64,7 +64,10 @@ detail that the band cannot hold goes there instead of failing the sheet.
   `project_feature` and draw the root line; a tapped hole is drawn from
   its tap drill out to the major diameter, with the thread-end line and a
   three-quarter arc in the end view, its thread-end line where the thread
-  really stops), tabulated drawings (one sheet for a
+  really stops; on an assembly sheet a modelled thread — a fastener
+  library's screw, a supplier's stud — is found by its geometry and drawn
+  as its blank, which is what ISO 6410-3 draws and what keeps the view
+  from taking minutes), tabulated drawings (one sheet for a
   family that differs in one size: a letter dimension and a table of
   variants), GD&T datum flags — on a face,
   or on a feature of size, where the triangle goes on that feature's own
@@ -789,7 +792,10 @@ samples/      sample_sheet.py: a sample part sheet through the real
               OCC cannot convert to a B-spline (#96);
               sample_thin_collar.py + make_collar_model.py: a sleeve
               0.27 mm thick pressed into a bore, ballooned by a dot on
-              its own wall in a local section at 1:1 (#98). Each
+              its own wall in a local section at 1:1 (#98);
+              sample_thread_blanks.py + make_thread_model.py: a plate
+              clamped by screws and nuts with real threads, each drawn
+              as its blank (#104). Each
               writes the PDF it produces
 tools/        musa_plot: headless .musa -> PDF harness (paper, scale,
               window, raster stamps over the ink and underlays under it)

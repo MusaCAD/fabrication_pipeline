@@ -449,13 +449,18 @@ class DrawReportsItTest(unittest.TestCase):
         draw.run_freecad = self.run
         draw.PROJECTION_WARNINGS.clear()
 
-    def fake(self, _script, req, out, timeout=0):
+    def fake(self, _script, req, out, timeout=0, **_kw):
         Path(out).write_text(json.dumps({"jobs": self.reply}))
         return ""
 
     def project(self):
         m = {"parts": [], "assembly_sheet": {"enabled": False}}
-        with redirect_stdout(io.StringIO()) as log:
+        # one job asked for: since issue #104 a pass with no jobs starts
+        # no FreeCAD at all, and a reply is only read for a job requested
+        with redirect_stdout(io.StringIO()) as log, \
+                unittest.mock.patch.object(
+                    draw, "collect_jobs",
+                    return_value=[{"id": "a:front", "file": "a.FCStd"}]):
             draw.run_projections(m, {"parts": [], "assembly": {}})
         return log.getvalue()
 

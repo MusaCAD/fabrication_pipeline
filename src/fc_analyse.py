@@ -252,6 +252,7 @@ def node_geometry(node):
     plc = node.pop("_placement", None)
     shape = node.pop("_shape", None)
     node.pop("_document", None)        # a FreeCAD handle, not report data
+    node.pop("_object", None)          # likewise (fc_project, issue #104)
     if plc is not None:
         node["position"] = vec(plc.Base)
         node["rotation_axis"] = vec(plc.Rotation.Axis)

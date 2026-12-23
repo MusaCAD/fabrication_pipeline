@@ -521,9 +521,251 @@ def projection_record(has_model: bool) -> dict:
     since nothing is left out, but the record says which. Nothing at all
     where there are none, so a set that projects cleanly writes the
     sheets.json it always did."""
+    rec = {}
     if has_model and PROJECTION_WARNINGS:
-        return {"projection_warnings": list(PROJECTION_WARNINGS)}
-    return {}
+        rec["projection_warnings"] = list(PROJECTION_WARNINGS)
+    if has_model and PROJECTION_NOTES:
+        # what was drawn by convention: a modelled thread as its blank
+        # (issue #104)
+        rec["projection_notes"] = list(PROJECTION_NOTES)
+    return rec
+
+
+# HOW LONG A PROJECTION MAY TAKE (issue #104). The limit is on ONE JOB —
+# one view of one sheet — and its clock starts again with each job, so a
+# set of many sheets is not cut off for being many. An assembly with
+# detailed bought-out parts may need more: `/draw --projection-timeout N`.
+PROJECTION_TIMEOUT_S = 600
+# the jobs of a pass are shared among this many FreeCAD processes at once
+PROJECTION_WORKERS = 4
+# a step that takes longer than this is said, with the part it was on
+SLOW_STEP_S = 5.0
+# what was drawn by convention rather than as modelled — a thread as its
+# blank (issue #104) — printed by /draw and recorded in sheets.json
+PROJECTION_NOTES: list = []
+# a job whose request, model files and FreeCAD-side code are all as they
+# were when it last finished is not projected again (issue #104): a run
+# cut off in its section pass keeps its front views. `/draw --fresh`
+# projects everything again.
+PROJECTION_CACHE = True
+FC_SOURCES = ("fc_project.py", "fc_tree.py", "fc_shapes.py", "fc_threads.py")
+
+
+def projection_key(job: dict) -> str:
+    """What a projection result depends on, short of the model files
+    themselves (which the record lists and checks): the request and the
+    FreeCAD-side code."""
+    import hashlib
+    from common import FREECAD_APPIMAGE
+    h = hashlib.sha256(json.dumps(job, sort_keys=True).encode())
+    for name in FC_SOURCES:
+        h.update((FC_PROJECT.parent / name).read_bytes())
+    h.update(str(FREECAD_APPIMAGE).encode())
+    return h.hexdigest()
+
+
+def projection_cache_dir() -> Path:
+    return SCRATCH_DIR / "projections"
+
+
+def cached_projection(job: dict):
+    """The result this job had the last time it finished, or None when
+    anything it was made from has changed since: the request, the code,
+    or any model document that run had open (path, size, mtime)."""
+    if not PROJECTION_CACHE:
+        return None
+    path = projection_cache_dir() / f"{projection_key(job)}.json"
+    try:
+        rec = read_json(path)
+    except (OSError, ValueError):
+        return None
+    docs = rec.get("documents")
+    if not docs or "result" not in rec:
+        return None
+    for fn, size, mtime in docs:
+        try:
+            st = os.stat(fn)
+        except OSError:
+            return None
+        if st.st_size != size or st.st_mtime_ns != mtime:
+            return None
+    return rec["result"]
+
+
+def store_projection(job: dict, rec: dict) -> None:
+    if not rec.get("documents"):
+        return
+    d = projection_cache_dir()
+    d.mkdir(parents=True, exist_ok=True)
+    write_json(d / f"{projection_key(job)}.json", rec)
+
+
+def _step_words(st: dict) -> str:
+    """A progress record as the reader is told it."""
+    what = {"load": "loading the model and drawing its threads as blanks",
+            "thread blank": "drawing a thread as its blank",
+            "cut": "cutting a part with the section plane",
+            "view": "projecting the whole view",
+            "instance": "projecting one part alone (for its balloon)"}.get(
+                st.get("step"), st.get("step") or "starting")
+    if st.get("instance"):
+        what += f" — {st['instance']}"
+    if st.get("faces"):
+        what += f" ({st['faces']} faces)"
+    return what
+
+
+class _Progress:
+    """Reads one worker's progress lines (fc_project.Step): says the
+    slow steps as they finish, remembers the step in progress, and starts
+    the job clock again at each new job."""
+
+    def __init__(self):
+        self.job = None
+        self.step: dict = {}
+        self.loaded: dict = {}
+
+    def __call__(self, line: str) -> bool:
+        if not line.startswith("PROGRESS "):
+            return False
+        try:
+            rec = json.loads(line[len("PROGRESS "):])
+        except ValueError:
+            return False
+        state = rec.get("state")
+        if state == "job":
+            self.job, self.step = rec.get("job"), {}
+            return True
+        if state == "begin":
+            self.step = rec
+        elif state == "loaded":
+            self.loaded = rec
+            if rec.get("instances"):
+                most = ", ".join(rec.get("heaviest") or [])
+                print(f"projection: {rec['job']}: {rec['instances']} parts, "
+                      f"{rec['faces']} faces" +
+                      (f"; the most in {most}" if most else ""), flush=True)
+        elif state == "done":
+            if (rec.get("seconds") or 0) >= SLOW_STEP_S:
+                print(f"projection: {rec['job']}: "
+                      f"{_step_words(dict(self.step, **rec))} took "
+                      f"{rec['seconds']:.0f} s", flush=True)
+            self.step = {}
+        return False
+
+    def doing(self) -> str:
+        words = _step_words(self.step) if self.step else "starting"
+        if self.step.get("step") == "view" and self.loaded.get("heaviest"):
+            words += "; the most faces are in " + ", ".join(
+                self.loaded["heaviest"])
+        return words
+
+
+def _done_records(out: Path) -> list:
+    """The jobs a worker finished, as fc_project wrote them one by one."""
+    done = Path(str(out) + ".done")
+    recs = []
+    if done.exists():
+        for line in done.read_text().splitlines():
+            try:
+                recs.append(json.loads(line))
+            except ValueError:
+                pass  # the line being written when the worker was stopped
+    return recs
+
+
+def _share(jobs: list, n: int) -> list:
+    """The jobs dealt among n workers, the assembly views (which take most
+    of the time) first, one each, then the rest to the least loaded."""
+    piles = [[] for _ in range(n)]
+    load = [0] * n
+    for j in sorted(jobs, key=lambda j: not j.get("assembly")):
+        k = load.index(min(load))
+        piles[k].append(j)
+        load[k] += 10 if j.get("assembly") else 1
+    return [p for p in piles if p]
+
+
+def project_jobs(jobs: list, tag: str) -> dict:
+    """Project `jobs` (fc_project), each at most PROJECTION_TIMEOUT_S, in
+    up to PROJECTION_WORKERS FreeCAD processes; {id: result} in the order
+    the jobs were given. A job finished in an earlier run and unchanged
+    since is reused; each one finished here is kept for the next run,
+    including when another job of the pass runs out of time."""
+    from concurrent.futures import ThreadPoolExecutor
+    import subprocess
+    by_id: dict = {}
+    todo = []
+    for j in jobs:
+        hit = cached_projection(j)
+        if hit is not None:
+            by_id[j["id"]] = hit
+            print(f"projection: {j['id']}: kept from the last run (the "
+                  "model and the request are as they were)", flush=True)
+        else:
+            todo.append(j)
+    piles = _share(todo, max(1, min(PROJECTION_WORKERS, len(todo))))
+    want = {j["id"]: j for j in todo}
+
+    def work(k, pile):
+        req = SCRATCH_DIR / f"proj_req_{tag}_{k}.json"
+        out = SCRATCH_DIR / f"proj_out_{tag}_{k}.json"
+        done = Path(str(out) + ".done")
+        for f in (out, done):
+            if f.exists():
+                f.unlink()
+        req.write_text(json.dumps({"jobs": pile}))
+        prog = _Progress()
+        failure = None
+        try:
+            run_freecad(FC_PROJECT, str(req), str(out),
+                        timeout=PROJECTION_TIMEOUT_S, on_line=prog)
+        except subprocess.TimeoutExpired:
+            failure = (f"projection {prog.job or pile[0]['id']} did not "
+                       f"finish in {PROJECTION_TIMEOUT_S} s: it was "
+                       f"{prog.doing()}")
+        recs = _done_records(out)
+        for rec in recs:
+            j = want.get(rec["result"]["id"])
+            if j is not None:
+                store_projection(j, rec)
+        if failure:
+            return {r["result"]["id"]: r["result"] for r in recs}, failure
+        return {j["id"]: j for j in read_json(out)["jobs"]}, None
+
+    SCRATCH_DIR.mkdir(parents=True, exist_ok=True)
+    got: dict = {}
+    failures = []
+    if piles:
+        with ThreadPoolExecutor(max_workers=len(piles)) as pool:
+            for res, failure in pool.map(lambda a: work(*a),
+                                         enumerate(piles)):
+                got.update(res)
+                if failure:
+                    failures.append(failure)
+    if failures:
+        kept = len(got) + len(by_id)
+        die("\n".join(failures) + "\n" +
+            f"The {kept} projection(s) finished are kept: the next /draw "
+            "starts from them and projects only the rest. Levers: a "
+            "longer limit (/draw --projection-timeout <seconds>, the "
+            "limit is per view); a lighter model of the slow part (a "
+            "supplier model with fewer faces, or its own `project_feature` "
+            "blank); or that part left out of the view it is slow in.")
+    for j in jobs:
+        res = by_id.get(j["id"]) or got.get(j["id"])
+        if res is None:
+            die(f"projection {j['id']} returned nothing")
+        if "error" in res:
+            die(f"projection {j['id']} failed: {res['error']}")
+        for w in res.get("warnings") or []:
+            print(f"projection: warning: {w}")
+            PROJECTION_WARNINGS.append(w)
+        for n in res.get("notes") or []:
+            print(f"projection: {n}")
+            PROJECTION_NOTES.append(n)
+        by_id[j["id"]] = res
+    return {j["id"]: by_id[j["id"]] for j in jobs}
 
 
 def run_projections(m: dict, analysis: dict) -> dict:
@@ -531,22 +773,8 @@ def run_projections(m: dict, analysis: dict) -> dict:
     plane point), then sections."""
     SCRATCH_DIR.mkdir(parents=True, exist_ok=True)
     PROJECTION_WARNINGS.clear()
-
-    def run(jobs, tag):
-        req = SCRATCH_DIR / f"proj_req_{tag}.json"
-        out = SCRATCH_DIR / f"proj_out_{tag}.json"
-        req.write_text(json.dumps({"jobs": jobs}))
-        run_freecad(FC_PROJECT, str(req), str(out), timeout=600)
-        res = read_json(out)
-        by_id = {}
-        for j in res["jobs"]:
-            if "error" in j:
-                die(f"projection {j['id']} failed: {j['error']}")
-            for w in j.get("warnings") or []:
-                print(f"projection: warning: {w}")
-                PROJECTION_WARNINGS.append(w)
-            by_id[j["id"]] = j
-        return by_id
+    PROJECTION_NOTES.clear()
+    run = project_jobs
 
     front_jobs = [j for j in collect_jobs(m) if "_defer_section" not in j]
     results = run(front_jobs, "front")
@@ -12892,9 +13120,22 @@ def sheet_layout_check(ctx, path: Path, waivers=None):
 
 
 def main() -> None:
+    global PROJECTION_TIMEOUT_S, PROJECTION_CACHE
     man_path = MANIFESTS_DIR / "manifest.json"
     if "--manifest" in sys.argv:
         man_path = Path(sys.argv[sys.argv.index("--manifest") + 1])
+    if "--projection-timeout" in sys.argv:
+        # the limit on one view's projection, in seconds (issue #104)
+        try:
+            PROJECTION_TIMEOUT_S = float(
+                sys.argv[sys.argv.index("--projection-timeout") + 1])
+        except (IndexError, ValueError):
+            die("--projection-timeout takes a number of seconds")
+        if PROJECTION_TIMEOUT_S <= 0:
+            die("--projection-timeout takes a number of seconds above 0")
+    if "--fresh" in sys.argv:
+        # project every view again, whatever the last run left
+        PROJECTION_CACHE = False
     if not man_path.exists():
         die(f"no {man_path} — run /finalise first")
     m = read_json(man_path)

@@ -22,6 +22,17 @@ Run pipeline stage 4 (drawing generation):
      plotted scale), REV, SHEET i OF n, dates (DD-MM-YY), parts-row entries.
      DESIGNED/DRAWN stay "Er. P. PRANAY" from the template;
    - writes output/musa/<DRG_NO>.musa + output/musa/sheets.json.
+   The projections run in several FreeCAD processes at once and say a
+   slow step as it finishes, with the part it was on. The limit is on
+   ONE view (600 s); `python3 src/draw.py --projection-timeout 1800`
+   raises it for a run that needs it. A view that finishes is kept: a
+   run that stops part way through, or a rerun after a change elsewhere
+   in the manifest, projects only the views whose request or model files
+   have changed. `--fresh` projects every view again. On an assembly
+   sheet a modelled thread (a fastener library's screw, a supplier's
+   stud) is drawn as its blank and reported as `projection:` lines; a
+   thread that cannot be blanked is drawn as modelled and reported as a
+   warning.
 3. TWO VIEWS PER PART is the rule. If the script reports a view/fit problem
    or the user asks for more views, discuss with the user — never add views
    silently. If a part cannot fit legibly, the fix is a smaller standard

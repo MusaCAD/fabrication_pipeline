@@ -205,6 +205,10 @@ def _walk(links, issues, path="", parent_placement=None, seen_files=()):
                          # reach back into it (fc_project's thread blanks)
                          "_document": getattr(
                              getattr(deep, "Document", None), "Name", None),
+                         # and the object an instance shows, so two
+                         # objects of one file are never taken for one
+                         # part (fc_project's blank cache, issue #104)
+                         "_object": getattr(deep, "Name", None),
                          "children": []})
         node["_shape"] = (None if has_cycle(node)
                           else _global_shape(obj, parent_placement))

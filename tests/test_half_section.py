@@ -407,7 +407,7 @@ class TheProjectionRequestTest(unittest.TestCase):
         draw.SCRATCH_DIR = self.scratch
         draw.run_freecad = self.run
 
-    def fake(self, _script, req, out, timeout=0):
+    def fake(self, _script, req, out, timeout=0, **_kw):
         jobs = json.loads(Path(req).read_text())["jobs"]
         self.sent += jobs
         Path(out).write_text(json.dumps({"jobs": [

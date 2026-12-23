@@ -182,16 +182,27 @@ def today() -> str:
     return date.today().strftime(DATE_FMT)
 
 
-def run_freecad(script: Path, *args: str, timeout: int = 300) -> str:
+def run_freecad(script: Path, *args: str, timeout: int = 300,
+                on_line=None) -> str:
     """Run a Python script inside headless FreeCAD; return stdout.
 
     The script must end with sys.stdout.flush(); os._exit(0) (FreeCAD's -c
     console otherwise hangs or loses buffered output). Extra args arrive in
     the script via the FABPIPE_ARGS environment variable (JSON list).
+
+    With `on_line`, stdout is read AS IT COMES (issue #104): each line is
+    handed to on_line, and a line for which it returns true starts the
+    clock again — so `timeout` is the limit on one piece of the work (one
+    projection job), not on the whole run. Past it the whole process group
+    is stopped (the AppImage runs FreeCAD as a child of its own) and
+    subprocess.TimeoutExpired is raised carrying what was read.
     """
     env = dict(os.environ)
     env["FABPIPE_ARGS"] = json.dumps(list(args))
     env.setdefault("QT_QPA_PLATFORM", "offscreen")
+    if on_line is not None:
+        return _run_streaming([str(FREECAD_APPIMAGE), "-c", str(script)],
+                              env, timeout, on_line, script.name)
     proc = subprocess.run(
         [str(FREECAD_APPIMAGE), "-c", str(script)],
         stdin=subprocess.DEVNULL, capture_output=True, text=True,
@@ -202,6 +213,56 @@ def run_freecad(script: Path, *args: str, timeout: int = 300) -> str:
         raise RuntimeError(
             f"FreeCAD failed ({proc.returncode}) for {script.name}:\n"
             f"{proc.stderr[-2000:]}\n{out[-2000:]}")
+    return out
+
+
+def _run_streaming(cmd, env, timeout, on_line, name):
+    import signal
+    import threading
+    import time
+    proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            text=True, env=env, start_new_session=True)
+    lines: list = []
+    err: list = []
+    clock = [time.monotonic()]
+
+    def read_out():
+        for line in proc.stdout:
+            lines.append(line)
+            if on_line(line.rstrip("\n")):
+                clock[0] = time.monotonic()
+
+    def read_err():
+        err.append(proc.stderr.read())
+
+    readers = [threading.Thread(target=read_out, daemon=True),
+               threading.Thread(target=read_err, daemon=True)]
+    for t in readers:
+        t.start()
+    while proc.poll() is None:
+        if time.monotonic() - clock[0] > timeout:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except OSError:
+                proc.kill()
+            proc.wait()
+            for t in readers:
+                t.join(5)
+            proc.stdout.close()
+            proc.stderr.close()
+            raise subprocess.TimeoutExpired(cmd, timeout,
+                                            output="".join(lines))
+        time.sleep(0.2)
+    for t in readers:
+        t.join()
+    proc.stdout.close()
+    proc.stderr.close()
+    out = "".join(lines)
+    if proc.returncode not in (0,):
+        raise RuntimeError(
+            f"FreeCAD failed ({proc.returncode}) for {name}:\n"
+            f"{''.join(err)[-2000:]}\n{out[-2000:]}")
     return out
 
 

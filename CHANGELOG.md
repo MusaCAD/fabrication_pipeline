@@ -5,6 +5,43 @@ All notable changes to this project. Versions follow
 when the drawing output or the manifest format gains something, the patch
 number for fixes.
 
+## v0.54.0 — 2026-12-23
+
+An assembly with detailed bought-out models is drawn.
+
+### Fixed
+
+- **An assembly projection ran out of time on modelled threads**
+  ([#104](https://github.com/MusaCAD/fabrication_pipeline/issues/104)).
+  A screw from a fastener library carries its real helix: about 150
+  faces where the plain screw has 19, and a hundred times the time to
+  project. On an assembly sheet every modelled thread is now found by
+  its geometry and drawn as its blank — the outline at the major
+  diameter of an external thread, at the minor diameter of an internal
+  one, chamfers and countersinks kept — which is the simplified
+  representation of ISO 6410-3 and no longer a scribble of turns. The
+  blank is made once per part file. A thread whose blank would change
+  the part (a cross hole through it, a flange in its band) is drawn as
+  modelled and reported. Each thread drawn as a blank is printed and
+  recorded in sheets.json as `projection_notes`.
+- The time limit was 600 s for a whole pass of projections and the run
+  was silent until it hit it. It is now 600 s for each view,
+  `--projection-timeout` raises it, and the views run in up to four
+  FreeCAD processes at once. A slow step is printed with the part it
+  was on; a view that runs out names the step in progress and the parts
+  with the most faces.
+- A run that stopped in its section pass threw away the front views it
+  had finished. Every finished view is now kept, and the next /draw
+  reuses it while its request, the model files and the projection code
+  are unchanged. `--fresh` projects everything again.
+
+### Added
+
+- `samples/sample_thread_blanks.py` and `samples/make_thread_model.py`:
+  a plate clamped by two screws and two nuts, each with a real thread,
+  drawn at 2:1 with a local section. It took 84 s and drew every helix
+  before this change; it takes 15 s now.
+
 ## v0.53.2 — 2026-12-22
 
 A balloon finds a thin ring's wall, and the QA checker knows a general

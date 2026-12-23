@@ -37,6 +37,7 @@ import json
 import math
 import os
 import sys
+import time
 
 import FreeCAD
 import Part
@@ -44,9 +45,35 @@ import TechDraw
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import fc_shapes  # noqa: E402  (needs the path above)
+import fc_threads  # noqa: E402
 import fc_tree  # noqa: E402
 
 EPS = 1e-6
+
+
+class Step:
+    """A step of a job, said as it starts and as it ends (issue #104): a
+    projection that runs long was silent until the limit killed it, and
+    nobody could say which part was slow. /draw reads these lines as they
+    come, names the step in progress when a job runs out of time, and
+    starts a job's clock again at each `begin`."""
+
+    def __init__(self, job, what, **info):
+        self.job, self.what, self.info = job, what, info
+
+    def __enter__(self):
+        progress(job=self.job, step=self.what, state="begin", **self.info)
+        self.t0 = time.time()
+        return self
+
+    def __exit__(self, *exc):
+        progress(job=self.job, step=self.what, state="done",
+                 seconds=round(time.time() - self.t0, 2))
+        return False
+
+
+def progress(**rec):
+    print("PROGRESS " + json.dumps(rec), flush=True)
 
 
 def p(*a):
@@ -582,7 +609,42 @@ def bounds_of(prims):
     return mn, mx
 
 
-def load_shape(job):
+# a part file's solid with its threads drawn as their blank (issue #104),
+# made once per file however many instances use it: (blank or None, notes,
+# problem), keyed by (file, feature)
+_BLANKS = {}
+
+
+def blanked(sh, key, job_id, path, warn):
+    """`sh` with every modelled thread drawn as its blank (fc_threads),
+    placed where `sh` is. The blank is made once per part file, in the
+    part's own frame, and each instance is the blank moved to its own
+    place. A thread found but not blanked is drawn as modelled and said in
+    the job's warnings, naming the instance."""
+    base = sh.copy()
+    base.Placement = FreeCAD.Placement()
+    bb = base.BoundBox
+    # the instance's geometry in its own frame is part of the key: two
+    # instances share a blank only when the solid really is the same
+    key = (key, tuple(round(v, 6) for v in (bb.XMin, bb.YMin, bb.ZMin,
+                                            bb.XMax, bb.YMax, bb.ZMax)),
+           len(base.Faces))
+    if key not in _BLANKS:
+        with Step(job_id, "thread blank", instance=path,
+                  faces=len(base.Faces)):
+            b, notes, problem = fc_threads.blank(base)
+        _BLANKS[key] = (None if b is base else b, notes, problem)
+    b, notes, problem = _BLANKS[key]
+    if problem:
+        warn.append(f"{path}: {problem}; projected as modelled")
+    if b is None:
+        return sh, []
+    out = b.copy()
+    out.Placement = sh.Placement
+    return out, notes
+
+
+def load_shape(job, warn=None, notes=None):
     doc = FreeCAD.openDocument(job["file"])
     if job.get("assembly"):
         # per-target thread-blank overrides, keyed by the part file
@@ -610,6 +672,19 @@ def load_shape(job):
                 plc = node.get("_placement")
                 if plc is not None:
                     sh.Placement = plc.multiply(sh.Placement)
+            elif sh is not None and not sh.isNull() \
+                    and job.get("thread_blanks", True):
+                # a modelled helix is a scribble on paper and the slowest
+                # thing a projection meets: an assembly draws a fastener
+                # by its blank (ISO 6410-3), as a part sheet draws its own
+                # thread blank through `project_feature`
+                sh, said = blanked(sh, (tgt or node["path"],
+                                        node.get("_object")), job.get("id"),
+                                   node["path"], warn if warn is not None
+                                   else [])
+                if notes is not None:
+                    notes += [f"{node['path']}: {n} drawn as its blank"
+                              for n in said]
             if sh is not None and not sh.isNull():
                 shapes.append(sh)
                 inst.append((node["path"], node["label"], sh))
@@ -643,13 +718,29 @@ def load_shape(job):
     return tip.Shape, None
 
 
+def heaviest(instances, n=3):
+    """The instances with the most faces, which is where a projection's
+    time goes: named when a job begins, so a run that is cut off can say
+    what it was busy with."""
+    sized = sorted(((len(sh.Faces), name) for name, _l, sh in instances),
+                   reverse=True)
+    return [f"{name} ({k} faces)" for k, name in sized[:n]]
+
+
 def run_job(job):
-    shape, instances = load_shape(job)
-    view_dir = job["view_dir"]
-    up = job["up"]
-    out = {"id": job["id"]}
+    jid = job["id"]
     # what had to be drawn another way (issue #96), said once per job
     warn = []
+    notes = []
+    with Step(jid, "load"):
+        shape, instances = load_shape(job, warn, notes)
+    faces = len(shape.Faces)
+    progress(job=jid, state="loaded", faces=faces,
+             instances=len(instances) if instances else 0,
+             heaviest=heaviest(instances) if instances else [])
+    view_dir = job["view_dir"]
+    up = job["up"]
+    out = {"id": jid}
     # a part sheet's solid is named by its file, an assembly's by the
     # instance path of each part in the compound
     pname = os.path.basename(job.get("file") or "") or "shape"
@@ -670,16 +761,17 @@ def run_job(job):
                 pieces.append(sh)
                 cut_by_instance[name] = sh
                 continue
-            piece = section_cut(sh, sec["plane_point"], sec["plane_normal"],
-                                sec.get("half"))
-            pieces.append(piece)
-            cut_by_instance[name] = piece
-            for g in section_loops(sh, sec["plane_point"],
-                                   sec["plane_normal"], view_dir, up,
-                                   sec.get("half"), warn, name):
-                g["instance"] = name
-                g["label"] = label
-                groups.append(g)
+            with Step(jid, "cut", instance=name, faces=len(sh.Faces)):
+                piece = section_cut(sh, sec["plane_point"],
+                                    sec["plane_normal"], sec.get("half"))
+                pieces.append(piece)
+                cut_by_instance[name] = piece
+                for g in section_loops(sh, sec["plane_point"],
+                                       sec["plane_normal"], view_dir, up,
+                                       sec.get("half"), warn, name):
+                    g["instance"] = name
+                    g["label"] = label
+                    groups.append(g)
         target = Part.makeCompound(pieces)
         out["hatch_groups"] = groups
     elif sec:
@@ -688,7 +780,8 @@ def run_job(job):
         out["hatch_groups"] = section_loops(
             shape, sec["plane_point"], sec["plane_normal"], view_dir, up,
             sec.get("half"), warn, pname)
-    vis, hid = project_shape(target, view_dir, up, warn, pname, names)
+    with Step(jid, "view", faces=len(target.Faces)):
+        vis, hid = project_shape(target, view_dir, up, warn, pname, names)
     out["visible"] = vis
     out["hidden"] = hid
     out["bounds"] = bounds_of(vis)
@@ -707,7 +800,8 @@ def run_job(job):
             # the instance projected ALONE: lets the sheet decide which of
             # the assembly's visible edges belong to this part only, so a
             # balloon can land on an edge that is unambiguously its own
-            ivis, _ = project_shape(sh, view_dir, up, warn, name)
+            with Step(jid, "instance", instance=name, faces=len(sh.Faces)):
+                ivis, _ = project_shape(sh, view_dir, up, warn, name)
             anchors.append({"name": name, "label": label,
                             "center": [round((bb.XMin + bb.XMax) / 2, 6),
                                        round((bb.YMin + bb.YMax) / 2, 6)],
@@ -719,7 +813,26 @@ def run_job(job):
         # one line per solid however many passes met it (the view, the
         # instance alone, its anchor box)
         out["warnings"] = [f"{job['id']}: {w}" for w in dict.fromkeys(warn)]
+    if notes:
+        # what was drawn by convention rather than as modelled: a thread
+        # as its blank (issue #104). Not a fault; recorded so the sheet's
+        # record says so. Absent where there is none.
+        out["notes"] = [f"{jid}: {n}" for n in dict.fromkeys(notes)]
     return out
+
+
+def documents():
+    """Every document open in this run, as (path, size, mtime): what a
+    finished job may have read, which /draw checks before it reuses the
+    job's result in a later run (issue #104). A superset, since the
+    documents earlier jobs opened stay open — never too few."""
+    out = []
+    for d in FreeCAD.listDocuments().values():
+        fn = getattr(d, "FileName", "")
+        if fn and os.path.exists(fn):
+            st = os.stat(fn)
+            out.append([fn, st.st_size, st.st_mtime_ns])
+    return sorted(out)
 
 
 def main():
@@ -727,11 +840,21 @@ def main():
     with open(req_path) as f:
         req = json.load(f)
     results = []
+    # each job as it finishes, one line apiece: when /draw has to stop a
+    # run that has gone past its limit, the jobs already done are kept
+    # (issue #104)
+    done_path = out_path + ".done"
     for job in req["jobs"]:
+        progress(job=job["id"], state="job")
         try:
-            results.append(run_job(job))
+            res = run_job(job)
         except Exception as e:  # report per-job, keep going
-            results.append({"id": job["id"], "error": repr(e)})
+            res = {"id": job["id"], "error": repr(e)}
+        results.append(res)
+        if "error" not in res:
+            with open(done_path, "a") as f:
+                f.write(json.dumps({"result": res,
+                                    "documents": documents()}) + "\n")
     with open(out_path, "w") as f:
         json.dump({"jobs": results}, f)
     p("PROJECTION_WRITTEN", out_path)

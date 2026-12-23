@@ -111,6 +111,24 @@ co-author line to git commits.
   joint is in the tree but constrains nothing) and `assembly` (which
   assembly document authored it; "" = the top one).
 - Origin planes/axes have 1e100 bboxes — filter to PartDesign::Body.
+- A PROJECTION IS TIMED PER VIEW AND KEPT (issue #104): an assembly with
+  detailed bought-out models ran past one 600 s limit for the WHOLE pass,
+  silently, and threw away the front views it had finished when the
+  section pass ran out. draw.project_jobs now shares a pass's jobs among
+  PROJECTION_WORKERS FreeCAD processes, and the limit
+  (PROJECTION_TIMEOUT_S, `/draw --projection-timeout N`) is on ONE job:
+  fc_project prints a `PROGRESS` line as each job and each long step
+  (load, thread blank, cut, view, instance) starts and ends, and
+  common.run_freecad's `on_line` reads them as they come, says a step
+  that took over SLOW_STEP_S with the part it was on, and starts the
+  clock again at each job. A job that runs out is named with the step in
+  progress and the parts with the most faces. Each finished job is
+  appended to `<out>.done` with every document that run had open (path,
+  size, mtime), and kept in output/work/projections/ keyed by the
+  request and the FreeCAD-side code (FC_SOURCES): the next /draw reuses
+  it while those files are unchanged, so a rerun projects only what is
+  left. `/draw --fresh` projects everything again. A pass with no jobs
+  starts no FreeCAD at all.
 - A FACE OCC WILL NOT CONVERT (issue #96): fc_project moves every shape
   into the view frame with `transformGeometry`, which converts every
   surface to a B-spline, and what the projection makes of a B-spline is
@@ -1611,6 +1629,43 @@ co-author line to git commits.
   root lines simply overlay it. At M2.5/1:1 the 0.24 mm crest-root gap is
   under the 0.30 mm stroke floor and prints as one heavier band: normal for
   small threads — the DESIGNATION carries the spec, not the line-work.
+  AN ASSEMBLY'S MODELLED THREADS ARE DRAWN AS THEIR BLANK (issue #104):
+  a fastener library's screw or a supplier's stud carries its helix and
+  has no `project_feature` to fall back on — on an M3 screw some 150
+  faces where the plain one has 19, a hundred times the hidden-line time
+  and a scribble on paper. fc_project blanks every instance of an
+  assembly job (`thread_blanks`, on unless a job says false) through
+  src/fc_threads.py, once per part FILE and object (fc_tree's `_object`,
+  stripped from the analysis like `_document`) and moved to each
+  instance. A thread is found by GEOMETRY, whoever made it: non-analytic
+  faces in a thin annulus (THREAD_DEPTH_FRAC of its radius) about an axis
+  the solid's own cylinders or cones share, all the way round, longer
+  than twice their depth, split where they leave a gap along the axis
+  (two threads either side of a collar are two); faces looking AWAY from
+  the axis with material inside make it external, looking towards it
+  with material outside internal; anything else (a coil spring) is left
+  alone. The band is CUT OUT by a ring whose surfaces lie in the core or
+  air inside and air or material outside, never on a crest, and the
+  blank put back: a cylinder at an external crest, a tube from an
+  internal crest into the material, each cut back by a chamfer or
+  countersink cone on the axis built ON THAT CONE'S OWN SURFACE (a cone
+  made afresh from its radii is a different surface to the fuse and
+  FreeCAD's refine does not merge cones, so the chamfer came out in
+  pieces). Filling the grooves in place instead put the fill exactly on
+  the crests' helical edges, which OCC fused into a solid with less
+  volume than it started with. The blank is refused — the part drawn as
+  modelled and said in the job's warnings — when another face lies in
+  the band (a cross hole the blank would fill), when the ring would take
+  material the blank does not put back, when it is not one valid solid
+  or reaches outside the part, or when the helix is still there. Each
+  thread blanked is said (`projection:` and sheets.json
+  `projection_notes`). A blank equals the part made without its thread
+  to 1e-6 of its volume (tests/test_thread_blank.py); a part sheet still
+  draws its own thread through `project_feature` and `threads`, and a
+  render keeps the helix, since a picture is not a drawing.
+  samples/sample_thread_blanks.py + make_thread_model.py draw a plate
+  clamped by two screws and two nuts with PartDesign helices: 84 s and a
+  helix per fastener before, 15 s and their blanks after.
   A TAPPED HOLE is the other way round (`"kind": "internal"`, issue #12):
   it is modelled as its tap drill, so the solid's own edge is the MINOR
   dia and what has to be drawn is the MAJOR one — a thin continuous line
