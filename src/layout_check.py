@@ -626,7 +626,7 @@ def check_sheet(musa_text: str, draw_area, unit_mm=1.0, table_band=None,
                 where="", boxes=(), blocks=(), furniture=(),
                 cells=(), details=(), labels=(),
                 ink_area=None, wires=None, units=(),
-                fields=(), targets=()) -> list[dict]:
+                fields=(), targets=(), frames=()) -> list[dict]:
     """Every layout fault this sheet carries.
 
     `draw_area` is the sheet's own drawing area and `unit_mm` how many
@@ -1238,6 +1238,30 @@ def check_sheet(musa_text: str, draw_area, unit_mm=1.0, table_band=None,
             add("gdt-mark-off-feature",
                 f"the arrow of a feature control frame's leader ends {how}"
                 ": it points at no material, so the frame controls no face")
+
+    # 7c. a feature control frame standing off its own annotation with no
+    #     leader to it (issue #103). The engine says which annotation each
+    #     frame it hung belongs to (`frames`: frame, annotation, target);
+    #     the sheet says whether a leader leaves the frame. A frame further
+    #     off than it TOUCHES, with no leader, stands alone, and beside two
+    #     widths it reads as the other one's.
+    lines = [((r.nums[0], r.nums[1]), (r.nums[2], r.nums[3]))
+             for r in recs if r.anno and r.kind == "LINE"]
+    for rect, anchor, tgt in frames:
+        gap = rect_gap(rect, anchor)
+        if gap <= u(FRAME_TOUCH_MM):
+            continue
+        # a leader: a line from the frame's edge to somewhere outside it
+        # (the frame's own cell rules lie inside it)
+        eps = u(0.05)
+        if any((_on_rect_edge(rect, p, eps) and _outside(rect, q, eps))
+               for a, b in lines for p, q in ((a, b), (b, a))):
+            continue
+        add("frame-unattached",
+            f"the feature control frame on {tgt} stands "
+            f"{gap * unit_mm:.1f} mm from the annotation it belongs to, "
+            "with no leader to it: it hangs on nothing, and the reader has "
+            "to guess which feature it controls")
 
     # 8. text outside the drawing area — or on the template's own
     #    furniture inside it, which is not drawing area either (#28)
@@ -2137,6 +2161,12 @@ def datum_boxes(recs, texts):
 
 
 GDT_ON_INK_MM = 0.3   # a GD&T mark's point this near ink is ON it
+FRAME_TOUCH_MM = 3.0  # a frame this near its annotation hangs on it (#103)
+
+
+def _outside(rect, p, tol) -> bool:
+    return (p[0] < rect[0] - tol or p[0] > rect[2] + tol
+            or p[1] < rect[1] - tol or p[1] > rect[3] + tol)
 
 
 def gdt_marks(recs):

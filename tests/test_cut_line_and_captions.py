@@ -606,8 +606,14 @@ class FrameUnderAWidthTest(unittest.TestCase):
         with mock.patch.object(draw, "_compose_part_sheet", spy):
             hinge()
         first = asked.index(True)
-        self.assertGreater(len(asked), first + 1)
-        self.assertTrue(all(asked[first:]), asked)
+        # every drawing after that one follows what was kept: all late, or
+        # (since issue #103, where the late drawing hangs the frame no
+        # better — 8 mm under its dimension, on the caption — and the
+        # first one, with the frame in line with the dimension line, is
+        # kept) none
+        rest = asked[first + 1:]
+        self.assertTrue(rest, asked)
+        self.assertTrue(all(rest) or not any(rest), asked)
 
     def test_the_frame_s_room_is_kept_from_the_callouts(self):
         """The caption's own band is given up, and the room under the
@@ -645,12 +651,14 @@ class FrameUnderAWidthTest(unittest.TestCase):
 
     def test_the_first_drawing_is_the_fault_it_was(self):
         """The fixture still has the fault: composed once, with the
-        caption placed where it always was, the frame finds no room."""
+        caption placed where it always was, the frame finds no room under
+        its dimension. Since issue #103 it is drawn beside it instead,
+        in line with the dimension line, but it does not hang on it."""
         _ctx, lay = hinge(build=lambda m, p, proj: (
-            lambda r: (r[0], r[1], r[2].report()))(
+            lambda r: (r[0], r[1], r[2]))(
                 draw._compose_part_sheet(m, p, proj)))
-        self.assertTrue([u for u in lay["unresolved"]
-                         if u.startswith("fcf-")], lay["unresolved"])
+        self.assertTrue([u for u in lay.unresolved if u.startswith("fcf-")]
+                        or getattr(lay, "unhung", ()), lay.unresolved)
 
 
 class FrameOfACalloutADimensionRunsThroughTest(unittest.TestCase):

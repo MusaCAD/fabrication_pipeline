@@ -86,7 +86,8 @@ detail that the band cannot hold goes there instead of failing the sheet.
   radius — a plate's thickness, a slot's width (`slot_w6.35`) — whose
   datum is the median plane between its two faces, so the triangle
   stands in line with that width's own dimension line and the frame
-  hangs on the same dimension. A dimension may carry its own
+  hangs on the same dimension. Where there is no room to hang it, the
+  frame stands in line with the dimension line, with a leader to it. A dimension may carry its own
   TOLERANCE on the dimension line — `+0.2/0` or `%%p0.05`, on a stated
   location dim or on a view's automatic overall dimensions — instead of
   in a note away from the extension lines that show what is measured;
@@ -799,7 +800,9 @@ samples/      sample_sheet.py: a sample part sheet through the real
               clamped by screws and nuts with real threads, each drawn
               as its blank (#104);
               sample_padded_plate.py: a datum and a flatness frame on
-              a plate standing on three pads (#102). Each
+              a plate standing on three pads (#102);
+              sample_slot_frame.py: a symmetry frame on a slot whose
+              width is dimensioned over the section's caption (#103). Each
               writes the PDF it produces
 tools/        musa_plot: headless .musa -> PDF harness (paper, scale,
               window, raster stamps over the ink and underlays under it)

@@ -5,6 +5,31 @@ All notable changes to this project. Versions follow
 when the drawing output or the manifest format gains something, the patch
 number for fixes.
 
+## v0.54.2 — 2026-12-23
+
+A frame that cannot hang on its dimension is tied to it.
+
+### Fixed
+
+- **A symmetry frame that could not hang on its width dimension stood
+  alone** ([#103](https://github.com/MusaCAD/fabrication_pipeline/issues/103)).
+  With a caption or another annotation under the dimension, the frame
+  was put a rung or two further off and drawn with no leader, because a
+  frame was taken as its dimension's up to 16 mm away. On the sheet in
+  the issue it sat on "SECTION A-A". A frame now hangs only where it
+  touches its annotation. Otherwise a width's frame stands in line with
+  its own dimension line, joined by a leader whose arrow meets the
+  extension line (ISO 1101). Where that line has no room, the further
+  rung is kept with a leader along the dimension line. Any other frame
+  further off than it touches gets a leader to its feature.
+- The layout check reports `frame-unattached`: a frame hung further off
+  than it touches with no leader to its annotation.
+
+### Added
+
+- `samples/sample_slot_frame.py`: a 6 mm slot dimensioned at the foot of
+  its section, with a symmetry frame to the plate's width.
+
 ## v0.54.1 — 2026-12-23
 
 GD&T marks meet the face they name.

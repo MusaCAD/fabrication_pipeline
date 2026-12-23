@@ -2201,6 +2201,10 @@ co-author line to git commits.
     label-inside-detail           a label standing inside somebody
                                   else's enlargement circle, where it
                                   reads as naming what the detail shows;
+    frame-unattached              a feature control frame the engine
+                                  hung on its annotation further off
+                                  than it touches, with no leader to it
+                                  (issue #103);
     gdt-mark-off-feature          a datum triangle or a frame's arrow
                                   on no material (issue #102): its
                                   point touches none of the view's ink,
@@ -2359,6 +2363,31 @@ is not a missing PDF, and a diagram or render sheet's SCALE reads NTS.
   dimension whose ink runs through a callout's WORDS is told to the next
   composition like one its leader crosses (draw.crossed_dim_ink): an
   extension line through a bore's callout left its frame no room.
+  A FRAME HANGS ONLY WHERE IT TOUCHES (issue #103): `_frame_attached`
+  took a frame as its annotation's up to FRAME_ATTACH_MM (16 mm) away,
+  provided no other annotation's claim lay between them, and a caption
+  is not claimed as an annotation. So a symmetry frame that could not
+  hang on its slot's width stepped two rungs down, sat on "SECTION A-A"
+  8 mm from its dimension with no leader, and read as part of the
+  caption. Beside two widths it would read as the other one's. A WIDTH's
+  frame now hangs only on a rung within FRAME_TOUCH_MM (3 printed mm).
+  Failing that, it stands IN LINE with its own dimension line, past one
+  of the extension lines, joined by a straight leader whose arrow meets
+  that extension line (draw.frame_in_line, ISO 1101's picture of a
+  tolerance on a median plane). Failing that, the old rungs are kept,
+  with a leader that comes in along the dimension line onto its foot
+  (draw.width_leader). Any frame further off than it touches gets a
+  leader, whatever its feature. A width's frame drawn beside its
+  dimension is noted as `unhung` on the layout, which also asks for #42's
+  late-caption drawing, and a drawing that HANGS the frame wins the tie.
+  #42's own hinge is one of these: its late drawing hung the frame 8 mm
+  under the dimension, on "DETAIL B (5:1)". It is drawn in line now. A
+  frame that touched is the frame it always was, byte for byte. The engine records each frame it hangs
+  WITHOUT a leader against the annotation it belongs to
+  (ctx._hung_frames). The layout check reads the finished sheet for a
+  leader leaving that frame, and reports one standing further off than
+  it touches with none as `frame-unattached`.
+  samples/sample_slot_frame.py draws the issue's slot.
   DATUMS: a datum triangle is SET BACK along its leader until its own ink
   clears the callout's text (issue #17): on the knee, where the leader's
   label starts, the filled triangle covered the first glyph — on a size

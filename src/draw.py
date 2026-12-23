@@ -5802,6 +5802,97 @@ def place_datums(ctx, layout, gdt, view_jobs, offs, callout_rects=None,
 
 FRAME_ATTACH_MM = 16.0      # printed mm: a frame further from its own size
                             # annotation than this is a separate note
+FRAME_TOUCH_MM = 3.0        # printed mm: a frame this close HANGS on its
+                            # annotation; further off it needs a leader to
+                            # it (issue #103), the nearest rung being 2.5
+
+
+def frame_gap(rect, anchor) -> float:
+    """How far a frame stack stands from its own annotation, edge to edge."""
+    dx = max(anchor[0] - rect[2], rect[0] - anchor[2], 0.0)
+    dy = max(anchor[1] - rect[3], rect[1] - anchor[3], 0.0)
+    return math.hypot(dx, dy)
+
+
+def _dim_feet(dline):
+    """The two feet of a linear dimension (where its extension lines meet
+    its dimension line), each with the unit vector pointing OUT of the
+    dimension along its line."""
+    a, b, lp, orient = dline
+    d = (1.0, 0.0) if orient == "h" else (0.0, 1.0)
+
+    def foot(p):
+        t = (p[0] - lp[0]) * d[0] + (p[1] - lp[1]) * d[1]
+        return (lp[0] + d[0] * t, lp[1] + d[1] * t)
+
+    fa, fb = foot(a), foot(b)
+    out = []
+    for f, g in ((fa, fb), (fb, fa)):
+        ux, uy = f[0] - g[0], f[1] - g[1]
+        ln = math.hypot(ux, uy) or 1.0
+        out.append((f, (ux / ln, uy / ln)))
+    return out
+
+
+def frame_in_line(ctx, layout, dline, w, h, label):
+    """A frame IN LINE with a width's dimension line, past one of its
+    extension lines, its leader running along the dimension line to an
+    arrow on that extension line (ISO 1101, a tolerance on a median plane;
+    issue #103). Returns (rect, [land, tip]) with the rect claimed, or
+    (None, None)."""
+    for foot, (ux, uy) in _dim_feet(dline):
+        for dd in (6.0, 9.0, 13.0, 18.0, 24.0):
+            g = ctx.mm(dd)
+            if abs(ux) >= abs(uy):          # a horizontal dimension line
+                x0 = foot[0] + g if ux > 0 else foot[0] - g - w
+                rect = (x0, foot[1] - h / 2.0, x0 + w, foot[1] + h / 2.0)
+            else:
+                y0 = foot[1] + g if uy > 0 else foot[1] - g - h
+                rect = (foot[0] - w / 2.0, y0, foot[0] + w / 2.0, y0 + h)
+            if not layout.inside(rect) or layout.collides(rect):
+                continue
+            land = _frame_edge_towards(rect, foot)
+            if not _leader_path_clear(ctx, layout,
+                                      _step_towards(ctx, foot, land),
+                                      _step_towards(ctx, land, foot),
+                                      max_frac=1.0):
+                continue
+            layout.claim(rect, label)
+            return rect, [land, foot]
+    return None, None
+
+
+def width_leader(ctx, layout, dline, land):
+    """A frame's leader to a WIDTH dimension (issue #103): ISO 1101 draws
+    a tolerance on a median plane with its leader IN LINE with that
+    width's dimension line, its arrow on the extension line from outside,
+    as one of the dimension's own arrows is. `dline` is the dimension's
+    (a, b, line_pt, orient). Returns the leader's points, the frame end
+    first and the arrow's point last, or None."""
+    a, b, lp, orient = dline
+    d = (1.0, 0.0) if orient == "h" else (0.0, 1.0)
+
+    def foot(p):
+        t = (p[0] - lp[0]) * d[0] + (p[1] - lp[1]) * d[1]
+        return (lp[0] + d[0] * t, lp[1] + d[1] * t)
+
+    feet = sorted((foot(a), foot(b)), key=lambda f: math.dist(f, land))
+    other = {feet[0]: feet[1], feet[1]: feet[0]}
+    for tip in feet:
+        ux, uy = tip[0] - other[tip][0], tip[1] - other[tip][1]
+        ln = math.hypot(ux, uy) or 1.0
+        ux, uy = ux / ln, uy / ln
+        for run in (6.0, 9.0, 13.0):
+            knee = (tip[0] + ux * ctx.mm(run), tip[1] + uy * ctx.mm(run))
+            # from just clear of the frame, which is claimed already
+            if _leader_path_clear(ctx, layout, knee,
+                                  _step_towards(ctx, land, knee),
+                                  max_frac=0.7) \
+                    and _leader_path_clear(ctx, layout,
+                                           _step_towards(ctx, tip, knee),
+                                           knee, max_frac=1.0):
+                return [land, knee, tip]
+    return None
 
 
 def _frame_attached(ctx, layout, rect, anchor) -> bool:
@@ -5920,11 +6011,20 @@ def place_fcfs(ctx, layout, gdt, view_jobs, offs, callout_rects, datum_pos,
             continue
         rect = None
         attached = False
+        # A WIDTH's frame hangs on its dimension only where it TOUCHES it
+        # (issue #103); a rung further off is kept for last, with a leader
+        is_width = anc is not None and anc.get("dim") is not None
+        touch = ctx.mm(FRAME_TOUCH_MM)
+        near_only = (lambda cs: [c for c in cs if frame_gap(
+            (c[0], c[1], c[0] + stack_w, c[1] + stack_h), anchor) <= touch]) \
+            if is_width else (lambda cs: cs)
+        far = None
+        inline = None
         if anchor is not None:
             # clear of the anchor's own leader ink (claimed as a corridor
             # half a leader-width around the knee) before stepping down
-            cand = [(anchor[0], anchor[1] - stack_h - ctx.mm(k))
-                    for k in (2.5, 8.0, 15.0)]
+            cand = near_only([(anchor[0], anchor[1] - stack_h - ctx.mm(k))
+                              for k in (2.5, 8.0, 15.0)])
             rect = layout.place(cand, stack_w, stack_h, f"fcf-stack-{tgt}",
                                 ignore=("slot",))
             if rect is None and layout.unresolved:
@@ -5956,15 +6056,52 @@ def place_fcfs(ctx, layout, gdt, view_jobs, offs, callout_rects, datum_pos,
                       for k in (2.5, 8.0) for dx in (6.0, -6.0, 12.0)]
             wider += [(anchor[0], anchor[1] - stack_h - ctx.mm(k))
                       for k in (22.0, 30.0)]
-            rect = layout.place(wider, stack_w, stack_h, f"fcf-stack-{tgt}",
-                                ignore=("slot",))
+            rect = layout.place(near_only(wider), stack_w, stack_h,
+                                f"fcf-stack-{tgt}", ignore=("slot",))
             if rect is None and layout.unresolved:
                 layout.unresolved.pop()
             attached = _frame_attached(ctx, layout, rect, anchor)
             if rect is not None and not attached:
                 layout.unclaim(rect, f"fcf-stack-{tgt}")
                 rect = None
-        need_leader = rect is None or face_tip is not None or not attached
+            if rect is None and is_width:
+                # in line with its dimension line, past the extension
+                # line, joined by a straight leader (ISO 1101)
+                rect, inline = frame_in_line(ctx, layout, anc["dim"],
+                                             stack_w, stack_h,
+                                             f"fcf-stack-{tgt}")
+                attached = rect is not None
+            if rect is None and is_width:
+                # the old rungs, further off: kept, with a leader to the
+                # dimension (#103)
+                for cs in ([(anchor[0], anchor[1] - stack_h - ctx.mm(k))
+                            for k in (2.5, 8.0, 15.0)], wider):
+                    rect = layout.place(cs, stack_w, stack_h,
+                                        f"fcf-stack-{tgt}", ignore=("slot",))
+                    if rect is None and layout.unresolved:
+                        layout.unresolved.pop()
+                    attached = _frame_attached(ctx, layout, rect, anchor)
+                    if rect is not None and not attached:
+                        layout.unclaim(rect, f"fcf-stack-{tgt}")
+                        rect = None
+                    if rect is not None:
+                        break
+        need_leader = rect is None or face_tip is not None or not attached \
+            or inline is not None
+        if is_width and rect is not None and (inline is not None or
+                                              frame_gap(rect, anchor) > touch):
+            # drawn, but not hung on its dimension: the sheet is drawn
+            # again with the caption placed last (issue #42), and keeps
+            # whichever drawing hangs it
+            layout.unhung = list(getattr(layout, "unhung", ())) + [tgt]
+        if rect is not None and attached and anchor is not None \
+                and frame_gap(rect, anchor) > ctx.mm(FRAME_TOUCH_MM):
+            # It reads as its annotation's only when it TOUCHES it: a frame
+            # stepped a rung or two away — past a caption, another label,
+            # another dimension — stands alone and the reader has to guess
+            # which dimension it controls (issue #103). It keeps its place
+            # and is tied to its own annotation by a leader.
+            need_leader = True
         if rect is None:
             mnb, mxb = job["bounds"]
             ax1 = layout.area[2]
@@ -5989,11 +6126,36 @@ def place_fcfs(ctx, layout, gdt, view_jobs, offs, callout_rects, datum_pos,
             continue
         if not need_leader:
             emit_stack(frames, rect)
+            # what it hangs on, for the finished sheet's check (#103)
+            if anchor is not None:
+                ctx._hung_frames = list(getattr(ctx, "_hung_frames", ())) \
+                    + [(tuple(rect), tuple(anchor), tgt)]
         else:
             # leader from the feature to the stack MID-LEFT (standard)
             land = (rect[0], (rect[1] + rect[3]) / 2)
             tip = face_tip
-            if tip is not None:
+            path = inline
+            if path is not None:
+                tip = path[-1]
+            elif tip is None and is_width:
+                # a WIDTH: in line with its own dimension line (#103)
+                d_mid = ((anc["dim"][0][0] + anc["dim"][1][0]) / 2.0,
+                         (anc["dim"][0][1] + anc["dim"][1][1]) / 2.0)
+                land = _frame_edge_towards(rect, d_mid)
+                path = width_leader(ctx, layout, anc["dim"], land)
+                tip = path[-1] if path else None
+                if tip is None:
+                    layout.unresolved.append(
+                        f"fcf-stack-{tgt}: no clear route for a leader from "
+                        "the frame to its width dimension — it cannot hang "
+                        "on the dimension and nothing joins it to it; give "
+                        "the dimension more room (its side, the other "
+                        "view) or a bigger sheet")
+                    layout.unclaim(rect, f"fcf-stack-{tgt}")
+                    continue
+            if path is not None:
+                pass
+            elif tip is not None:
                 # placed beside its face, with the route already found: the
                 # leader leaves the stack by the edge FACING the face, and
                 # is NOT re-routed — the frame's own claim is in the way now
@@ -6044,6 +6206,14 @@ def place_fcfs(ctx, layout, gdt, view_jobs, offs, callout_rects, datum_pos,
                 layout.unclaim(rect, f"fcf-stack-{tgt}")
                 continue
             emit_stack(frames, rect)
+            if path is not None:
+                for p0, p1 in zip(path, path[1:]):
+                    recs.append(mw.line(p0, p1, mw.P_ANNO))
+                    _claim_leader_ink(ctx, layout, p1, p0, f"fcf-{tgt}")
+                recs.append(arrowhead(path[-1], (path[-1][0] - path[-2][0],
+                                                 path[-1][1] - path[-2][1]),
+                                      ctx.mm(2.5), props=mw.P_ANNO))
+                continue
             recs.append(mw.line(tip, land, mw.P_ANNO))
             if fline is not None:
                 # on a SURFACE the leader ends in an arrowhead on the face
@@ -9781,15 +9951,22 @@ def build_part_sheet(m, part, proj):
             # fewer failures wins; on a tie the pass that placed more of the
             # GD&T does, so the message names what is really in the way
             best, reserve = retry, trial_reserve
-    if width_gdt(part) and any(u.startswith(("datum-", "fcf-"))
-                               for u in best[2].unresolved):
+    def unhung(p):
+        return len(getattr(p[2], "unhung", ()))
+
+    if width_gdt(part) and (any(u.startswith(("datum-", "fcf-"))
+                                for u in best[2].unresolved)
+                            or unhung(best)):
         # A frame on a WIDTH hangs under that width's own dimension, and at
         # the foot of a view that is where the caption already stands. The
         # GD&T has that one place and the caption has a ladder, so it is
         # drawn with the caption placed last (issue #42).
+        # A frame drawn beside its dimension with a leader (issue #103) is
+        # drawn, but it is not hung on it, so a drawing that HANGS it wins
+        # a tie.
         retry = _compose_part_sheet(m, part, proj, reserve=reserve,
                                     co_order=co_order, late_caption=True)
-        if score(retry) < score(best):
+        if (score(retry), unhung(retry)) < (score(best), unhung(best)):
             best, late = retry, True
     # Two things the first pass could not know: where the overall
     # dimensions' extension lines would be, since the callouts are
@@ -13257,7 +13434,8 @@ def layout_check_found(ctx, text: str) -> list:
         fields=getattr(ctx, "field_cells", ()),
         wires=getattr(ctx, "_wires", None),
         units=getattr(ctx, "_units", ()),
-        targets=getattr(ctx, "_targets", ()))
+        targets=getattr(ctx, "_targets", ()),
+        frames=getattr(ctx, "_hung_frames", ()))
     # what the ENGINE knows about the sheet and the file cannot say: a
     # render label whose anchor the reader cannot see (issue #86)
     found = list(found) + list(getattr(ctx, "_extra_faults", []) or [])
